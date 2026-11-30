@@ -489,6 +489,8 @@ function buildChrome() {
         el('button.menubar-btn', { on: { click: (e) => menu(e.currentTarget, toolItems()) } }, tr('ツール'))),
       el('button#undo-btn2.tb-btn.phone-only', { title: tr('元に戻す'), disabled: true, on: { click: doUndo } }, icon('undo')),
       el('button#redo-btn2.tb-btn.phone-only', { title: tr('やり直す'), disabled: true, on: { click: doRedo } }, icon('redo')),
+      // スマホだけ：ビューのバーの開け閉め。並べ替え・絞り込み中は点を出す（閉じていても気づけるように）
+      el('button#vb-toggle.tb-btn.phone-only', { title: tr('表示の操作'), 'aria-label': tr('表示の操作'), 'aria-expanded': 'false', on: { click: () => setViewBarOpen(!document.body.classList.contains('vb-open')) } }, icon('chevron'), el('span.vb-dot')),
       el('button.icon-btn.menubar-all', { title: tr('メニュー'), 'aria-label': tr('メニュー'), on: { click: (e) => allMenu(e.currentTarget) } }, '☰')),
     // ツールバー（シート画面だけ）：編集の取り消し・表示の操作・パネル
     el('div.toolbar',
@@ -2520,6 +2522,8 @@ async function showSheet(key, { keepView = true } = {}) {
     key = keys[Math.min(Math.max(prev, 0), keys.length - 1)] || null;
   }
   state.order = keys;
+  // スマホのビューのバーは、シートを移ったら閉じる
+  if (key !== state.key) setViewBarOpen(false);
   state.key = key;
   // URL から来たときは、# の並べ替え・絞り込みをこのシートに当てる
   const fromUrl = state.pendingHash;
@@ -3096,8 +3100,17 @@ function placeBars() {
   const pc = !phone.matches, fx = document.querySelector('.fxbar');
   (pc ? $('tb-view') : $('viewbar')).prepend($('vb-view'));
   (pc ? $('tb-panel') : $('viewbar')).append($('panel-btn'));
+  // スマホでは SQL を設計の左に、トランザクション中の確定・取り消しを上部バーに置く（ツールバーはセルを選んだときしか出ないため）
+  if (pc) { $('tb-panel').before($('console-btn')); $('tx-begin').after($('tx-box')); }
+  else { $('panel-btn').before($('console-btn')); $('undo-btn2').before($('tx-box')); }
   if (pc) $('grid-host').before(fx); else document.querySelector('.sym-row').before(fx);
   document.body.classList.toggle('bars-merged', pc);
+}
+
+/** スマホのビューのバーの開け閉め（毎回閉じた状態から始める） */
+function setViewBarOpen(open) {
+  document.body.classList.toggle('vb-open', open);
+  $('vb-toggle').setAttribute('aria-expanded', String(open));
 }
 
 /** 表示の切り替え：表かギャラリーを選ぶ */
@@ -3115,6 +3128,7 @@ function updateModeBtns() {
   mode.firstChild.replaceWith(icon(state.gallery ? 'gallery' : 'table'));
   for (const id of ['vb-sort', 'vb-filter']) $(id).disabled = !cols;
   const v = state.key ? viewOf(state.key) : { sorts: [], filters: [] };
+  $('vb-toggle').classList.toggle('has-view', cols && v.sorts.length + v.filters.length > 0);
   for (const [id, n] of [['vb-sort', v.sorts.length], ['vb-filter', v.filters.length]]) {
     $(id).classList.toggle('on', cols && n > 0);
     const c = $(`${id}-n`);

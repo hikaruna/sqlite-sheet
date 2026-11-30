@@ -1007,6 +1007,14 @@ body.dropping::after {
   body:not(.at-home).has-sel:not(.edit-err) .home-done { display: block; }
   body:not(.at-home).has-sel.edit-err .home-cancel { display: block; }
   .topbar .tb-btn.phone-only { width: 36px; height: 36px; }
+  /* ビューのバーは上部バーの ▾ で開け閉めする。▾ は ☰ の左隣。並べ替え・絞り込み中は点 */
+  body:not(.vb-open) .viewbar { display: none; }
+  #vb-toggle { position: relative; }
+  body.vb-open #vb-toggle .ico { transform: rotate(180deg); }
+  .vb-dot { display: none; position: absolute; top: 7px; right: 6px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  #vb-toggle.has-view .vb-dot { display: block; }
+  /* ツールバーはセルのことだけ。トランザクション・保護はメニュー（データ）から、SQL はビューのバーから */
+  .toolbar #tx-begin, .toolbar #prot-btn { display: none; }
 
   /* ふだん：表だけ。選択の枠・色も出さない */
   body:not(.at-home):not(.has-sel) .toolbar, body:not(.at-home):not(.has-sel) .fxbar { display: none; }

@@ -859,6 +859,7 @@ export default {
   "ギャラリー": "Gallery",
   "表で見る": "View as table",
   "表・ギャラリーの切り替え": "Switch between table and gallery",
+  "表示の操作": "View options",
   "表示": "View",
   "並べ替えをすべて解除": "Clear all sorts",
   "絞り込みを追加": "Add filter",
