@@ -633,6 +633,8 @@ body.at-home .viewbar { display: none; }
 .mi-icon { width: 16px; text-align: center; color: var(--text-3); flex: none; }
 .menu-item.danger .mi-icon { color: inherit; }
 .mi-label { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.menu-item:has(.mi-desc) { height: auto; padding: 6px 10px; }
+.mi-desc { display: block; font-size: 12px; color: var(--text-3); white-space: normal; }
 .menu-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .menu-header { padding: 6px 10px 4px; font-size: 11px; color: var(--text-3); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ask, .filter-form, .add-col, .fk-picker { display: grid; gap: 8px; padding: 12px; width: 300px; }

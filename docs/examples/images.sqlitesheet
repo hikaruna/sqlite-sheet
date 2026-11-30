@@ -1,0 +1,75 @@
+{
+  "format": "sqlite-sheet",
+  "version": 1,
+  "db": "images.sqlite",
+  "sheets": [
+    {
+      "type": "table",
+      "name": "pics",
+      "widths": {
+        "url": 260
+      },
+      "heights": [
+        [
+          [
+            1
+          ],
+          90
+        ]
+      ],
+      "format": {
+        "wrap": [
+          [
+            [
+              1
+            ],
+            "note"
+          ]
+        ],
+        "image": [
+          [
+            [
+              1
+            ],
+            "url"
+          ],
+          [
+            [
+              2
+            ],
+            "url"
+          ],
+          [
+            [
+              4
+            ],
+            "url"
+          ],
+          [
+            [
+              5
+            ],
+            "url"
+          ],
+          [
+            [
+              6
+            ],
+            "url"
+          ],
+          [
+            [
+              7
+            ],
+            "url"
+          ]
+        ]
+      }
+    },
+    {
+      "type": "query",
+      "name": "メモあり",
+      "sql": "SELECT id, note FROM pics WHERE note IS NOT NULL"
+    }
+  ]
+}

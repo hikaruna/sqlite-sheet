@@ -155,7 +155,7 @@ export function menu(anchor, items, opts) {
     return el('button.menu-item', {
       class: it.danger ? 'danger' : '', disabled: it.disabled,
       on: { click: () => { closePopover(); it.action?.(); } },
-    }, el('span.mi-icon', it.icon || ''), el('span.mi-label', it.label), it.kbd ? el('kbd', it.kbd) : null);
+    }, el('span.mi-icon', it.icon || ''), el('span.mi-label', it.label, it.desc ? el('span.mi-desc', it.desc) : null), it.kbd ? el('kbd', it.kbd) : null);
   }));
   return popover(anchor, list, opts);
 }
