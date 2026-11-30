@@ -492,27 +492,28 @@ function buildChrome() {
       el('button.icon-btn.menubar-all', { title: tr('メニュー'), 'aria-label': tr('メニュー'), on: { click: (e) => allMenu(e.currentTarget) } }, '☰')),
     // ツールバー（シート画面だけ）：編集の取り消し・表示の操作・パネル
     el('div.toolbar',
-      el('button#undo-btn.tb-btn', { title: tr('元に戻す'), disabled: true, on: { click: doUndo } }, icon('undo')),
-      el('button#redo-btn.tb-btn', { title: tr('やり直す'), disabled: true, on: { click: doRedo } }, icon('redo')),
+      el('button#undo-btn.tb-btn', { title: tr('元に戻す'), 'aria-label': tr('元に戻す'), disabled: true, on: { click: doUndo } }, icon('undo')),
+      el('button#redo-btn.tb-btn', { title: tr('やり直す'), 'aria-label': tr('やり直す'), disabled: true, on: { click: doRedo } }, icon('redo')),
       el('span.vsep'),
+      // PC ではここにビューのバーの中身（表示・並べ替え・絞り込み）が入る（placeBars）
+      el('span#tb-view.tb-slot'),
+      el('span.vsep.tb-view-sep'),
+      // セルごとの書式（折り返し・画像表示など。スプレッドシートのツールバーと同じく、押すと選べる）
+      ...formatButtons(),
+      el('span.grow'),
+      // ここから右は SQLite ならではの道具。ボタンはアイコンだけで、名前はツールチップ
       // トランザクション：ふだんは「開始」、実行中は確定・取り消しをその場で
-      el('button#tx-begin.tb-btn', { title: tr('トランザクションを開始（確定するまで変更を保存しない）'), on: { click: beginTx } }, icon('tx'), el('span.tb-label', tr('トランザクション'))),
+      el('button#tx-begin.tb-btn', { title: tr('トランザクションを開始（確定するまで変更を保存しない）'), 'aria-label': tr('トランザクション'), on: { click: beginTx } }, icon('tx')),
       el('span#tx-box.tx-box', { hidden: true },
         el('span.tx-label', { title: tr('確定するまで変更は保存されません') }, tr('● トランザクション中')),
         el('button.tb-btn.tx-commit', { title: tr('確定（COMMIT）'), on: { click: commitTx } }, tr('確定')),
         el('button.tb-btn.tx-rollback', { title: tr('取り消し（ROLLBACK）'), on: { click: rollbackTx } }, tr('取り消し'))),
-      el('span.vsep'),
       // 保護：テーブルなら常に出す（保護がなくても、ここから新しく保護できる）
-      el('button#prot-btn.tb-btn', { title: tr('シートと範囲の保護'), on: { click: (e) => protPanel(e.currentTarget) } }, icon('lock'), el('span.tb-label', tr('保護')), el('span#prot-n.tb-count', { hidden: true })),
+      el('button#prot-btn.tb-btn', { title: tr('シートと範囲の保護'), 'aria-label': tr('保護'), on: { click: (e) => protPanel(e.currentTarget) } }, icon('lock'), el('span#prot-n.tb-count', { hidden: true })),
+      el('button#console-btn.tb-btn', { title: tr('SQL コンソール（{0}`）', [MOD]), 'aria-label': 'SQL', on: { click: () => toggleConsole() } }, icon('terminal')),
+      // PC ではここに「設計」が入る
+      el('span#tb-panel.tb-slot'),
       el('span.vsep'),
-      // 表とフォーム（1行ずつのカード）の切り替え
-      el('button#mode-btn.tb-btn', { title: tr('ギャラリーで見る'), disabled: true, on: { click: () => setMode(state.gallery ? 'table' : 'gallery') } }, icon('gallery'), el('span.tb-label', tr('ギャラリー'))),
-      el('span.vsep'),
-      // セルごとの書式（折り返し・画像表示など。スプレッドシートのツールバーと同じく、押すと選べる）
-      ...formatButtons(),
-      el('span.grow'),
-      el('button#panel-btn.tb-btn', { title: tr('テーブルの設計（列・キー・制約）'), on: { click: () => togglePanel() } }, icon('design'), el('span.tb-label', tr('設計'))),
-      el('button#console-btn.tb-btn', { title: tr('SQL コンソール（{0}`）', [MOD]), on: { click: () => toggleConsole() } }, icon('terminal'), el('span.tb-label', 'SQL')),
       el('button.tb-btn.cmd-btn', { title: tr('コマンド（{0}K）', [MOD]), on: { click: () => palette() } }, el('kbd.tb-kbd', `${MOD}K`))),
     // 数式バー（値のエリア）：名前ボックス ＋ fx ＋ 入力欄
     el('div.fxbar',
@@ -530,6 +531,7 @@ function buildChrome() {
       el('button.sym-key', { type: 'button', dataset: { keepInput: '' }, on: { click: () => insertSym(k) } }, k))),
     el('main.workspace',
       el('section#sheet.sheet',
+        viewBar(),
         el('div#sheet-head.sheet-head'),
         el('div#trust-bar.trust-bar', { hidden: true }),
         el('div#grid-host.grid-host')),
@@ -567,6 +569,8 @@ function buildChrome() {
   addEventListener('keydown', onGlobalKey);
   // iPhone：シート画面ではページ全体を拡大させない（表は Grid が自分で拡大する）。
   // document に付けると、ホームで引っ張って更新できなくなるおそれがあるので、シート画面の要素にだけ付ける
+  placeBars();
+  phone.addEventListener('change', placeBars);
   for (const sel of ['.topbar', '.toolbar', '.fxbar', '.workspace', '.bottombar']) {
     document.querySelector(sel).addEventListener('gesturestart', (e) => { if (!document.body.classList.contains('at-home')) e.preventDefault(); });
   }
@@ -3069,12 +3073,79 @@ async function setMode(mode) {
   updateModeBtns();
 }
 
+// ---------- ビューのバー（シートの上：表示の切り替え・並べ替え・絞り込み・設計） ----------
+// 選択やモードに関係なく出すので、スマホのギャラリーからも表に戻れ、設計も開ける
+function viewBar() {
+  const btn = (id, ic, title, onClick, ...extra) => el(`button#${id}.tb-btn`, { title, 'aria-label': title, disabled: true, on: { click: (e) => onClick(e.currentTarget) } }, icon(ic), ...extra);
+  const count = (id) => el(`span#${id}-n.tb-count`, { hidden: true });
+  return el('div#viewbar.viewbar',
+    // PC では中身ごとツールバーに移す（placeBars）
+    el('span#vb-view.vb-view',
+      btn('vb-mode', 'table', tr('表・ギャラリーの切り替え'), modeMenu, el('span.vb-caret', '▾')),
+      btn('vb-sort', 'sort', tr('並べ替え'), viewSortMenu, count('vb-sort')),
+      btn('vb-filter', 'filter', tr('絞り込み'), filterMenu, count('vb-filter'))),
+    el('span.grow'),
+    el('button#panel-btn.tb-btn', { title: tr('テーブルの設計（列・キー・制約）'), 'aria-label': tr('テーブルの設計'), on: { click: () => togglePanel() } }, icon('design')));
+}
+
+/**
+ * PC ではビューのバーの中身と「設計」をツールバーに入れ、数式バーを表の真上に置く（帯を減らす）。
+ * スマホはツールバーが下に出てセルを選んでいるときだけなので、ビューのバーはシートの上に残す
+ */
+function placeBars() {
+  const pc = !phone.matches, fx = document.querySelector('.fxbar');
+  (pc ? $('tb-view') : $('viewbar')).prepend($('vb-view'));
+  (pc ? $('tb-panel') : $('viewbar')).append($('panel-btn'));
+  if (pc) $('grid-host').before(fx); else document.querySelector('.sym-row').before(fx);
+  document.body.classList.toggle('bars-merged', pc);
+}
+
+/** 表示の切り替え：表かギャラリーを選ぶ */
+function modeMenu(anchor) {
+  menu(anchor, [
+    { label: tr('表'), icon: state.gallery ? '' : '✓', action: () => setMode('table') },
+    { label: tr('ギャラリー'), icon: state.gallery ? '✓' : '', action: () => setMode('gallery') },
+  ]);
+}
+
 function updateModeBtns() {
-  const m = $('mode-btn');
-  if (!m) return;
-  m.disabled = !state.grid;
-  m.replaceChildren(icon(state.gallery ? 'table' : 'gallery'), el('span.tb-label', state.gallery ? tr('表') : tr('ギャラリー')));
-  m.title = state.gallery ? tr('表で見る') : tr('ギャラリーで見る');
+  const has = !!state.grid, cols = has && !!state.source?.columns.length;
+  const mode = $('vb-mode');
+  mode.disabled = !has;
+  mode.firstChild.replaceWith(icon(state.gallery ? 'gallery' : 'table'));
+  for (const id of ['vb-sort', 'vb-filter']) $(id).disabled = !cols;
+  const v = state.key ? viewOf(state.key) : { sorts: [], filters: [] };
+  for (const [id, n] of [['vb-sort', v.sorts.length], ['vb-filter', v.filters.length]]) {
+    $(id).classList.toggle('on', cols && n > 0);
+    const c = $(`${id}-n`);
+    c.hidden = !cols || !n; c.textContent = n;
+  }
+}
+
+/** 並べ替え：列を選ぶ。並べ替え中の列は押すたびに昇順／降順を切り替える */
+function viewSortMenu(anchor) {
+  const v = viewOf(state.key);
+  menu(anchor, [
+    { header: tr('並べ替え') },
+    ...state.source.columns.map((c) => {
+      const i = v.sorts.findIndex((s) => s.col === c.name);
+      return { label: c.name, icon: i < 0 ? '' : v.sorts[i].dir === 'asc' ? '↑' : '↓', action: () => (i < 0 ? pushSort(c.name, 'asc') : toggleSortDir(i)) };
+    }),
+    ...(v.sorts.length ? ['-', { label: tr('並べ替えをすべて解除'), icon: '×', action: () => { v.sorts = []; reloadSheet(); } }] : []),
+  ]);
+}
+
+/** 絞り込み：まだ無ければすぐ条件の入力を開く。あれば今の条件の一覧と追加 */
+function filterMenu(anchor) {
+  const v = viewOf(state.key), first = state.source.columns[0].name;
+  if (!v.filters.length) { filterPopover(anchor, first); return; }
+  menu(anchor, [
+    { header: tr('絞り込み') },
+    ...v.filters.map((f, i) => ({ label: filterText(f), icon: '⏷', action: () => filterPopover(anchor, f.col, i) })),
+    '-',
+    { label: tr('絞り込みを追加'), icon: tr('＋'), action: () => filterPopover(anchor, first) },
+    { label: tr('絞り込みをすべて解除'), icon: '×', action: () => { v.filters = []; reloadSheet(); } },
+  ]);
 }
 
 async function reloadSheet() {
@@ -3089,6 +3160,12 @@ async function reloadSheet() {
 }
 
 // ---------- シート上部（クエリ編集・絞り込みチップ） ----------
+/** 絞り込みの条件を短い文にする（チップとメニューで使う） */
+function filterText(f) {
+  const op = FILTER_OPS.find((o) => o.id === f.op);
+  return `${f.col} ${op?.label.replace(/^\S+ /, '') ?? f.op}${op?.noValue ? '' : tr(' 「') + f.value + tr('」')}`;
+}
+
 function renderSheetHead(kind, name, error) {
   const head = $('sheet-head');
   const parts = [];
@@ -3109,7 +3186,7 @@ function renderSheetHead(kind, name, error) {
     view.filters.map((f, i) => el('span.chip.filter', {
       title: tr('クリックで編集'),
       on: { click: (e) => { if (!e.target.closest('.chip-x')) filterPopover(e.currentTarget, f.col, i); } },
-    }, `${f.col} ${FILTER_OPS.find((o) => o.id === f.op)?.label.replace(/^\S+ /, '') ?? f.op}${FILTER_OPS.find((o) => o.id === f.op)?.noValue ? '' : tr(' 「') + f.value + tr('」')}`,
+    }, filterText(f),
     el('button.chip-x', { title: tr('絞り込みを解除'), on: { click: () => { view.filters.splice(i, 1); reloadSheet(); } } }, '×'))),
     el('span.grow'),
     kind === 't' && state.source ? el('code.sheet-sql', { title: tr('このシートが実行している SQL') }, state.source.displaySql()) : null,
@@ -3117,6 +3194,7 @@ function renderSheetHead(kind, name, error) {
   // 並べ替え・絞り込みがあるときだけ出す
   if (view.sorts.length || view.filters.length) parts.push(chips);
   head.replaceChildren(...parts);
+  updateModeBtns();
   updateProtBtn(kind);
 }
 
