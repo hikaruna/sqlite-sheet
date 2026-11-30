@@ -306,11 +306,16 @@ body.at-home .viewbar { display: none; }
   border-right: 1px solid var(--line); font-weight: 600; user-select: none; cursor: default;
 }
 /* 狭いときは右からはみ出た分を切る。列名は最後まで残し、それでも入らなければ列名も「…」で切る */
-.gh-inner { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; gap: 4px; padding: 0 4px 0 8px; overflow: hidden; }
-.gh-inner > * { flex-shrink: 0; }
-.gh-inner > .gh-name { max-width: 100%; }
+.gh-inner { flex: 1; min-width: 0; height: 100%; display: flex; align-items: center; padding: 0 2px 0 8px; overflow: hidden; }
+.gh-inner > * { flex-shrink: 1000; min-width: 0; overflow: hidden; }
+.gh-inner > .gh-name { flex-shrink: 1; }
+.gh-inner > .gh-spacer { flex-shrink: 1; }
+/* 間は部品の中で空ける（縮んで幅 0 になった部品の分の隙間を残さない） */
+.gh-more { display: flex; align-items: center; }
+.gh-more:empty { display: none; }
+.gh-more > * { flex: none; margin-left: 4px; }
 .gh-cell:hover { background: var(--surface-3); }
-.gh-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.gh-name { text-overflow: ellipsis; white-space: nowrap; }
 .gh-spacer { flex: 1; }
 .gh-badge {
   flex: none; font-size: 10px; font-weight: 600; line-height: 16px; padding: 0 4px; border-radius: 4px;
@@ -327,11 +332,12 @@ body.at-home .viewbar { display: none; }
 .gh-badge.label.auto { opacity: .4; }
 .gh-sort, .gh-filter { color: var(--accent); font-size: 12px; }
 .gh-btn {
-  flex: none; width: 20px; height: 22px; border: 0; border-radius: 4px; background: none;
-  color: var(--text-3); opacity: 0; font-size: 14px; padding: 0;
+  width: 16px; height: 16px; border: 0; background: none;
+  color: var(--text-2); padding: 0; display: inline-flex; align-items: center; justify-content: center;
 }
-.gh-cell:hover .gh-btn { opacity: 1; }
-.gh-btn:hover { background: var(--line); color: var(--text); }
+.gh-inner > .gh-btn { flex: none; overflow: visible; order: 1; margin-left: 2px; }
+.gh-btn .ico { width: 16px; height: 16px; }
+.gh-btn:hover { color: var(--text); }
 .gh-resize { position: absolute; right: -3px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 1; }
 .gh-resize:hover { background: var(--accent-line); }
 /* 行番号の欄の下の境目：ドラッグで行の高さを変える（下の行に隠れないよう行の内側に置く） */
@@ -891,9 +897,6 @@ body.dropping::after {
 }
 /* 行ごと選んでいるときの、行番号の欄の右下の境目に出す高さを変えるつまみ */
 .gr-knob::after { content: '▴▾'; writing-mode: vertical-lr; letter-spacing: -2px; }
-@media (hover: none) {
-  .gh-btn { opacity: 1; }
-}
 @media (hover: none) and (pointer: coarse) {
   /* ダブルタップでの拡大をやめる。長押しで文字選択・吹き出しを出さない */
   html { touch-action: manipulation; }
@@ -912,7 +915,7 @@ body.dropping::after {
      マウスで操作しているとき（grid.js が .grid-touch を外す）は帯で幅・高さを変えられるようにする */
   .grid-touch .gh-resize { pointer-events: none; }
   .grid-touch .gr-resize { pointer-events: none; }
-  .gh-btn { width: 28px; height: 28px; }
+  .gh-btn { width: 20px; height: 20px; }
   .icon-btn { width: 36px; height: 36px; }
   .tool-btn, .btn { height: 36px; }
   .tb-btn { height: 34px; min-width: 34px; }
