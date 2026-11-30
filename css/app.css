@@ -387,6 +387,8 @@ body.at-home .viewbar { display: none; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
 }
 .gc.info-below .gc-info { color: var(--text-2); text-align: center; }
+.gc.wrap.info-below .gc-info { white-space: pre-wrap; overflow-wrap: anywhere; }
+.gc.imgurl.wrap .gc-info { line-height: 16px; }
 .gc.info-over .gc-info {
   color: #fff;
   text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000, 0 -1px 0 #000, 0 1px 0 #000, -1px 0 0 #000, 1px 0 0 #000;
