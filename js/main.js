@@ -1953,6 +1953,12 @@ function formatTargets(name) {
   return g && !g.none ? g.selectedCells().filter((x) => g.canFormat(name, x.r, x.row, x.c)) : [];
 }
 
+/** 書式が変わったとき、表のほかにギャラリーのカードと詳細カード（シートの行）も描き直す */
+function refreshFormatViews() {
+  state.gallery?.refresh();
+  state.detail?.refresh();
+}
+
 /**
  * ツールバーの書式ボタン：選んでいる範囲に対象のセルがなければ灰色。
  * 対象のセルが全部その書式ならオンの見た目（メニューの ✓ と同じ判定）
@@ -3548,10 +3554,10 @@ function gridHooks(kind) {
     },
     // セルごとの書式も元に戻せる。before / after: 既定と違うセルのキーの配列
     onFormat: (name, key, before, after) => {
-      updateFormatButtons();
+      updateFormatButtons(); refreshFormatViews();
       const store = CELL_FORMATS[name].store;
       const apply = (keys) => {
-        if (state.grid?.source.widthKey === key) { state.grid.setFormatKeys(name, keys); updateFormatButtons(); return; }
+        if (state.grid?.source.widthKey === key) { state.grid.setFormatKeys(name, keys); updateFormatButtons(); refreshFormatViews(); return; }
         try { if (keys.length) localStorage.setItem(store + key, JSON.stringify(keys)); else localStorage.removeItem(store + key); } catch { /* 無視 */ }
       };
       const sheet = state.key, f = FORMAT_UI.find((x) => x.name === name);

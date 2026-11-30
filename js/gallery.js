@@ -75,6 +75,9 @@ export class GalleryView {
 
   get count() { return this.grid.rowCount; }
 
+  /** 書式が変わったとき：サムネイルにする列から決め直して描き直す */
+  refresh() { this.pick = null; this.picking = null; this.layout = null; return this.render(); }
+
   async render() {
     const g = this.grid;
     if (!this.pick) {
