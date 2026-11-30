@@ -632,6 +632,16 @@ body.at-home .viewbar { display: none; }
 .ask, .filter-form, .add-col, .fk-picker { display: grid; gap: 8px; padding: 12px; width: 300px; }
 .ask-title { font-weight: 650; }
 .ask-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+/* 並べ替えのポップオーバー：つまみ・列名・向き・解除の行を、上ほど優先で並べる */
+.sort-pop { display: grid; gap: 8px; padding: 12px; width: 300px; }
+.sort-pop:focus, .filter-form:focus { outline: none; }
+.sort-list:empty { display: none; }
+.sort-row { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 2px; border-radius: 6px; }
+.sort-row.dragging { background: var(--surface-2); }
+.sort-grip { display: inline-grid; place-items: center; width: 24px; height: 32px; color: var(--text-3); cursor: grab; touch-action: none; }
+.sort-grip .ico { stroke-width: 3; }
+.sort-col { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sort-add { width: auto; max-width: 60%; }
 .fk-list { max-height: 280px; overflow: auto; display: grid; margin: 0 -6px; }
 .fk-item { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px; border: 0; border-radius: 6px; background: none; text-align: left; }
 .fk-item.on, .fk-item:hover { background: var(--accent-soft); }
@@ -931,6 +941,7 @@ body.dropping::after {
   }
   .popover.as-sheet .menu { max-height: none; }
   .popover.as-sheet .ask, .popover.as-sheet .filter-form, .popover.as-sheet .add-col,
+  .popover.as-sheet .sort-pop,
   .popover.as-sheet .fk-picker, .popover.as-sheet .prot-panel { width: auto; max-width: none; }
   .palette-pop.as-sheet { width: 100%; }
   .modal { width: calc(100vw - 16px); padding: 18px 16px 14px; }
