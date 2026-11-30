@@ -1078,9 +1078,9 @@ body.dropping::after {
 }
 
 /* ビューの「トリガーで編集できます」：押すとトリガーの画面 */
-button.view-ops { border: 0; background: none; padding: 0 4px; font: inherit; color: var(--accent); cursor: pointer; }
-button.view-ops.muted { color: var(--text-2); }
-button.view-ops:hover { text-decoration: underline; }
+/* 設計パネルに置いた SQL の欄（スマホ）：見出しがあるので欄の中の名札は出さず、高さを取る */
+.panel .query-actions > .muted.sm:first-child { display: none; }
+.panel .query-input { min-height: 120px; }
 /* トリガーの画面 */
 .modal.triggers { width: min(640px, calc(100vw - 32px)); }
 .trig-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 12px; }
