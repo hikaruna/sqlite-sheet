@@ -2672,6 +2672,9 @@ async function openDetail({ focus = true } = {}) {
       // シートの行を移る前に、参照先のページの未保存も確かめる。移ったら参照先は閉じる
       beforeMove: () => refsCanLeave(0),
       onRowChange: () => dropRefs(0),
+      // 欄を選んだら、表の選択をそのセルへ（ツールバーの書式がその欄に効く）
+      onFieldSelect: (r, c) => { if (g.none || g.cur.r !== r || g.cur.c !== c || g.colSelect) g.moveTo(r, c); },
+      onFieldMenu: (c, anchor) => headerMenu(c, anchor),
     });
   }
   $('detail').hidden = false;

@@ -22,6 +22,8 @@ export class FormView {
    *   onError(err): 知らせる
    *   onUndo(), onRedo(): 元に戻す・やり直す
    *   onClose(): パネルを閉じる
+   *   onFieldSelect(r, c): 欄を選んだ（表の選択をそのセルへ移して、書式の対象にする）
+   *   onFieldMenu(c, anchor): 欄の名前を右クリック・長押しした（列メニュー）
    * }
    */
   constructor(host, grid, hooks = {}) {
@@ -102,6 +104,7 @@ export class FormView {
     this.built = { r: this.r, id, mode: this.mode };
     this.edits = new Map();
     this.fields = g.cols.map((col, c) => (show ? this.showField(col, c) : this.field(col, c)));
+    this.fields.forEach((f, c) => this.wireField(f.box, c));
     const total = g.rowCount;
     const canEdit = g.cols.some((col, c) => g.canEdit(this.r, c));
     const expanded = !!this.hooks.expanded?.();
@@ -173,6 +176,31 @@ export class FormView {
         x.go ? el('button.form-crumb', { on: { click: x.go } }, x.text) : el('span', x.text), el('span.form-crumb-sep', ' > ')]), el('span', label));
     } else this.titleEl.textContent = label;
     this.titleEl.title = this.titleEl.textContent;
+  }
+
+  /** 欄を選んだら知らせる。名前の右クリック・長押しで列メニュー（iPhone は長押しで contextmenu が来ないので自分で測る） */
+  wireField(box, c) {
+    if (!this.isNew) {
+      box.addEventListener('focusin', () => this.hooks.onFieldSelect?.(this.r, c));
+      box.addEventListener('pointerdown', () => this.hooks.onFieldSelect?.(this.r, c));
+    }
+    const label = box.querySelector('.form-label');
+    if (!label || !this.hooks.onFieldMenu) return;
+    const open = () => this.hooks.onFieldMenu(c, label);
+    label.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!this.pressed) open(); });
+    label.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return;
+      const x = e.clientX, y = e.clientY;
+      const stop = () => { clearTimeout(t); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); window.removeEventListener('pointercancel', stop); };
+      const move = (ev) => { if (Math.hypot(ev.clientX - x, ev.clientY - y) > 10) stop(); };
+      const t = setTimeout(() => {
+        stop(); open();
+        // 長押しのあとの contextmenu と click は捨てる
+        this.pressed = true; setTimeout(() => { this.pressed = false; }, 600);
+        label.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); }, { capture: true, once: true });
+      }, 500);
+      window.addEventListener('pointermove', move); window.addEventListener('pointerup', stop); window.addEventListener('pointercancel', stop);
+    });
   }
 
   /** show の列1つ：名前と値（読むだけ） */
