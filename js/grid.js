@@ -669,6 +669,8 @@ export class Grid {
       const line = el('div.gr-measure', { style: { display: 'flex', alignItems: 'flex-start' } });
       if (row) for (let c = 0; c < this.cols.length; c++) {
         if (!this.isFormat('wrap', r0 + i, row, c)) continue;
+        // 画像で出すセルは高さを決めない（URL の文字は、絵の横か下の空いた所で折り返す）
+        if (this.imageSrc(row.values[c], r0 + i, row, c)) continue;
         const cell = el('div.gc', { style: { width: this.colW(c) + 'px', height: 'auto' } });
         this.fillCell(cell, row.values[c], this.cols[c], row, r0 + i, c);
         line.append(cell); any = true;
@@ -1072,7 +1074,8 @@ export class Grid {
     const t = s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) + '…' : s;
     // 画像で表示する URL：BLOB と同じプレビュー。付加情報は URL の文字（読めなければ文字だけに戻る）
     const src = this.imageSrc(v, r, row, c);
-    if (src) { cell.classList.add('imgurl'); preview(cell, src, t, true, this.isFormat('info', r, row, c)); return; }
+    // 折り返すセルなら、絵の横に置いた URL の文字も折り返す
+    if (src) { cell.classList.add('imgurl'); if (this.isFormat('wrap', r, row, c)) cell.classList.add('wrap'); preview(cell, src, t, true, this.isFormat('info', r, row, c)); return; }
     // 折り返すセルは改行をそのまま出す。折り返さないセルは1行なので、改行があることだけ ⏎ で見せる
     if (this.isFormat('wrap', r, row, c)) { cell.classList.add('wrap'); cell.textContent = t; }
     else cell.textContent = t.replaceAll('\n', ' ⏎ ');
@@ -2027,7 +2030,9 @@ function placeInfo(cell, img, info) {
     cell.classList.remove('info-below', 'info-over');
     if (cell.clientWidth - (x + w) >= INFO_ROOM) { info.removeAttribute('style'); return; }
     const below = cell.clientHeight - (y + h) >= INFO_LINE;
-    Object.assign(info.style, { left: x + 'px', width: w + 'px', top: (below ? y + h : y + h - INFO_LINE) + 'px' });
+    // 折り返すセルで絵の下に置くときは、下の空き全部を使って折り返す
+    const room = below && cell.classList.contains('wrap') ? cell.clientHeight - (y + h) : null;
+    Object.assign(info.style, { left: x + 'px', width: w + 'px', top: (below ? y + h : y + h - INFO_LINE) + 'px', height: room ? room + 'px' : '' });
     cell.classList.add(below ? 'info-below' : 'info-over');
   });
 }
