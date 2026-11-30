@@ -463,7 +463,7 @@ function buildChrome() {
         // スマホだけ：検索窓の内側の左に、操作をまとめたメニュー（左から出る）を開くボタン
         el('button.icon-btn.home-menu-btn', { title: tr('メニュー'), 'aria-label': tr('メニュー'), on: { click: homeDrawer } }, '☰'),
         el('input#db-search.db-search-input', {
-          type: 'search', placeholder: tr('データベースを検索'), spellcheck: false, autocomplete: 'off',
+          type: 'search', placeholder: tr('データベースを検索・URL を開く'), spellcheck: false, autocomplete: 'off',
           'aria-label': tr('データベースを検索'), role: 'combobox', 'aria-expanded': 'false', 'aria-controls': 'db-search-list',
           on: { input: renderSearch, focus: renderSearch, keydown: onSearchKey, blur: () => setTimeout(hideSearch, 150) },
         }),
@@ -693,7 +693,6 @@ async function showWelcome() {
       el('div.home-tools',
         el('button.btn.primary', { title: tr('空のデータベースを作る'), on: { click: newDb } }, tr('＋ 新規作成')),
         el('button.btn', { title: tr('.sqlite・.sqlitesheet ファイルを開く（ドラッグ＆ドロップでも可）'), on: { click: openFileDialog } }, tr('📂 ファイルから開く…')),
-        isPwa() ? el('button.btn', { title: tr('Web 上の .sqlite ファイルを URL で開く（保存するまで何も残らない）'), on: { click: (e) => openUrlDialog(e.currentTarget) } }, tr('🌐 URL から開く…')) : null,
         el('button.btn', { title: tr('サンプルのデータベースを作る'), on: { click: (e) => sampleMenu(e.currentTarget) } }, tr('✨ サンプル'), el('span.caret', ' ▾'))),
       el('section.home-section',
         el('div.home-section-head',
@@ -743,7 +742,6 @@ function homeDrawer() {
   const items = [
     { label: tr('新規作成'), icon: tr('＋'), run: newDb },
     { label: tr('ファイルから開く…'), icon: '📂', run: openFileDialog },
-    isPwa() ? { label: tr('URL から開く…'), icon: '🌐', run: () => openUrlDialog($('db-search')) } : null,
     { label: tr('サンプル'), icon: '✨', run: () => sampleMenu($('db-search')) },
   ].filter(Boolean);
   const close = () => {
@@ -763,24 +761,29 @@ function homeDrawer() {
   requestAnimationFrame(() => wrap.classList.add('open'));
 }
 
-// ホームの検索窓：入力に合う DB をプルダウンで出し、選ぶと開く
+// ホームの検索窓：入力に合う DB をプルダウンで出し、選ぶと開く。
+// URL らしい入力なら、一覧の先頭に「この URL を開く」を足す（DB の名前に使えない / か : があるか、DB ファイルの拡張子で終わる）
 let searchHits = [], searchSel = 0;
+const looksLikeUrl = (s) => !/\s/.test(s) && (/[/:]/.test(s) || /\.(sqlite3?|db|sqlitesheet)$/i.test(s));
 function renderSearch() {
   const input = $('db-search'), list = $('db-search-list');
-  const q = input.value.trim().toLowerCase();
-  searchHits = q ? state.dbs.filter((n) => n.toLowerCase().includes(q)) : [];
-  searchSel = Math.min(searchSel, Math.max(0, searchHits.length - 1));
+  const raw = input.value.trim(), q = raw.toLowerCase();
   if (!q) { hideSearch(); return; }
+  const k = looksLikeUrl(raw) ? urlKind(raw) : null;
+  searchHits = [...(k ? [{ url: raw, kind: k.kind }] : []), ...state.dbs.filter((n) => n.toLowerCase().includes(q))];
+  searchSel = Math.min(searchSel, Math.max(0, searchHits.length - 1));
   list.replaceChildren(...(searchHits.length
     ? searchHits.map((n, i) => el('button.db-search-item' + (i === searchSel ? '.active' : ''), {
       role: 'option', 'aria-selected': String(i === searchSel), tabIndex: -1,
       on: { mousedown: (e) => e.preventDefault(), click: () => pickSearch(n) },
-    }, el('span.home-row-icon', appIcon()), el('span', n)))
+    }, ...(n.url
+      ? [el('span.home-row-icon', '🌐'), el('span.dsi-text', el('span', tr('この URL を開く')), el('span.dsi-desc', URL_KINDS[n.kind]))]
+      : [el('span.home-row-icon', appIcon()), el('span', n)])))
     : [el('div.db-search-none', tr('見つかりません'))]));
   list.hidden = false; input.setAttribute('aria-expanded', 'true');
 }
 function hideSearch() { $('db-search-list').hidden = true; $('db-search').setAttribute('aria-expanded', 'false'); }
-function pickSearch(n) { $('db-search').value = ''; hideSearch(); $('db-search').blur(); openDb(n); }
+function pickSearch(n) { $('db-search').value = ''; hideSearch(); $('db-search').blur(); if (n.url) openUrl(n.url); else openDb(n); }
 function onSearchKey(e) {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault();
@@ -1783,8 +1786,16 @@ async function openUrlDialog(anchor) {
       return tr('http(s) の URL を入力してください');
     },
   });
-  if (!v) return;
-  const u = new URL(v, location.href);
+  if (v) return openUrl(v);
+}
+
+/**
+ * 開く URL の種類。'app'：このアプリの URL（共有リンクなど）／'project'：.sqlitesheet／'db'：DB ファイル。http(s) でなければ null
+ */
+function urlKind(v) {
+  let u;
+  try { u = new URL(v, location.href); } catch { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
   // このアプリの URL：公開版・検証用など別のオリジンのものでも、パスと引数をこちらで開く。
   // ?db=・?project=・?sheet=・sheets[…]・queryN=、# の db_embed・data・range・sort・filter のどれかがあるか、同じオリジンで拡張子のないパスならアプリの URL。
   // DB の入っていないリンク（/<DB 名>?sheet=…#range=…）は、この端末の同じ名前の DB を開く
@@ -1794,12 +1805,19 @@ async function openUrlDialog(anchor) {
     || [...u.searchParams.keys()].some((k) => /^query\d+$|^sheets\[/.test(k))
     || ['db_embed', 'data', 'range', 'sort', 'filter'].some((k) => hp.has(k))
     || (u.origin === location.origin && u.pathname.startsWith(BASE) && !last.includes('.'));
-  if (isApp) {
+  return { u, kind: isApp ? 'app' : /\.sqlitesheet$/i.test(u.pathname) ? 'project' : 'db' };
+}
+const URL_KINDS = { app: tr('共有リンク'), project: tr('プロジェクト'), db: tr('データベースファイル・保存するまで何も残らない') };
+
+/** URL を開く（URL から開くダイアログ・ホームの検索欄） */
+function openUrl(v) {
+  const { u, kind } = urlKind(v);
+  if (kind === 'app') {
     // パスの最後が DB 名（保存するときの名前の候補）。公開先によって手前のパスが違うので最後だけ使う
     history.pushState(null, '', BASE + u.pathname.split('/').pop() + u.search + u.hash);
     return route();
   }
-  history.pushState(null, '', BASE + (/\.sqlitesheet$/i.test(u.pathname) ? '?project=' : '?db=') + encodeURIComponent(v));
+  history.pushState(null, '', BASE + (kind === 'project' ? '?project=' : '?db=') + encodeURIComponent(u.href));
   return route();
 }
 

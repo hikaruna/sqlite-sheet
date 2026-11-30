@@ -798,6 +798,9 @@ body.at-home .topbar > :not(.home-btn, .home-only), body.at-home .bottombar { di
 }
 .db-search-item span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .db-search-item:hover, .db-search-item.active { background: var(--surface-2); }
+.db-search-item:has(.dsi-desc) { height: auto; padding: 6px 10px; }
+.dsi-text { display: flex; flex-direction: column; min-width: 0; }
+.db-search-item .dsi-desc { font-size: 12px; color: var(--text-3); white-space: normal; }
 .db-search-none { padding: 8px 10px; color: var(--text-3); font-size: 13px; }
 .home-empty { margin: 0; padding: 20px 12px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 13px; }
 /* ローカルファイルを直接編集のダイアログ */
