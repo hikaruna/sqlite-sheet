@@ -191,13 +191,18 @@ export class FormView {
       if (v == null) { f.value.textContent = NULL_LABEL; return; }
       if (v instanceof Uint8Array) {
         const btn = el('button.form-blob', { on: { click: () => this.hooks.viewBlob?.(this.r, c) } });
-        this.fillBlob(btn, v);
+        this.fillBlob(btn, v, g.isFormat('info', this.r, row, c));
         f.value.replaceChildren(btn);
         return;
       }
       // 画像で表示する URL：表のセルと同じく画像を出し、下に URL を添える
       const src = typeof v === 'string' ? g.imageSrc(v, this.r, row, c) : null;
-      if (src) { f.value.replaceChildren(el('div.form-url-img', el('img', { src, alt: '' }), el('span.muted', v))); return; }
+      if (src) {
+        // URL の文字は付加情報：表のセルと同じく「プレビューだけ」なら出さず、折り返さないなら1行で切る
+        const info = g.isFormat('info', this.r, row, c) ? el('span.muted', { class: g.isFormat('wrap', this.r, row, c) ? '' : 'nowrap' }, v) : null;
+        f.value.replaceChildren(el('div.form-url-img', el('img', { src, alt: '' }), info));
+        return;
+      }
       const label = row?.labels?.[c];
       f.value.textContent = label != null ? String(label) : String(v);
       // 外部キー：参照先の行の show を開く「›」
@@ -309,14 +314,15 @@ export class FormView {
     });
   }
 
-  fillBlob(btn, v) {
+  /** showInfo: 画像の下に種類と大きさ（付加情報）を出すか */
+  fillBlob(btn, v, showInfo = true) {
     if (!(v instanceof Uint8Array)) { btn.replaceChildren(el('span.muted', v == null ? NULL_LABEL : String(v))); return; }
     const k = sniff(v);
     const text = `${v.length ? k.label : 'BLOB'} ${fmtBytes(v.length)}`;
     if (k.mime.startsWith('image/') && v.length) {
       const url = URL.createObjectURL(new Blob([v], { type: k.mime }));
       this.urls.push(url);
-      btn.replaceChildren(el('img', { src: url, alt: '' }), el('span.muted', text));
+      btn.replaceChildren(el('img', { src: url, alt: '' }), showInfo ? el('span.muted', text) : null);
     } else btn.replaceChildren(el('span', text));
   }
 
