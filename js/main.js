@@ -2523,8 +2523,6 @@ async function showSheet(key, { keepView = true } = {}) {
     key = keys[Math.min(Math.max(prev, 0), keys.length - 1)] || null;
   }
   state.order = keys;
-  // スマホのビューのバーは、シートを移ったら閉じる
-  if (key !== state.key) setViewBarOpen(false);
   state.key = key;
   // URL から来たときは、# の並べ替え・絞り込みをこのシートに当てる
   const fromUrl = state.pendingHash;
@@ -3108,7 +3106,7 @@ function placeBars() {
   document.body.classList.toggle('bars-merged', pc);
 }
 
-/** スマホのビューのバーの開け閉め（毎回閉じた状態から始める） */
+/** スマホのビューのバーの開け閉め。シートを移っても保つ（開き直したときは閉じた状態から） */
 function setViewBarOpen(open) {
   document.body.classList.toggle('vb-open', open);
   $('vb-toggle').setAttribute('aria-expanded', String(open));
