@@ -3136,17 +3136,56 @@ function updateModeBtns() {
   }
 }
 
-/** 並べ替え：列を選ぶ。並べ替え中の列は押すたびに昇順／降順を切り替える */
+/**
+ * 並べ替え：かかっている条件を優先の順（上ほど優先）に並べる。
+ * つまみで順番を変え、向きの切り替え・1つずつの解除・列の追加（最後に足す）ができる
+ */
 function viewSortMenu(anchor) {
   const v = viewOf(state.key);
-  menu(anchor, [
-    { header: tr('並べ替え') },
-    ...state.source.columns.map((c) => {
-      const i = v.sorts.findIndex((s) => s.col === c.name);
-      return { label: c.name, icon: i < 0 ? '' : v.sorts[i].dir === 'asc' ? '↑' : '↓', action: () => (i < 0 ? pushSort(c.name, 'asc') : toggleSortDir(i)) };
-    }),
-    ...(v.sorts.length ? ['-', { label: tr('並べ替えをすべて解除'), icon: '×', action: () => { v.sorts = []; reloadSheet(); } }] : []),
-  ]);
+  const list = el('div.sort-list');
+  const add = el('select.input.sort-add', { 'aria-label': tr('列を追加'), on: { change: () => { v.sorts.push({ col: add.value, dir: 'asc' }); apply(); } } });
+  const clear = el('button.btn.danger-text', { type: 'button', on: { click: () => { v.sorts = []; apply(); } } }, tr('すべて解除'));
+  // 読み込み直すとポップオーバーは閉じるので、終わったら同じボタンからもう一度開く
+  const apply = () => reloadSheet().then(() => viewSortMenu($('vb-sort')));
+  const render = () => {
+    list.replaceChildren(...v.sorts.map((s, i) => el('div.sort-row', { dataset: { i } },
+      el('span.sort-grip', { title: tr('ドラッグで順番を変更'), on: { pointerdown: (e) => dragSortRow(e, list, v, apply) } }, icon('grip')),
+      el('span.sort-col', s.col),
+      el('button.btn.sm', { type: 'button', on: { click: () => { s.dir = s.dir === 'asc' ? 'desc' : 'asc'; apply(); } } }, s.dir === 'asc' ? tr('↑ 昇順') : tr('↓ 降順')),
+      el('button.tb-btn', { type: 'button', title: tr('この並べ替えを解除'), 'aria-label': tr('この並べ替えを解除'), on: { click: () => { v.sorts.splice(i, 1); apply(); } } }, icon('trash')))));
+    const rest = state.source.columns.filter((c) => !v.sorts.some((s) => s.col === c.name));
+    add.replaceChildren(el('option', { value: '', selected: true, disabled: true }, tr('＋ 列を追加')), ...rest.map((c) => el('option', { value: c.name }, c.name)));
+    add.hidden = !rest.length;
+    clear.hidden = !v.sorts.length;
+  };
+  render();
+  // 開いたときのフォーカスはメニュー自体に置く（「＋ 列を追加」に置くと、スマホでは端末の一覧が勝手に開く）
+  popover(anchor, el('div.sort-pop', { tabindex: -1, autofocus: true }, el('div.ask-title', tr('並べ替え（上ほど優先）')), list, el('div.ask-actions', add, el('span.grow'), clear)));
+}
+
+/**
+ * つまみのドラッグで並べ替えの行を動かし、離したら順番を確定する（指でもマウスでも。長押しは要らない）。
+ * 行を DOM の中で動かすとポインターのキャプチャが外れるので、動きと離したことは window で受け取る
+ */
+function dragSortRow(e, list, v, apply) {
+  const row = e.currentTarget.closest('.sort-row');
+  e.preventDefault();
+  row.classList.add('dragging');
+  const move = (ev) => {
+    const over = [...list.children].find((r) => r !== row && ev.clientY < r.getBoundingClientRect().top + r.offsetHeight / 2);
+    if (over !== row.nextSibling) list.insertBefore(row, over || null);
+  };
+  const end = () => {
+    removeEventListener('pointermove', move);
+    removeEventListener('pointerup', end);
+    removeEventListener('pointercancel', end);
+    row.classList.remove('dragging');
+    const order = [...list.children].map((r) => v.sorts[r.dataset.i]);
+    if (order.some((s, i) => s !== v.sorts[i])) { v.sorts = order; apply(); }
+  };
+  addEventListener('pointermove', move);
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
 }
 
 /** 絞り込み：まだ無ければすぐ条件の入力を開く。あれば今の条件の一覧と追加 */
@@ -3438,7 +3477,7 @@ function filterPopover(anchor, colName, index) {
   const cur = index != null ? view.filters[index] : { col: colName, op: 'eq', value: '' };
   const colSel = el('select.input', state.source.columns.map((c) => el('option', { value: c.name, selected: c.name === cur.col }, c.name)));
   const opSel = el('select.input', FILTER_OPS.map((o) => el('option', { value: o.id, selected: o.id === cur.op }, o.label)));
-  const val = el('input.input', { value: cur.value ?? '', placeholder: tr('値'), autofocus: true });
+  const val = el('input.input', { value: cur.value ?? '', placeholder: tr('値') });
   const sync = () => { val.hidden = FILTER_OPS.find((o) => o.id === opSel.value)?.noValue; };
   opSel.addEventListener('change', sync); sync();
   const apply = () => {
@@ -3447,7 +3486,8 @@ function filterPopover(anchor, colName, index) {
     closePopover();
     reloadSheet();
   };
-  popover(anchor, el('form.filter-form', { on: { submit: (e) => { e.preventDefault(); apply(); } } },
+  // 開いたときのフォーカスはフォーム自体に置く（列の選択リストに置くと、スマホでは端末の一覧が勝手に開く）
+  popover(anchor, el('form.filter-form', { tabindex: -1, autofocus: true, on: { submit: (e) => { e.preventDefault(); apply(); } } },
     el('div.ask-title', tr('絞り込み')), colSel, opSel, val,
     el('div.ask-actions',
       index != null ? el('button.btn.danger-text', { type: 'button', on: { click: () => { view.filters.splice(index, 1); closePopover(); reloadSheet(); } } }, tr('解除')) : null,
