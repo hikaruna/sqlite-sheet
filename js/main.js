@@ -572,7 +572,8 @@ function buildChrome() {
   // iPhone：シート画面ではページ全体を拡大させない（表は Grid が自分で拡大する）。
   // document に付けると、ホームで引っ張って更新できなくなるおそれがあるので、シート画面の要素にだけ付ける
   placeBars();
-  phone.addEventListener('change', placeBars);
+  // スマホかどうかが変わったら、部品の置き場所（ビュー・クエリの SQL の欄も）を合わせ直す
+  phone.addEventListener('change', () => { placeBars(); if (state.key) showSheet(state.key, { keepView: true }); });
   for (const sel of ['.topbar', '.toolbar', '.fxbar', '.workspace', '.bottombar']) {
     document.querySelector(sel).addEventListener('gesturestart', (e) => { if (!document.body.classList.contains('at-home')) e.preventDefault(); });
   }
@@ -1991,9 +1992,9 @@ function dataItems() {
 }
 
 function toolItems() {
-  const isTable = state.key?.[0] === 't' && !!state.model;
   return [
-    { label: tr('テーブルの設計'), icon: '⚙', disabled: !isTable, action: () => togglePanel() },
+    // テーブル・ビュー（スマホではクエリも）の設計。押せるかは設計ボタンと同じ
+    { label: tr('設計'), icon: '⚙', disabled: $('panel-btn').disabled, action: () => togglePanel() },
     { label: tr('SQL コンソール'), icon: '⌨', kbd: `${MOD}\``, action: () => toggleConsole() },
     { label: tr('コマンド'), icon: '⌕', kbd: `${MOD}K`, action: () => palette() },
     '-', ...langItems(),
@@ -3089,7 +3090,7 @@ function viewBar() {
       btn('vb-sort', 'sort', tr('並べ替え'), viewSortMenu, count('vb-sort')),
       btn('vb-filter', 'filter', tr('絞り込み'), filterMenu, count('vb-filter'))),
     el('span.grow'),
-    el('button#panel-btn.tb-btn', { title: tr('テーブルの設計（列・キー・制約）'), 'aria-label': tr('テーブルの設計'), on: { click: () => togglePanel() } }, icon('design')));
+    el('button#panel-btn.tb-btn', { title: tr('設計'), 'aria-label': tr('設計'), on: { click: () => togglePanel() } }, icon('design')));
 }
 
 /**
@@ -3222,7 +3223,12 @@ function filterText(f) {
 function renderSheetHead(kind, name, error) {
   const head = $('sheet-head');
   const parts = [];
-  if (kind === 'q' || kind === 'v') parts.push(queryEditor(kind, name, error));
+  // スマホでは、ビュー・クエリの SQL の欄はシートの上に出さず、設計パネルに置く（updatePanel）
+  state.sheetSql = null;
+  if (kind === 'q' || kind === 'v') {
+    const box = queryEditor(kind, name, error);
+    if (phone.matches) state.sheetSql = box; else parts.push(box);
+  }
   const view = viewOf(state.key);
   const chips = el('div.chips',
     view.sorts.length ? el('span.sort-chips', { title: tr('並べ替え（左ほど優先）') },
@@ -3349,6 +3355,8 @@ function queryEditor(kind, name, error) {
         saveQueries();
       }
       state.views.set(state.key, { sorts: [], filters: [] });
+      // スマホでは設計パネルが画面を覆うので、閉じて結果を見せる
+      if (phone.matches) state.panelOpen = false;
       await refreshObjects();
       await showSheet(state.key);
     } catch (e) { err.textContent = friendlyError(e.message); }
@@ -3356,7 +3364,6 @@ function queryEditor(kind, name, error) {
   const actions = isView
     ? el('div.query-actions',
       el('span.muted.sm', tr('ビューの定義')),
-      viewOpsBadge(),
       el('span.grow'),
       el('button.btn.sm.view-edit', { on: { click: (e) => { ta.readOnly = false; ta.focus(); ta.select(); e.currentTarget.hidden = true; saveBtn.hidden = false; cancelBtn.hidden = false; } } }, tr('✎ 編集')),
       el('button.btn.sm', { on: { click: () => newQuery(original, name + tr('のクエリ')) } }, tr('クエリとして複製')),
@@ -3375,17 +3382,6 @@ function queryEditor(kind, name, error) {
     actions.querySelector('.view-edit').hidden = false;
   }
   return el('div.query-box', { class: isView ? 'readonly' : '' }, ta, resizer, actions, err);
-}
-
-/** ビューを INSTEAD OF トリガーで編集できるなら、できる操作とトリガーの名前を見せる */
-function viewOpsBadge() {
-  const ops = state.source?.ops;
-  const open = { click: () => openTriggers(state.key) };
-  if (!ops?.triggers?.length) return el('button.view-ops.link.muted.sm', { title: tr('INSTEAD OF トリガーがないため、このビューは読み取り専用です（クリックでトリガーを管理）'), on: open }, tr('· 読み取り専用'));
-  const label = { update: tr('値の変更'), insert: tr('行の追加'), delete: tr('行の削除') };
-  const can = ['update', 'insert', 'delete'].filter((k) => ops[k]).map((k) => label[k]).join(tr('・'));
-  const title = ops.triggers.map((t) => `INSTEAD OF ${t.op.toUpperCase()}: ${t.name}`).join('\n');
-  return el('button.view-ops.link.sm', { title: title + '\n' + tr('（クリックでトリガーを管理）'), on: open }, tr('· トリガーで編集できます（{0}）', [can]));
 }
 
 /** シートのトリガーの画面。変更したら、開いていればシートを読み直す（ビューは編集できるかが変わる） */
@@ -4516,6 +4512,25 @@ function viewBlob(r, c, ctx = sheetCtx()) {
 }
 
 // ---------- 設計パネル ----------
+/** ビュー・クエリの設計：スマホでは SQL の欄、ビューはトリガーの一覧と管理の入口 */
+function sheetDesign(kind) {
+  const isView = kind === 'v';
+  const sec = (title, ...children) => el('section.dp-sec', el('h3', title), ...children);
+  const triggers = state.source?.ops?.triggers || [];
+  return [
+    el('div.dp-head',
+      el('div.dp-title', tr('{0} の設計', [state.key.slice(2)])),
+      el('button.icon-btn', { title: tr('閉じる'), on: { click: () => togglePanel(false) } }, '×')),
+    el('div.dp-body',
+      state.sheetSql ? sec(isView ? tr('ビューの定義') : tr('クエリ'), state.sheetSql) : null,
+      isView ? sec(tr('トリガー'),
+        triggers.length
+          ? triggers.map((t) => el('div.idx-row', el('div', el('b', t.name)), el('span.muted.mono.sm', `INSTEAD OF ${t.op.toUpperCase()}`)))
+          : el('p.muted.sm', tr('トリガーはありません。このビューは読み取り専用です')),
+        el('button.btn', { on: { click: () => openTriggers(state.key) } }, tr('トリガーを管理…'))) : null),
+  ];
+}
+
 function togglePanel(force, focusCol) {
   state.panelOpen = force ?? !state.panelOpen;
   updatePanel(focusCol);
@@ -4524,11 +4539,15 @@ function togglePanel(force, focusCol) {
 function updatePanel(focusCol) {
   const panel = $('panel');
   const btn = $('panel-btn');
-  const isTable = state.key?.[0] === 't' && state.model;
-  btn.disabled = !isTable;
-  btn.classList.toggle('on', state.panelOpen && !!isTable);
-  if (!state.panelOpen || !isTable) { panel.hidden = true; state.panel = null; return; }
+  const kind = state.key?.[0];
+  const isTable = kind === 't' && state.model;
+  // ビューはトリガー（スマホでは定義も）、クエリはスマホでだけ SQL の欄を設計に出す
+  const isSheet = kind === 'v' || (kind === 'q' && !!state.sheetSql);
+  btn.disabled = !isTable && !isSheet;
+  btn.classList.toggle('on', state.panelOpen && !btn.disabled);
+  if (!state.panelOpen || btn.disabled) { panel.hidden = true; state.panel = null; return; }
   panel.hidden = false;
+  if (!isTable) { state.panel = null; panel.replaceChildren(...sheetDesign(kind)); return; }
   const prev = state.panel;
   if (prev && prev.model.name === state.model.name) {
     // 同じテーブル：未編集なら最新の定義に差し替える
