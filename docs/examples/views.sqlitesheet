@@ -1,0 +1,12 @@
+{
+  "format": "sqlite-sheet",
+  "version": 1,
+  "db": "views.sqlite",
+  "sheets": [
+    { "type": "table", "name": "category" },
+    { "type": "table", "name": "item" },
+    { "type": "view", "name": "v_item" },
+    { "type": "view", "name": "v_join" },
+    { "type": "view", "name": "v_ro" }
+  ]
+}

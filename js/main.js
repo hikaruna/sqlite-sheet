@@ -693,8 +693,8 @@ async function showWelcome() {
       el('div.home-tools',
         el('button.btn.primary', { title: tr('空のデータベースを作る'), on: { click: newDb } }, tr('＋ 新規作成')),
         el('button.btn', { title: tr('.sqlite・.sqlitesheet ファイルを開く（ドラッグ＆ドロップでも可）'), on: { click: openFileDialog } }, tr('📂 ファイルから開く…')),
-        el('button.btn', { title: tr('サンプルのデータベースを作る'), on: { click: makeSample } }, tr('✨ サンプル')),
-        isPwa() ? el('button.btn', { title: tr('Web 上の .sqlite ファイルを URL で開く（保存するまで何も残らない）'), on: { click: (e) => openUrlDialog(e.currentTarget) } }, tr('🌐 URL から開く…')) : null),
+        isPwa() ? el('button.btn', { title: tr('Web 上の .sqlite ファイルを URL で開く（保存するまで何も残らない）'), on: { click: (e) => openUrlDialog(e.currentTarget) } }, tr('🌐 URL から開く…')) : null,
+        el('button.btn', { title: tr('サンプルのデータベースを作る'), on: { click: (e) => sampleMenu(e.currentTarget) } }, tr('✨ サンプル'), el('span.caret', ' ▾'))),
       el('section.home-section',
         el('div.home-section-head',
           el('h2', tr('データベース')),
@@ -743,8 +743,8 @@ function homeDrawer() {
   const items = [
     { label: tr('新規作成'), icon: tr('＋'), run: newDb },
     { label: tr('ファイルから開く…'), icon: '📂', run: openFileDialog },
-    { label: tr('サンプル'), icon: '✨', run: makeSample },
     isPwa() ? { label: tr('URL から開く…'), icon: '🌐', run: () => openUrlDialog($('db-search')) } : null,
+    { label: tr('サンプル'), icon: '✨', run: () => sampleMenu($('db-search')) },
   ].filter(Boolean);
   const close = () => {
     wrap.classList.remove('open');
@@ -1383,13 +1383,24 @@ async function newDb(anchor) {
   } catch (e) { toast(friendlyError(e.message), 'error'); }
 }
 
-// サンプル：メトロポリタン美術館の所蔵品のプロジェクト。DB とシートの設定を、ブラウザの DB として取り込む
-const SAMPLE_PROJECT = new URL('../docs/examples/met.sqlitesheet', import.meta.url);
+// サンプル：docs/examples のプロジェクト。DB とシートの設定を、ブラウザの DB として取り込む（DB の名前はサンプルの名前）
+const SAMPLES = [
+  { file: 'sample', name: tr('商品'), desc: tr('1つの表と、クエリ・ビューの小さな例') },
+  { file: 'met', name: tr('美術館の所蔵品'), desc: tr('作品・作者・タグを多対多でつないだ表と画像') },
+  { file: 'images', name: tr('画像と URL'), desc: tr('セルに出す画像・URL・長い文の見え方') },
+  { file: 'views', name: tr('編集できるビュー'), desc: tr('INSTEAD OF トリガーで書き換えられるビュー') },
+];
 
-async function makeSample() {
+function sampleMenu(anchor) {
+  menu(anchor, [{ header: tr('サンプルを作成') },
+    ...SAMPLES.map((s) => ({ label: s.name, desc: s.desc, icon: '✨', action: () => makeSample(s) }))], { align: 'end' });
+}
+
+async function makeSample(sample) {
   if (!(await leaveCurrent())) return;
-  let name = tr('サンプル'), i = 2;
-  while (state.dbs.includes(name)) name = tr('サンプル{0}', [i++]);
+  const SAMPLE_PROJECT = new URL(`../docs/examples/${sample.file}.sqlitesheet`, import.meta.url);
+  let name = sample.name, i = 2;
+  while (state.dbs.includes(name)) name = `${sample.name}${i++}`;
   const text = await fetchUrl(SAMPLE_PROJECT);
   if (!text) return;
   const { project: p, error } = project.parseProjectFile(new TextDecoder().decode(text));
@@ -1854,7 +1865,7 @@ function dbMenu(anchor, { list = false } = {}) {
   for (const n of state.dbs) items.push({ label: n, icon: n === state.dbName ? '✓' : appIcon(), action: () => { if (n !== state.dbName) openDb(n); } });
   items.push({ label: tr('新規作成…'), icon: tr('＋'), action: () => newDb(anchor) },
     { label: tr('ファイルから開く…'), icon: '📂', action: openFileDialog },
-    { label: tr('サンプルを作成'), icon: '✨', action: makeSample });
+    { label: tr('サンプルを作成…'), icon: '✨', action: () => sampleMenu(anchor) });
   if (isPwa()) items.push('-');
   if (isPwa()) items.push({ label: tr('URL から開く…'), icon: '🌐', action: () => openUrlDialog(anchor) });
   if (list) return items;
