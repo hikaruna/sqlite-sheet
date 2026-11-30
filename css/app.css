@@ -161,9 +161,14 @@ select.input { padding-right: 4px; }
 
 /* ツールバー */
 .toolbar {
-  display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 8px;
-  background: var(--surface); border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 2px; height: 38px; padding: 0 10px; margin: 6px 8px;
+  background: var(--surface-2); border-radius: 19px;
 }
+/* 地の色の上なので、押せるボタンのホバーは一段濃く */
+@media (hover: hover) { .toolbar .tb-btn:hover:not(:disabled) { background: var(--surface-3); } }
+/* PC でビューのバーの中身・設計を入れる場所。スマホでは空なので、続く区切り線も出さない */
+.tb-slot { display: contents; }
+body:not(.bars-merged) .tb-view-sep, body.bars-merged .viewbar { display: none; }
 .tb-btn {
   flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; min-width: 28px; padding: 0 7px;
   border: 1px solid transparent; border-radius: 6px; background: none; color: var(--text-2); white-space: nowrap; justify-content: center;
@@ -180,7 +185,7 @@ select.input { padding-right: 4px; }
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
 .fx-ref {
-  flex: none; width: 180px; height: 100%; padding: 0 10px; display: flex; align-items: center;
+  flex: none; min-width: 80px; max-width: 240px; height: 100%; padding: 0 10px; display: flex; align-items: center;
   border-right: 1px solid var(--line); color: var(--text-2); font-size: 12px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -234,6 +239,14 @@ body.at-home .toolbar, body.at-home .fxbar { display: none; }
 /* キーボードで画面が縮んでも、クエリ欄が下のタブバーへはみ出さず、この中でスクロールする */
 .sheet-head { flex: 0 1 auto; min-height: 0; overflow: auto; }
 .grid-host { flex: 1; position: relative; min-height: 0; }
+
+/* ビューのバー：表示の切り替え・並べ替え・絞り込み・設計 */
+.viewbar { flex: none; display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.vb-view { display: contents; }
+.vb-caret { font-size: 10px; margin-left: -3px; }
+/* PC では数式バーをシートの中（表の真上）に置く */
+.sheet > .fxbar { flex: none; border-top: 1px solid var(--line); }
+body.at-home .viewbar { display: none; }
 
 .chips {
   display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -806,10 +819,10 @@ body.dropping::after {
 
 @media (max-width: 760px) {
   .panel { position: fixed; inset: 122px 0 38px auto; width: min(400px, 100vw); z-index: 20; box-shadow: var(--shadow); }
-  .fx-ref { width: 96px; }
+  .fx-ref { max-width: 120px; }
   .tool-btn { padding: 0 6px; }
   .toolbar { overflow-x: auto; scrollbar-width: none; }
-  .tb-label, .cmd-btn, .tx-label, .menubar { display: none; }
+  .cmd-btn, .vsep:has(+ .cmd-btn), .tx-label, .menubar { display: none; }
   body:not(.at-home) .menubar-all { display: inline-grid; place-items: center; }
   /* 戻る（‹）だけ左。ほかのボタンは右に寄せる */
   body:not(.at-home) .home-btn { margin-right: auto; }
@@ -1007,7 +1020,7 @@ body.dropping::after {
   .fx-ref { display: none; }
   .fx-btn { border-right: 0; font-size: 18px; padding: 0 14px; }
   .fx-input { padding: 0 6px; }
-  .toolbar { border-top: 1px solid var(--line); border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); height: auto; min-height: 48px; }
+  .toolbar { margin: 0; border-radius: 0; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); height: auto; min-height: 48px; }
   /* 元に戻す・やり直すは上部バーにあるので、操作の列には出さない */
   .toolbar #undo-btn, .toolbar #redo-btn, .toolbar > .vsep:first-of-type { display: none; }
   /* 通知は数式バー・操作の列の上に出す（入力欄に重ねない） */
