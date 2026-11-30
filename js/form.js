@@ -195,6 +195,9 @@ export class FormView {
         f.value.replaceChildren(btn);
         return;
       }
+      // 画像で表示する URL：表のセルと同じく画像を出し、下に URL を添える
+      const src = typeof v === 'string' ? g.imageSrc(v, this.r, row, c) : null;
+      if (src) { f.value.replaceChildren(el('div.form-url-img', el('img', { src, alt: '' }), el('span.muted', v))); return; }
       const label = row?.labels?.[c];
       f.value.textContent = label != null ? String(label) : String(v);
       // 外部キー：参照先の行の show を開く「›」
@@ -253,6 +256,9 @@ export class FormView {
       });
       label.htmlFor = input.id = `form-f${c}`;
       f.input = input;
+      // 画像で表示する URL の画像（refresh で出し入れする）
+      f.img = el('div.form-url-img', { hidden: true }, el('img', { alt: '' }));
+      box.append(f.img);
       const row = el('div.form-input-row', input);
       if (col.fk && editable) row.append(el('button.btn.sm', { title: tr('参照先から選ぶ'), on: { click: (e) => this.hooks.fkPick?.(this.r, c, e.currentTarget) } }, tr('選ぶ ▾')));
       // ∅：NULL・空文字・既定値（新しい行）／元の値（既にある行）を選ぶ
@@ -278,6 +284,9 @@ export class FormView {
       const err = this.isNew ? g.draft?.errors?.[c] : edit?.failed ? tr('保存できませんでした。値を直してください') : null;
       if (err) { f.box.classList.add('invalid'); f.note.textContent = err; }
       if (f.preview) { this.fillBlob(f.preview, this.shownValue(c)); return; }
+      const src = row && typeof v === 'string' ? g.imageSrc(v, this.r, row, c) : null;
+      f.img.hidden = !src;
+      if (src && f.img.firstChild.getAttribute('src') !== src) f.img.firstChild.src = src;
       if (edit && 'value' in edit) {
         // 参照先から選んだ値・NULL：欄の文字を入れ替える（保存はまだ）
         f.input.value = f.shown = edit.value === null ? '' : formText(edit.value);
