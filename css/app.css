@@ -1240,6 +1240,10 @@ textarea.form-input { resize: none; overflow: hidden; line-height: 20px; min-hei
 .form-blob { align-self: flex-start; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); cursor: pointer; color: inherit; font: inherit; }
 .form-blob img { max-width: 100%; max-height: 260px; min-width: 24px; min-height: 24px; object-fit: contain; border-radius: 4px; }
 .form-blob:disabled { cursor: default; }
+.form-url-img { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.form-url-img[hidden] { display: none; }
+.form-url-img img { max-width: 100%; max-height: 260px; min-width: 24px; min-height: 24px; object-fit: contain; border-radius: 4px; }
+.form-url-img .muted { font-size: 13px; overflow-wrap: anywhere; }
 .form-empty { padding: 40px; text-align: center; }
 @media (max-width: 760px) {
   /* スマホ：詳細カードは全画面に重ねる */
