@@ -309,6 +309,7 @@ const ICONS = {
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/>',
   sort: '<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/>',
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
+  colmenu: '<path d="M4 7h16M7 12h10M10 17h4"/>',
   // ラベル列（塗りつぶしの札）
   label: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h10.3l5.2 7-5.2 7H5.5A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" stroke="none"/>',
   // 参照先を開く（丸の中の矢印）

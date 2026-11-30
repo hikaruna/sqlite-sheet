@@ -762,12 +762,13 @@ export class Grid {
       // 中身は .gh-inner に入れて、はみ出た分を切る（境界線のつまみは外に置いて切らない）
       el('div.gh-inner',
       el('span.gh-name', col.name),
+      el('span.gh-more',
       ...(col.badges || []).map((b) => el('span.gh-badge', { class: b.cls || '', title: b.title || '' }, b.icon ? icon(b.icon) : b.text)),
-      el('span.gh-spacer'),
       col.sort ? el('span.gh-sort', { title: col.sort.total > 1 ? tr('並べ替えの第{0}基準', [col.sort.rank]) : tr('並べ替え中') },
         (col.sort.dir === 'asc' ? '↑' : '↓') + (col.sort.total > 1 ? col.sort.rank : '')) : null,
-      col.filtered ? el('span.gh-filter', { title: tr('絞り込み中') }, '⏷') : null,
-      el('button.gh-btn', { title: tr('列メニュー'), on: { click: (e) => { e.stopPropagation(); this.hooks.onHeaderMenu?.(c, e.currentTarget); } } }, '⋮')),
+      col.filtered ? el('span.gh-filter', { title: tr('絞り込み中') }, '⏷') : null),
+      el('span.gh-spacer'),
+      el('button.gh-btn', { title: tr('列メニュー'), on: { click: (e) => { e.stopPropagation(); this.hooks.onHeaderMenu?.(c, e.currentTarget); } } }, icon('colmenu'))),
       el('div.gh-resize', { title: tr('ドラッグで幅を変更・ダブルクリックで中身に合わせる'), on: {
         mousedown: (e) => { if (!this.touchRecent()) this.startResize(e, c, 'mouse'); },
         dblclick: (e) => { e.preventDefault(); e.stopPropagation(); if (!this.touchRecent()) this.autoFit(c); },
