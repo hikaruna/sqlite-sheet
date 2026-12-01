@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, format?, labelColumn? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, format?, labelColumn?, group? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS } from './grid.js';
@@ -13,7 +13,7 @@ export const PICKER_TYPES = [{ description: tr('SQLiteシートのプロジェ�
 const TYPES = { table: 't', view: 'v', query: 'q' };
 const TYPE_OF = { t: 'table', v: 'view', q: 'query' };
 /** URL だけのキー（ファイルに書いてあれば無視して知らせる） */
-const URL_ONLY = ['db_name', 'project', 'sheet', 'sort', 'filter', 'range'];
+const URL_ONLY = ['db_name', 'project', 'sheet', 'sort', 'filter', 'range', 'group', 'agg', 'aggsort', 'aggfilter', 'grouporder'];
 
 // ======================================================================
 // ブラケット記法
@@ -108,7 +108,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'format', 'labelColumn']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'format', 'labelColumn', 'group']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -158,6 +158,8 @@ export function cleanSheets(list) {
       if (Object.keys(f).length) x.format = f;
     }
     if (typeof s.labelColumn === 'string' && s.labelColumn) x.labelColumn = s.labelColumn;
+    const g = cleanGroup(s.group);
+    if (g) x.group = g;
     out.push(x);
   }
   return { sheets: out, bad };
@@ -237,7 +239,7 @@ export function parseLink(u, base) {
 
   const ways = ['db', 'embed', 'project'].filter((k) => out[k]);
   if (ways.length > 1) return fail(tr('URL には db・db_embed・project のどれか1つしか書けません'));
-  if (out.project && (sheets != null || v.format != null || v.version != null)) return fail(tr('project と一緒に書けるのは db_name・sheet・#（sort・filter・range）だけです'));
+  if (out.project && (sheets != null || v.format != null || v.version != null)) return fail(tr('project と一緒に書けるのは db_name・sheet・#（sort・filter・range・group・agg・aggsort・aggfilter・grouporder）だけです'));
   if (!ways.length && sheets != null) return fail(tr('端末の DB を開く URL には sheets を書けません'));
   if (sheets != null) {
     const c = cleanSheets(sheets);
@@ -249,9 +251,84 @@ export function parseLink(u, base) {
   return out;
 }
 
-/** # に sort・filter・range があるか */
+/** # に sort・filter・range・group・agg があるか */
 export function hasViewHash(h) {
-  return ['sort', 'filter', 'range'].some((k) => h.has(k));
+  return ['sort', 'filter', 'range', 'group', 'agg', 'aggsort', 'aggfilter', 'grouporder'].some((k) => h.has(k));
+}
+
+// ======================================================================
+// グループ：{ by: ['列名:asc' | '列名:desc', …]（前ほど左の列）, agg?: 'count' | '関数:列名', sort?, filter?, width?, show?: false, order?: [キー名 | 'Σ', …] }。
+// agg を省けば行数（count(*)）。sort（'asc' | 'desc'）は集計の値でのグループの順、filter（[演算子, 値]）は集計の値で残すグループ、
+// width は集計の列の幅。URL の # では group=列名:asc（いくつでも）・agg=関数:列名・aggsort=desc・aggfilter=[">",300]（幅は書かない）
+// ======================================================================
+const AGG_FNS = ['count', 'sum', 'avg', 'min', 'max'];
+/** 集計の値での絞り込みに使える演算子（sources.js の FILTER_OPS の id のうち、数に意味のあるもの） */
+export const AGG_FILTER_OPS = ['eq', 'ne', 'gt', 'ge', 'lt', 'le', 'null', 'notnull'];
+
+/** [演算子, 値] → { op, value }（読めなければ null） */
+function parseAggFilter(f) {
+  if (!Array.isArray(f) || !AGG_FILTER_OPS.includes(f[0])) return null;
+  return { op: f[0], value: f[1] == null ? '' : String(f[1]) };
+}
+
+/** '列名:asc' → { col, dir }（向きを省けば asc。読めなければ null） */
+function parseGroupKey(v) {
+  if (typeof v !== 'string') return null;
+  const i = v.lastIndexOf(':'), dir = v.slice(i + 1);
+  const x = i > 0 && (dir === 'asc' || dir === 'desc') ? { col: v.slice(0, i), dir } : { col: v, dir: 'asc' };
+  return x.col ? x : null;
+}
+
+/** 'sum:価格' → { fn, col }、'count' → { fn: 'count', col: null }（読めなければ null） */
+function parseAgg(v) {
+  if (typeof v !== 'string') return null;
+  const i = v.indexOf(':'), fn = i < 0 ? v : v.slice(0, i), col = i < 0 ? null : v.slice(i + 1) || null;
+  return AGG_FNS.includes(fn) && (col || fn === 'count') ? { fn, col } : null;
+}
+
+/** グループの設定を検査する（キーが1つも無ければ null。同じ列は最初の1つだけ） */
+export function cleanGroup(g) {
+  if (!g || typeof g !== 'object' || !Array.isArray(g.by)) return null;
+  const seen = new Set();
+  const by = g.by.map(parseGroupKey).filter((x) => x && !seen.has(x.col) && seen.add(x.col)).map((x) => `${x.col}:${x.dir}`);
+  if (!by.length) return null;
+  const agg = parseAgg(g.agg), filter = parseAggFilter(g.filter);
+  const out = agg && agg.col ? { by, agg: `${agg.fn}:${agg.col}` } : { by };
+  if (g.show === false) out.show = false;
+  // 比べる順：キーの列か Σ（集計）だけ、同じものは最初の1つ
+  if (Array.isArray(g.order)) {
+    const names = new Set(by.map((x) => parseGroupKey(x)?.col)), order = [...new Set(g.order.filter((n) => n === 'Σ' || names.has(n)))];
+    if (order.length) out.order = order;
+  }
+  if (g.sort === 'asc' || g.sort === 'desc') out.sort = g.sort;
+  if (filter) out.filter = [filter.op, filter.value];
+  if (isPx(g.width)) out.width = Math.round(g.width);
+  return out;
+}
+
+/** グループの設定 → ビューの { groups, agg } */
+export function groupToView(g) {
+  return {
+    groups: (g?.by || []).map(parseGroupKey).filter(Boolean), agg: parseAgg(g?.agg) ?? { fn: 'count', col: null },
+    aggSort: g?.sort ?? null, aggFilter: parseAggFilter(g?.filter), aggWidth: g?.width ?? null,
+    aggOff: g?.show === false, groupOrder: g?.order ?? null,
+  };
+}
+
+/** ビュー → グループの設定（グループにしていなければ null） */
+export function viewToGroup(v) {
+  if (!v.groups?.length) return null;
+  return cleanGroup({
+    by: v.groups.map((x) => `${x.col}:${x.dir}`), agg: v.agg?.col ? `${v.agg.fn}:${v.agg.col}` : undefined,
+    sort: v.aggSort ?? undefined, filter: v.aggFilter ? [v.aggFilter.op, v.aggFilter.value] : undefined, width: v.aggWidth ?? undefined,
+    show: v.aggOff ? false : undefined, order: v.groupOrder?.length ? v.groupOrder : undefined,
+  });
+}
+
+/** 端末に保存したシートのグループ（group:<DB>/<シート>） */
+export const readGroup = (dbKey, key) => cleanGroup(readJson('group:' + sheetKey(dbKey, key), null));
+export function writeGroup(dbKey, key, g) {
+  try { if (g) localStorage.setItem('group:' + sheetKey(dbKey, key), JSON.stringify(g)); else localStorage.removeItem('group:' + sheetKey(dbKey, key)); } catch { /* 見た目の設定なので無視 */ }
 }
 
 /** 文字列の短い指紋（長いデータをそのままキーにしない） */
@@ -304,6 +381,8 @@ export function collectSheets(dbKey, keys, queries) {
     }
     if (Object.keys(f).length) s.format = f;
     try { const lc = localStorage.getItem('label:' + sk); if (lc) s.labelColumn = lc; } catch { /* 無視 */ }
+    const g = readGroup(dbKey, key);
+    if (g) s.group = g;
     return s;
   });
 }
@@ -322,6 +401,8 @@ export async function applySheets(dbKey, sheets, pkOf) {
     const key = TYPES[s.type] + ':' + s.name, sk = sheetKey(dbKey, key);
     // ラベル列は列名だけ（無い列なら使うときに自動に戻る）
     if (s.labelColumn) try { localStorage.setItem('label:' + sk, s.labelColumn); } catch { /* 無視 */ }
+    // グループも列名だけ（無い列は開くときに外す）
+    if (s.group) writeGroup(dbKey, key, s.group);
     if (!s.widths && !s.heights && !s.format) continue;
     const pk = s.type === 'table' ? await pkOf(s.name) : null;
     if (s.type === 'table' && !pk) continue; // 無いテーブル

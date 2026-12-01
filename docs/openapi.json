@@ -12,7 +12,7 @@
     "extension": ".sqlitesheet",
     "mediaType": "application/json",
     "schema": "Project",
-    "description": "- 中身は UTF-8 の JSON で、最上位は [`Project`](#project) のオブジェクトです。\n- 開くときは、拡張子ではなく中身で判定します（JSON として読めて `format` が `\"sqlite-sheet\"` なら、プロジェクトのファイル）。\n- `format` と `version` は必須です。`db` と `db_embed` は、どちらか一方だけが必須です。\n- ファイルには、URL だけのキー（`db_name`・`project`・`sheet`・`sort`・`filter`・`range`）は書けません。書いてあれば無視して知らせます。\n- 知らないキーは無視します（新しい版で増えたキーを古いアプリで開いても壊れないように）。`version` が知っている版より大きいときは、知らせてから、わかる範囲で開きます。\n- `db` が相対パスなら、**そのファイルの場所**を基準にします（`https://example.com/a/shop.sqlitesheet` の中の `\"db\": \"shop.sqlite\"` は `https://example.com/a/shop.sqlite`）。手元のファイルを開いたときは、ブラウザがパスからファイルを開けないので、その DB ファイルを選んでもらいます。\n- アプリで開いたファイルに上書き保存するときは、DB の指し方をファイルのとおりに保ちます。`db_embed` なら中のデータを書き換え、`db` がパスならデータが変わったときだけその DB ファイルを書き換えます。`db` が URL なら書き換えられないので、`db_embed` に切り替えるか尋ねます\n- 開いたときの「保存するときの名前の候補」は、ファイル名から拡張子を除いたものです（`売上2025.sqlitesheet` → `売上2025`）。",
+    "description": "- 中身は UTF-8 の JSON で、最上位は [`Project`](#project) のオブジェクトです。\n- 開くときは、拡張子ではなく中身で判定します（JSON として読めて `format` が `\"sqlite-sheet\"` なら、プロジェクトのファイル）。\n- `format` と `version` は必須です。`db` と `db_embed` は、どちらか一方だけが必須です。\n- ファイルには、URL だけのキー（`db_name`・`project`・`sheet`・`sort`・`filter`・`range`・`group`・`agg`・`aggsort`・`aggfilter`・`grouporder`）は書けません。書いてあれば無視して知らせます。\n- 知らないキーは無視します（新しい版で増えたキーを古いアプリで開いても壊れないように）。`version` が知っている版より大きいときは、知らせてから、わかる範囲で開きます。\n- `db` が相対パスなら、**そのファイルの場所**を基準にします（`https://example.com/a/shop.sqlitesheet` の中の `\"db\": \"shop.sqlite\"` は `https://example.com/a/shop.sqlite`）。手元のファイルを開いたときは、ブラウザがパスからファイルを開けないので、その DB ファイルを選んでもらいます。\n- アプリで開いたファイルに上書き保存するときは、DB の指し方をファイルのとおりに保ちます。`db_embed` なら中のデータを書き換え、`db` がパスならデータが変わったときだけその DB ファイルを書き換えます。`db` が URL なら書き換えられないので、`db_embed` に切り替えるか尋ねます\n- 開いたときの「保存するときの名前の候補」は、ファイル名から拡張子を除いたものです（`売上2025.sqlitesheet` → `売上2025`）。",
     "example": {
       "format": "sqlite-sheet",
       "version": 1,
@@ -81,6 +81,31 @@
             "name": "range", "in": "query", "x-in": "fragment", "x-scope": "state",
             "description": "選んでいる範囲。位置で（`B3:D7`・`B`・`3:5`・`all`）か、列名・主キーで（`R[42]C[\"price\"]`）。書き方の詳細は README の「選んだ範囲へのリンク」。`sheet` があるときだけ効く",
             "schema": { "type": "string" }, "example": "B3:D7"
+          },
+          {
+            "name": "group", "in": "query", "x-in": "fragment", "x-scope": "state",
+            "description": "グループのキー。`列名:asc` か `列名:desc`。いくつでも並べられ、前ほど左の列になる。書けば、シートの `group` より優先する。`sheet` があるときだけ効く",
+            "schema": { "type": "array", "items": { "type": "string", "pattern": "^.+:(asc|desc)$" } }, "example": "分類:asc"
+          },
+          {
+            "name": "agg", "in": "query", "x-in": "fragment", "x-scope": "state",
+            "description": "グループの行の集計。書き方は [`Group`](#group) の `agg` と同じ。`none` なら集計の列を出さない（[`Group`](#group) の `show: false`）。`group` と一緒のときだけ効き、省けば行数",
+            "schema": { "type": "string" }, "example": "sum:価格"
+          },
+          {
+            "name": "aggsort", "in": "query", "x-in": "fragment", "x-scope": "state",
+            "description": "集計の値でグループを並べる向き。[`Group`](#group) の `sort` と同じ。`group` と一緒のときだけ効く",
+            "schema": { "type": "string", "enum": ["asc", "desc"] }, "example": "desc"
+          },
+          {
+            "name": "aggfilter", "in": "query", "x-in": "fragment", "x-scope": "state",
+            "description": "集計の値での絞り込み。[`Group`](#group) の `filter` と同じ `[演算子, 値]` の JSON。`group` と一緒のときだけ効く",
+            "schema": { "type": "string" }, "example": "[\"gt\",300]"
+          },
+          {
+            "name": "grouporder", "in": "query", "x-in": "fragment", "x-scope": "state",
+            "description": "グループのキーと集計の値の、比べる順。[`Group`](#group) の `order` と同じ。いくつでも並べる。`group` と一緒のときだけ効く",
+            "schema": { "type": "array", "items": { "type": "string" } }, "example": "Σ"
           },
           {
             "name": "data", "in": "query", "x-in": "fragment", "deprecated": true, "x-scope": "project",
@@ -153,9 +178,25 @@
           "sql": { "type": "string", "description": "クエリシートの SQL。`type` が `query` のときだけ書き、そのときは必須" },
           "widths": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }, "description": "列の幅。`{ 列名: 幅(px) }`", "example": { "名前": 180 } },
           "heights": { "type": "array", "items": { "$ref": "#/components/schemas/RowHeight" }, "description": "行の高さ" },
-          "format": { "$ref": "#/components/schemas/CellFormats" }
+          "format": { "$ref": "#/components/schemas/CellFormats" },
+          "group": { "$ref": "#/components/schemas/Group" }
         },
         "example": { "type": "query", "name": "高い順", "sql": "SELECT * FROM 商品 ORDER BY 価格 DESC", "widths": { "価格": 90 } }
+      },
+      "Group": {
+        "type": "object",
+        "description": "グループ。キーの列を先頭に並べ、キーの値の組み合わせが同じ行のセルを結合して見せる。キーの組み合わせが違えば別のグループ（入れ子にはならない）。行番号のすぐ右に、グループごとの行の集計の列を出す（横にスクロールしても残る。書き換えはできない）\n\n- 並べ替えは、キーの列と集計の値（比べる順は `order`）が先で、その後ろに並べ替えの設定が続く\n- 集計の値での絞り込み（`filter`）は、ほかの絞り込みをした後の行で集計し、条件に合うグループだけを残す\n- 無い列のキーや集計は、開くときに無視する",
+        "required": ["by"],
+        "properties": {
+          "by": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^.+:(asc|desc)$" }, "description": "キーの列と向き。`列名:asc` か `列名:desc`。前ほど左の列になる" },
+          "agg": { "type": "string", "pattern": "^(count|(count|sum|avg|min|max):.+)$", "description": "行の集計。`関数:列名`（関数は `count`・`sum`・`avg`・`min`・`max`）。`count` だけなら行数。省けば行数" },
+          "sort": { "type": "string", "enum": ["asc", "desc"], "description": "集計の値でグループを並べる向き。省けば、キーの列の順" },
+          "filter": { "type": "array", "prefixItems": [ { "type": "string", "enum": ["eq", "ne", "gt", "ge", "lt", "le", "null", "notnull"] }, { "type": ["string", "number"] } ], "minItems": 1, "maxItems": 2, "description": "集計の値での絞り込み。`[演算子, 値]`。条件に合うグループだけを残す" },
+          "width": { "type": "number", "exclusiveMinimum": 0, "description": "集計の列の幅(px)。省けば 80" },
+          "show": { "type": "boolean", "const": false, "description": "`false` なら集計の列を出さない（`agg` は残しておき、出し直すと戻る）。`sort`・`filter` は効かない" },
+          "order": { "type": "array", "items": { "type": "string" }, "description": "キーの列と集計の値の、比べる順（並べ替えの強い順）。キーの列名か、集計の値を表す `Σ`。列の順（`by`）は変わらない。無いキーは後ろに、`Σ` が無ければ先頭に足す。`Σ` をキーの最後より後ろに置いても並びは変わらない。省けば `Σ` → `by` の順" }
+        },
+        "example": { "by": ["分類:asc", "産地:asc"], "agg": "sum:価格", "sort": "desc", "filter": ["gt", 300], "width": 120, "order": ["分類", "Σ", "産地"] }
       },
       "RowKey": {
         "description": "行の見分け方。並べ替え・絞り込みをしても、同じデータの行に付いてくる。数値と文字列は区別する（`[42]` と `[\"42\"]` は別の行）\n\n| シート | 行キー | 例 |\n|---|---|---|\n| 主キーのあるテーブル | 主キーの値の配列 | `[42]`・`[\"abc\"]`・`[4, \"F-010\"]`（複合主キー） |\n| 主キーのないテーブル | rowid の配列 | `[17]` |\n| ビュー・クエリ | 何行目か（0 から数える整数） | `0`・`12` |",
@@ -199,11 +240,11 @@
     },
     {
       "title": "一緒に書けるキー",
-      "body": "DB の指し方は、`db`・`db_embed`・`project` のどれか1つか、どれも書かない（端末の DB を名前で開く）かです。\n\n| 書いたもの | 開くもの | `db_name` | `sheets` |\n|---|---|---|---|\n| `db_name` だけ | 端末にある、その名前の DB | 必須 | × |\n| `db` | その URL の SQLite ファイル（メモリで開く） | 任意：保存するときの名前の候補 | ○ |\n| `db_embed` | 埋め込んだ DB（メモリで開く） | 任意：同上 | ○ |\n| `project` | その URL の `.sqlitesheet` ファイル | 任意：同上（ファイル名からの候補より優先） | × |\n\n- `db`・`db_embed`・`project` は、2つ以上一緒に書けません\n- `project` と一緒に書けるのは、`db_name`・`sheet`・`#` の後ろの `sort`・`filter`・`range` だけです\n- 端末の DB を開くとき（`db_name` だけ）は、`sheets` は書けません。端末の DB の設定は、その端末にあるものを使います\n- `sort`・`filter`・`range` は、**`sheet` があるときだけ**効きます。`sheet` が無ければ無視して知らせます。プロジェクトに入っている設定より優先します\n- `#` の後ろでは、`db_embed` と状態を `&` でつなぎます：`#db_embed=…&range=B3`\n- 以前の書き方（`#data=`・`query{n}=`）と新しい書き方を一緒に書いたときは、エラーにします"
+      "body": "DB の指し方は、`db`・`db_embed`・`project` のどれか1つか、どれも書かない（端末の DB を名前で開く）かです。\n\n| 書いたもの | 開くもの | `db_name` | `sheets` |\n|---|---|---|---|\n| `db_name` だけ | 端末にある、その名前の DB | 必須 | × |\n| `db` | その URL の SQLite ファイル（メモリで開く） | 任意：保存するときの名前の候補 | ○ |\n| `db_embed` | 埋め込んだ DB（メモリで開く） | 任意：同上 | ○ |\n| `project` | その URL の `.sqlitesheet` ファイル | 任意：同上（ファイル名からの候補より優先） | × |\n\n- `db`・`db_embed`・`project` は、2つ以上一緒に書けません\n- `project` と一緒に書けるのは、`db_name`・`sheet`・`#` の後ろの `sort`・`filter`・`range`・`group`・`agg`・`aggsort`・`aggfilter`・`grouporder` だけです\n- 端末の DB を開くとき（`db_name` だけ）は、`sheets` は書けません。端末の DB の設定は、その端末にあるものを使います\n- `sort`・`filter`・`range`・`group`・`agg`・`aggsort`・`aggfilter`・`grouporder` は、**`sheet` があるときだけ**効きます。`sheet` が無ければ無視して知らせます。プロジェクトに入っている設定より優先します\n- `#` の後ろでは、`db_embed` と状態を `&` でつなぎます：`#db_embed=…&range=B3`\n- 以前の書き方（`#data=`・`query{n}=`）と新しい書き方を一緒に書いたときは、エラーにします"
     },
     {
       "title": "読み込みの手順",
-      "body": "1. URL を読み、DB の指し方（`db`・`db_embed`・`project`・`db_name` だけ）を決める。一緒に書けないキーがあればエラー\n2. `project` なら、そのファイルを取得して JSON として読み、ファイルの決まりで検査する。`db` の相対パスはそのファイルの場所を基準に解決する\n3. DB を読み込む。`db` なら取得、`db_embed` なら base64url を戻して deflate-raw を展開する。先頭が `SQLite format 3` でなければエラー\n4. `sheets` を当てる：クエリシートを足し、シートの並びと列の幅・行の高さ・セルの書式を、その DB の端末側の設定に入れる\n5. `sheet` のシートを開き、`sort`・`filter`・`range` を当てる"
+      "body": "1. URL を読み、DB の指し方（`db`・`db_embed`・`project`・`db_name` だけ）を決める。一緒に書けないキーがあればエラー\n2. `project` なら、そのファイルを取得して JSON として読み、ファイルの決まりで検査する。`db` の相対パスはそのファイルの場所を基準に解決する\n3. DB を読み込む。`db` なら取得、`db_embed` なら base64url を戻して deflate-raw を展開する。先頭が `SQLite format 3` でなければエラー\n4. `sheets` を当てる：クエリシートを足し、シートの並びと列の幅・行の高さ・セルの書式・グループを、その DB の端末側の設定に入れる\n5. `sheet` のシートを開き、`sort`・`filter`・`range`・`group`・`agg`・`aggsort`・`aggfilter`・`grouporder` を当てる"
     },
     {
       "title": "エラーの扱い",

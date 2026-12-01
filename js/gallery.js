@@ -9,6 +9,7 @@ import { NULL_LABEL } from './grid.js';
 const THUMB = 64;    // サムネイルの一辺
 const SUB = 2;       // 題名の下に出す列の数
 const SAMPLE = 50;   // サムネイルの列を決めるために見る行の数
+const BAND = 36;     // グループの帯の高さ
 
 export class GalleryView {
   /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし） } */
@@ -62,7 +63,7 @@ export class GalleryView {
     let thumb = cols.findIndex((col, c) => rows.some((row, r) => g.hasPreview(row.values[c], r, row, c)));
     // まだ行がなくても、BLOB の列があればサムネイルの枠を取っておく
     if (thumb < 0 && !rows.length) thumb = cols.findIndex(isBlobCol);
-    const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !isBlobCol(cols[c]) && !cols[c].auto && cols[c].name !== this.hooks.hideColumn);
+    const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !isBlobCol(cols[c]) && !cols[c].auto && !cols[c].agg && cols[c].name !== this.hooks.hideColumn);
     // 題名はシートのラベル列（自動の選び方も含めてラベル列に任せる。外部キーなら参照先のラベルが出る）
     const title = cols.findIndex((col) => col.name === this.hooks.labelColumn);
     return { thumb, title, sub: usable.filter((c) => c !== title).slice(0, SUB) };
@@ -74,6 +75,41 @@ export class GalleryView {
   }
 
   get count() { return this.grid.rowCount; }
+
+  /**
+   * グループの帯：グループにしていれば { starts: 各グループの先頭の行, runs: [{ n, keys }] }。
+   * 並びは表のグループの順（grid.groupStats）。行の数が合わない（読み込みの途中など）ときは帯を出さない
+   */
+  bands() {
+    const st = this.grid.groupStats;
+    if (!st) return null;
+    if (this.bandCache?.st === st && this.bandCache.total === this.count) return this.bandCache.b;
+    const runs = [...st.values()], starts = [];
+    let r = 0;
+    for (const x of runs) { starts.push(r); r += x.n; }
+    const b = r === this.count ? { starts, runs } : null;
+    this.bandCache = { st, total: this.count, b };
+    return b;
+  }
+
+  /** 行 r の前にある帯の数（その行のグループの帯も含む） */
+  bandsUpTo(r) {
+    const b = this.bands();
+    if (!b) return 0;
+    let lo = 0, hi = b.starts.length; // starts[i] <= r となる i の数
+    while (lo < hi) { const m = (lo + hi) >> 1; if (b.starts[m] <= r) lo = m + 1; else hi = m; }
+    return lo;
+  }
+
+  /** 行 r のカードの上端 */
+  rowY(r) { return r * this.layout.ch + this.bandsUpTo(r) * BAND; }
+
+  /** 上から y の位置にある行（帯の上なら、その帯のグループの先頭の行） */
+  rowAtY(y) {
+    let lo = 0, hi = this.count - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.rowY(m) <= y) lo = m; else hi = m - 1; }
+    return lo;
+  }
 
   /** 書式が変わったとき：サムネイルにする列から決め直して描き直す */
   refresh() { this.pick = null; this.picking = null; this.layout = null; return this.render(); }
@@ -91,11 +127,12 @@ export class GalleryView {
     const total = this.count;
     this.countEl.textContent = tr('{0} 行', [total]);
     if (!total) { this.inner.style.height = ''; this.inner.replaceChildren(el('div.form-empty.muted', tr('行がありません'))); return; }
-    this.inner.style.height = `${total * ch}px`;
+    const b = this.bands();
+    this.inner.style.height = `${total * ch + (b ? b.starts.length * BAND : 0)}px`;
     // 見えている行（＋上下に1画面ぶん）
     const top = this.list.scrollTop, h = this.list.clientHeight;
-    const r0 = Math.max(0, Math.floor((top - h) / ch));
-    const r1 = Math.min(total - 1, Math.floor((top + 2 * h) / ch));
+    const r0 = this.rowAtY(Math.max(0, top - h));
+    const r1 = this.rowAtY(top + 2 * h);
     if (!g.cachedRows(r0, r1)) {
       const token = (this.token = (this.token || 0) + 1);
       await g.rowsBetween(r0, r1);
@@ -103,8 +140,14 @@ export class GalleryView {
     }
     const used = new Set();
     const cards = [];
+    // 見えている範囲で始まるグループの帯（押しても何もしない、ただの区切り）
+    if (b) {
+      for (let i = Math.max(0, this.bandsUpTo(r0) - 1); i < b.starts.length && b.starts[i] <= r1; i++) {
+        cards.push(this.band(b.runs[i], { top: `${b.starts[i] * ch + i * BAND}px`, height: `${BAND}px` }));
+      }
+    }
     for (let r = r0; r <= r1; r++) {
-      const style = { top: `${r * ch}px`, height: `${ch}px` };
+      const style = { top: `${this.rowY(r)}px`, height: `${ch}px` };
       cards.push(this.card(r, style, used));
     }
     this.inner.replaceChildren(...cards);
@@ -128,6 +171,16 @@ export class GalleryView {
         on: { click: (e) => { e.stopPropagation(); this.hooks.onRef(r, ref); } } }, icon('ref')));
     }
     return card;
+  }
+
+  /** グループの帯：キーの値を「 / 」でつなぎ、横に行数 */
+  band(run, style) {
+    const parts = [];
+    run.keys.forEach((v, i) => {
+      if (i) parts.push(el('span.g-band-sep', '/'));
+      parts.push(v == null ? el('span.g-null', NULL_LABEL) : el('span.g-band-val', v instanceof Uint8Array ? `${sniff(v).label} ${fmtBytes(v.length)}` : String(v)));
+    });
+    return el('div.g-band', { style }, ...parts, el('span.g-band-n', String(run.n)));
   }
 
   thumb(row, r, c, used) {
@@ -158,7 +211,7 @@ export class GalleryView {
     const g = this.grid;
     if (r !== g.cur.r && this.hooks.beforeMove && !(await this.hooks.beforeMove())) return;
     if (r === g.newRowIndex) g.openDraft();
-    g.moveTo(r, g.cur.c);
+    g.moveTo(r, g.rowCol);
     this.hooks.onOpen?.(r);
   }
 
@@ -166,9 +219,11 @@ export class GalleryView {
   reveal(r = this.grid.cur.r) {
     if (!this.layout) return;
     const { ch } = this.layout;
-    const y = r * ch;
+    const y = this.rowY(r);
     const s = this.list;
-    if (y < s.scrollTop) s.scrollTop = y;
+    // グループの先頭の行なら、帯も見えるところまで
+    const b = this.bands(), top = b && b.starts[this.bandsUpTo(r) - 1] === r ? y - BAND : y;
+    if (top < s.scrollTop) s.scrollTop = top;
     else if (y + ch > s.scrollTop + s.clientHeight) s.scrollTop = y + ch - s.clientHeight;
   }
 
@@ -181,7 +236,7 @@ export class GalleryView {
       e.preventDefault();
       const r = Math.max(0, Math.min(max, g.cur.r + move));
       if (r !== g.cur.r && this.hooks.beforeMove && !(await this.hooks.beforeMove())) return;
-      g.moveTo(r, g.cur.c);
+      g.moveTo(r, g.rowCol);
       this.reveal(r);
     } else if (e.key === 'Enter') { e.preventDefault(); this.open(g.cur.r); }
   }

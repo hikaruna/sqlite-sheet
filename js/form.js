@@ -206,7 +206,7 @@ export class FormView {
   /** show の列1つ：名前と値（読むだけ） */
   showField(col, c) {
     const value = el('div.form-value');
-    const box = el('div.form-field', el('div.form-label', el('span.form-name', col.name)), value);
+    const box = el('div.form-field', el('div.form-label', el('span.form-name', col.label ?? col.name)), value);
     return { box, value, note: el('div') };
   }
 
@@ -261,7 +261,7 @@ export class FormView {
     const g = this.grid;
     const editable = this.isNew ? g.canInsert && !col.readonly : g.canEdit(this.r, c);
     const badges = el('span.form-badges', (col.badges || []).map((b) => el('span.gh-badge', { class: b.cls || '', title: b.title || '' }, b.icon ? icon(b.icon) : b.text)));
-    const label = el('label.form-label', el('span.form-name', col.name), badges);
+    const label = el('label.form-label', el('span.form-name', col.label ?? col.name), badges);
     const note = el('div.form-note');
     const box = el('div.form-field', label);
     const f = { box, note, input: null, preview: null, editable };
@@ -428,7 +428,7 @@ export class FormView {
     }
     if (!cells.length) { this.discard(); return true; }
     const edits = this.edits;
-    const ok = await g.write(cells, { reopen: false });
+    const ok = await g.write(cells, { reopen: false, group: false });
     if (this.edits !== edits) return ok; // 書いている間に作り直した
     if (!ok) {
       for (const e of edits.values()) e.failed = true;
@@ -512,7 +512,7 @@ export class FormView {
     r = Math.max(0, Math.min(r, g.canInsert ? g.newRowIndex : g.rowCount - 1));
     // 「＋」の行には下書きを開いてからでないと移れない
     if (r === g.newRowIndex) g.openDraft();
-    g.moveTo(r, g.cur.c);
+    g.moveTo(r, g.rowCol);
     await this.render();
   }
 
@@ -542,7 +542,7 @@ export class FormView {
     this.hooks.onChanged?.();
     if (!stay) {
       // 並べ替えがなければ追加した行は末尾。並べ替え中は末尾とは限らないので、末尾の行を見せる
-      g.moveTo(Math.max(0, Math.min(g.rowCount - 1, before)), g.cur.c);
+      g.moveTo(Math.max(0, Math.min(g.rowCount - 1, before)), g.rowCol);
       await this.render();
     }
     return true;
@@ -551,7 +551,7 @@ export class FormView {
   async cancelNew() {
     this.grid.discardDraft();
     if (this.hooks.onCancelNew) return this.hooks.onCancelNew();
-    this.grid.moveTo(Math.max(0, this.grid.rowCount - 1), this.grid.cur.c);
+    this.grid.moveTo(Math.max(0, this.grid.rowCount - 1), this.grid.rowCol);
     await this.render();
   }
 

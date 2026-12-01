@@ -310,6 +310,8 @@ body.at-home .viewbar { display: none; }
 .gh-inner > * { flex-shrink: 1000; min-width: 0; overflow: hidden; }
 .gh-inner > .gh-name { flex-shrink: 1; }
 .gh-inner > .gh-spacer { flex-shrink: 1; }
+/* 残す順はメニューのボタン → 名前 → そのほかの印（Σ・型・↑↓・絞り込み） */
+.gh-inner > .gh-btn { flex-shrink: 0; }
 /* 間は部品の中で空ける（縮んで幅 0 になった部品の分の隙間を残さない） */
 .gh-more { display: flex; align-items: center; }
 .gh-more:empty { display: none; }
@@ -351,12 +353,27 @@ body.at-home .viewbar { display: none; }
 .grid-inner { position: relative; }
 .gr { position: absolute; left: 0; display: flex; height: 28px; line-height: 27px; }
 .gr-head {
-  position: sticky; left: 0; z-index: 1; flex: none; height: 100%;
+  position: sticky; left: 0; z-index: 2; flex: none; height: 100%; /* 結合したセル（z-index: 1）より上。横にスクロールしても隠れない */
   display: flex; align-items: center; justify-content: flex-end; padding-right: 8px;
   background: var(--surface-2); border-right: 1px solid var(--line-strong); border-bottom: 1px solid var(--line);
   color: var(--text-3); font: 11px var(--mono); cursor: pointer; user-select: none;
 }
 .gr-head.hl { background: var(--accent-soft); color: var(--accent); }
+/*
+ * グループ：キーの列のセルを結合して見せる（先頭の行のセルをグループの高さまで伸ばし、下の行の上に重ねる）。切れ目に太い線。
+ * 行の集計の列（.frozen）もキーの列と同じく結合して見せる
+ */
+.gc.g-cell { background: var(--surface); font-weight: 600; }
+.gc.g-top { z-index: 1; }
+/* 選択の色は半透明なので、下に隠れた行のセルの色と重ならないよう、不透明な地の上に乗せる */
+.gr .gc.g-top.sel { background: linear-gradient(var(--sel), var(--sel)) var(--surface); }
+/* 行の集計の列は行番号の右に固定する（横にスクロールしても残る）。結合した先頭のセルは、下の行の同じ列のセルより上 */
+.gc.frozen, .gh-cell.frozen { position: sticky; z-index: 2; border-right: 1px solid var(--line-strong); }
+.gc.frozen { background: var(--surface-2); color: var(--text-2); font-weight: normal; }
+.gc.frozen.g-top { z-index: 3; }
+.gh-cell.frozen { background: var(--surface-2); }
+.gr .gc.frozen.sel { background: linear-gradient(var(--sel), var(--sel)) var(--surface-2); }
+.gr.g-start::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--text-3); z-index: 4; pointer-events: none; }
 .gr.new .gr-head { color: var(--accent); font-size: 13px; }
 .gc {
   position: relative; flex: none; height: 100%; padding: 0 8px; line-height: inherit; /* 行の高さに合わせて縦の真ん中に */
@@ -631,6 +648,9 @@ body.at-home .viewbar { display: none; }
   background: none; text-align: left; white-space: nowrap;
 }
 .menu-item:hover:not(:disabled) { background: var(--surface-2); }
+/* 右端にごみ箱の付いた項目（絞り込みの条件など） */
+.menu-row { display: flex; align-items: center; gap: 2px; }
+.menu-row > .menu-item { flex: 1; min-width: 0; }
 .menu-item.danger { color: var(--danger); }
 .mi-icon { width: 16px; text-align: center; color: var(--text-3); flex: none; }
 .menu-item.danger .mi-icon { color: inherit; }
@@ -651,6 +671,15 @@ body.at-home .viewbar { display: none; }
 .sort-grip { display: inline-grid; place-items: center; width: 24px; height: 32px; color: var(--text-3); cursor: grab; touch-action: none; }
 .sort-grip .ico { stroke-width: 3; }
 .sort-col { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* グループの並べ替え：一番上に固定（つまみの代わりにグループのアイコン、ごみ箱の分は空けて揃える） */
+/* グループのキーの行はごみ箱が無いので、その分を空けて向きのボタンの位置をそろえる */
+.sort-group:not(:has(.tb-btn)) { padding-right: 40px; }
+.sort-group small { margin-left: 6px; color: var(--text-3); }
+/* グループの窓の行の集計：関数と対象を半分ずつ */
+.agg-title { margin-top: 12px; }
+label.agg-title { margin-bottom: 6px; }
+.agg-row { display: flex; gap: 8px; }
+.agg-row select { flex: 1; min-width: 0; }
 .sort-add { width: auto; max-width: 60%; }
 .fk-list { max-height: 280px; overflow: auto; display: grid; margin: 0 -6px; }
 .fk-item { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px; border: 0; border-radius: 6px; background: none; text-align: left; }
@@ -1041,6 +1070,9 @@ body.dropping::after {
   body:not(.at-home):not(.has-sel) .toolbar, body:not(.at-home):not(.has-sel) .fxbar { display: none; }
   .grid-host.no-sel .gc.sel, .grid-host.no-sel .gc.cur.sel { background: none; }
   .grid-host.no-sel .gc.cur { box-shadow: none; background: none; }
+  /* 結合したセルと集計の列は、下の行のセルを隠すので、選択の色を消しても地は塗ったまま */
+  .grid-host.no-sel .gc.g-top.sel, .grid-host.no-sel .gc.g-cell.cur { background: var(--surface); }
+  .grid-host.no-sel .gc.frozen.sel, .grid-host.no-sel .gc.frozen.cur { background: var(--surface-2); }
   .grid-host.no-sel .gr-head.hl { background: none; color: inherit; }
 
   /* 選んでいる：下に数式バーと操作の列。シートタブは隠す */
@@ -1126,6 +1158,11 @@ body.in-gallery .fxbar, body.in-gallery .sym-row { display: none !important; }
 .g-key { flex: none; max-width: 40%; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
 .g-val { overflow: hidden; text-overflow: ellipsis; }
 .g-null { color: var(--text-3); font-style: italic; }
+.g-band { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 0 16px; overflow: hidden; white-space: nowrap;
+  background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 14px; }
+.g-band-val { overflow: hidden; text-overflow: ellipsis; }
+.g-band-sep { flex: none; color: var(--text-3); }
+.g-band-n { flex: none; font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 3px; background: var(--line); color: var(--text-2); font-variant-numeric: tabular-nums; }
 
 /* ---------- カード（右側のパネル。選んだ行を1枚のカードで見る・直す） ---------- */
 .detail-panel { flex: none; width: 50%; /* 並べた表示はリストと半分ずつ */ display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--surface); }

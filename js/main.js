@@ -8,7 +8,7 @@ import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
 import { parseTsv } from './clipboard.js';
-import { TableSource, QuerySource, ViewSource, viewWriteOps, FILTER_OPS, friendlyError, convertInput, formText, formToDefault } from './sources.js';
+import { TableSource, QuerySource, ViewSource, viewWriteOps, FILTER_OPS, friendlyError, convertInput, formText, formToDefault, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
 import { DesignPanel } from './design-panel.js';
 import { SqlConsole } from './console.js';
@@ -35,7 +35,7 @@ const state = {
   objects: [],      // {type:'table'|'view', name, sql}
   queries: [],      // {name, sql}
   key: null,        // 't:名前' | 'v:名前' | 'q:名前'
-  views: new Map(), // key → {sort, filters}
+  views: new Map(), // key → {sorts, filters, mode, group}
   model: null,
   source: null,
   grid: null,
@@ -107,11 +107,11 @@ function hashParams() {
   return new URLSearchParams(!h || h.startsWith('#/') ? '' : h.slice(1));
 }
 
-/** # から並べ替え・絞り込み・選択を読む。?sheet= が無ければ当てない（どのシートに当てるか決まらないので） */
+/** # から並べ替え・絞り込み・グループ・選択を読む。?sheet= が無ければ当てない（どのシートに当てるか決まらないので） */
 function readHashView() {
   const p = hashParams();
   if (project.hasViewHash(p) && !new URLSearchParams(location.search).has('sheet')) {
-    toast(tr('リンクの並べ替え・絞り込み・選択は、開くシート（sheet）が書かれていないので当てませんでした'), 'info', 6000);
+    toast(tr('リンクの並べ替え・絞り込み・グループ・選択は、開くシート（sheet）が書かれていないので当てませんでした'), 'info', 6000);
     return { sorts: [], filters: [], sel: null, raw: [] };
   }
   const sorts = p.getAll('sort').map((v) => {
@@ -125,26 +125,37 @@ function readHashView() {
     } catch { return null; }
   }).filter(Boolean);
   const sel = p.get('range') ? { range: p.get('range') } : null;
-  // 開いたあと、並べ替え・絞り込み・選択を変えるまでは URL に残す
+  // グループは group があるときだけ当てる（無ければシートに保存してあるまま）
+  const json = (k) => { try { return JSON.parse(p.get(k)); } catch { return undefined; } };
+  // agg=none は「行の集計を出す」を外した形（URL では関数と対象は覚えない）
+  const agg = p.get('agg');
+  const group = p.has('group') ? project.groupToView(project.cleanGroup({ by: p.getAll('group'), agg: agg === 'none' ? undefined : agg ?? undefined, show: agg === 'none' ? false : undefined, sort: p.get('aggsort') ?? undefined, filter: json('aggfilter'), order: p.has('grouporder') ? p.getAll('grouporder') : undefined })) : null;
+  // 開いたあと、並べ替え・絞り込み・グループ・選択を変えるまでは URL に残す
   const raw = [...p.entries()].filter(([k]) => k !== 'data' && k !== 'db_embed');
-  return { sorts, filters, sel, raw };
+  return { sorts, filters, sel, group, raw };
 }
 
 /** # に書く値（読みやすさのため [ ] " , : @ はそのまま） */
 const hashEnc = (v) => encodeURIComponent(v).replace(/%(5B|5D|22|2C|3A|40)/g, (m) => decodeURIComponent(m));
 const hashParam = ([k, v]) => k + '=' + hashEnc(v);
 
-/** 開いたリンクの #（並べ替え・絞り込み・選択）。そのシートで何か変えるまでは URL に残す */
+/** 開いたリンクの #（並べ替え・絞り込み・グループ・選択）。そのシートで何か変えるまでは URL に残す */
 function viewHashParams() {
   return state.urlView && state.urlView.key === state.key ? state.urlView.raw : [];
 }
 
-/** 今のシートの並べ替え・絞り込み → [[キー, 値]]（リンクを作るとき用） */
+/** 今のシートの並べ替え・絞り込み・グループ → [[キー, 値]]（リンクを作るとき用） */
 function viewParams(key = state.key) {
   const v = state.views.get(key), out = [];
   if (!v) return out;
   for (const x of v.sorts) out.push(['sort', `${x.col}:${x.dir}`]);
   for (const f of v.filters) out.push(['filter', JSON.stringify([f.col, f.op, f.value ?? ''])]);
+  for (const g of v.groups || []) out.push(['group', `${g.col}:${g.dir}`]);
+  if (v.groups?.length && v.aggOff) out.push(['agg', 'none']);
+  else if (v.groups?.length && v.agg?.col) out.push(['agg', `${v.agg.fn}:${v.agg.col}`]);
+  if (showsAgg(v) && v.aggSort) out.push(['aggsort', v.aggSort]);
+  if (showsAgg(v) && v.aggFilter) out.push(['aggfilter', JSON.stringify([v.aggFilter.op, v.aggFilter.value ?? ''])]);
+  if (v.groups?.length) for (const n of v.groupOrder || []) out.push(['grouporder', n]);
   return out;
 }
 
@@ -162,7 +173,7 @@ const colOfLetter = (s) => [...s].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 
 
 /** 行の見分け方（テーブルだけ）：主キーの値、主キーがなければ rowid。URL に書けない値（BLOB 等）なら null */
 function rowKeyValues(row) {
-  const m = state.model;
+  const m = state.model && state.source?.model;
   if (!m || !row) return null;
   const vals = m.pk.length ? m.pk.map((p) => row.values[m.columns.findIndex((c) => c.name === p)]) : [row.key?._rowid_];
   return vals.every((x) => x === null || typeof x === 'string' || (typeof x === 'number' && Number.isFinite(x))) ? vals : null;
@@ -265,9 +276,9 @@ async function rowIndexOfKey(vals) {
   if (!m) return null;
   const cols = m.pk.length ? m.pk : ['_rowid_'];
   if (vals.length !== cols.length) return null;
-  const w = s.where();
+  const w = s.from();
   const sel = cols.map((c, i) => `${s.t}.${c === '_rowid_' ? '_rowid_' : q(c)} AS __k${i}`).join(', ');
-  const r = await db.query(`SELECT __n FROM (SELECT row_number() OVER (${s.orderBy().trim()}) AS __n, ${sel} FROM ${s.t}${w.sql}) WHERE ${cols.map((_, i) => `__k${i} IS ?`).join(' AND ')} LIMIT 1`, [...w.bind, ...vals]);
+  const r = await db.query(`SELECT __n FROM (SELECT row_number() OVER (${s.orderBy().trim()}) AS __n, ${sel}${w.sql}) WHERE ${cols.map((_, i) => `__k${i} IS ?`).join(' AND ')} LIMIT 1`, [...w.bind, ...vals]);
   return r.rows.length ? Number(r.rows[0][0]) - 1 : null;
 }
 
@@ -397,7 +408,7 @@ function restoreUrl() {
 }
 
 async function route() {
-  // # の並べ替え・絞り込み・選択は、このあと開くシートに当てる（URL が正）
+  // # の並べ替え・絞り込み・グループ・選択は、このあと開くシートに当てる（URL が正）
   state.pendingHash = readHashView();
   try { return await routeInner(); } finally { state.pendingHash = null; }
 }
@@ -866,6 +877,7 @@ async function showDb(key, param) {
   // ホームはページ全体がスクロールする。下までスクロールしたまま開くと、シート画面の上が切れて下が空くので一番上に戻す
   window.scrollTo(0, 0);
   state.views = new Map();
+  viewSnaps.clear();
   state.key = null;
   undo.clear();
   Object.assign($('db-name'), {
@@ -1622,7 +1634,7 @@ async function shareDialog({ withSelection = false } = {}) {
   const queryBox = el('div.share-queries');
   const sheetSel = el('select.share-sheet', { on: { change: () => update() } });
   const viewCheck = el('input', { type: 'checkbox', checked: true, on: { change: () => update() } });
-  const viewBox = el('label.share-check', viewCheck, el('span', tr('並べ替え・絞り込みを含める')));
+  const viewBox = el('label.share-check', viewCheck, el('span', tr('並べ替え・絞り込み・グループを含める')));
   const viewNote = el('small.muted');
   const out = el('textarea.share-url.mono', { readOnly: true, rows: 4, 'aria-label': tr('共有リンク'), on: { focus: (e) => e.target.select() } });
   const info = el('div.share-info');
@@ -1703,7 +1715,7 @@ async function shareDialog({ withSelection = false } = {}) {
     renderSheets();
     const key = withSelection ? state.key : sheetSel.value || null;
     const sel = selMode === 'pos' ? posRange : selMode === 'key' ? keyRange : null;
-    // 位置で指すなら、並べ替え・絞り込みは必ず入れる（無いと別の行になる）
+    // 位置で指すなら、並べ替え・絞り込み・グループは必ず入れる（無いと別の行になる）
     const view = key ? viewParams(key) : [];
     viewBox.hidden = !view.length;
     viewCheck.disabled = !!sel && selMode === 'pos';
@@ -1922,10 +1934,13 @@ function formatItems() {
 /** 今のシートのラベル列を覚えるキー（テーブルは名前、ビュー・クエリは v:名前 など） */
 const labelKey = () => (state.key[0] === 't' ? state.key.slice(2) : state.key);
 
+/** 今のシートの、データの列（行の集計の列を除く） */
+const dataCols = () => (state.source?.columns || []).filter((c) => !c.agg);
+
 /** 今のシートの列の情報（自動のラベル列を決めるため） */
 function sheetCols() {
   const pk = state.model?.pk || [];
-  return (state.source?.columns || []).map((c) => ({ name: c.name, type: c.type, pk: pk.includes(c.name) }));
+  return dataCols().map((c) => ({ name: c.name, type: c.type, pk: pk.includes(c.name) }));
 }
 
 /** 今のシートのラベル列 { set: 選んだ列（自動なら null）, col: 実際に使う列 } */
@@ -1933,7 +1948,13 @@ function sheetLabel() {
   const cols = sheetCols();
   const set = getLabelColumn(state.dbName, labelKey());
   const ok = set && cols.some((c) => c.name === set) ? set : null;
-  return { set: ok, col: ok ?? autoLabel(cols) };
+  return { set: ok, col: ok ?? sheetAutoLabel(cols) };
+}
+
+/** 自動のラベル列。グループのキーの列は飛ばす（グループにすると左端に動くが、題名は帯と同じ値にしない）。ほかに無ければキーでも */
+function sheetAutoLabel(cols = sheetCols()) {
+  const keys = new Set((state.source?.view?.groups || []).map((g) => g.col));
+  return autoLabel(cols.filter((c) => !keys.has(c.name))) ?? autoLabel(cols);
 }
 
 async function chooseLabel(col) {
@@ -1945,13 +1966,13 @@ async function chooseLabel(col) {
 function labelItems(anchor) {
   if (!state.source?.columns?.length) return [];
   const { set, col } = sheetLabel();
-  const auto = autoLabel(sheetCols());
+  const auto = sheetAutoLabel();
   const fkName = (c) => state.source.columns.find((x) => x.name === c)?.fk;
   const list = () => menu(anchor, [
     { header: tr('ラベル列') },
     { label: auto ? tr('自動（{0}）', [auto]) : tr('自動'), icon: set ? '' : '✓', action: () => chooseLabel(null) },
     '-',
-    ...state.source.columns.filter((c) => !/BLOB/i.test(c.type || '') || c.name === set).map((c) => ({
+    ...dataCols().filter((c) => !/BLOB/i.test(c.type || '') || c.name === set).map((c) => ({
       label: c.fk ? tr('{0} → {1} のラベル', [c.name, c.fk.table]) : c.name,
       icon: set === c.name ? '✓' : '', action: () => chooseLabel(c.name),
     })),
@@ -2445,6 +2466,10 @@ function moveSheetState(fromKey, toKey) {
   if (fromKey === toKey) return;
   const view = state.views.get(fromKey);
   if (view) { state.views.set(toKey, view); state.views.delete(fromKey); }
+  // 端末に保存したグループも新しい名前へ（無ければ古い名前のものを読んで移す）
+  const g = view ? project.viewToGroup(view) : project.readGroup(state.dbName, fromKey);
+  project.writeGroup(state.dbName, fromKey, null);
+  project.writeGroup(state.dbName, toKey, g);
   renameInOrder(fromKey, toKey);
 }
 
@@ -2468,6 +2493,8 @@ async function renameSchema({ fromTable, toTable, cols }) {
     const ren = (c) => cols.find(([a]) => a === c)?.[1] ?? c;
     view.sorts.forEach((s) => { s.col = ren(s.col); });
     view.filters.forEach((f) => { f.col = ren(f.col); });
+    mapGroupCols(view, ren);
+    saveGroup(toKey);
   }
   try {
     const wk = (t) => `w:${state.dbName}/${t}`;
@@ -2521,9 +2548,20 @@ async function duplicateTable(name, anchor) {
 // ======================================================================
 // シート表示
 // ======================================================================
+/** シートの並べ替え・絞り込み・グループ。グループはシートの設定として端末に保存してあるものから始める */
 function viewOf(key) {
-  if (!state.views.has(key)) state.views.set(key, { sorts: [], filters: [] });
+  if (!state.views.has(key)) state.views.set(key, { sorts: [], filters: [], ...project.groupToView(project.readGroup(state.dbName, key)) });
   return state.views.get(key);
+}
+
+/** グループをシートの設定として端末に保存する（並べ替え・絞り込みと違って、開き直しても残す） */
+function saveGroup(key) { if (key && state.views.has(key)) project.writeGroup(state.dbName, key, project.viewToGroup(state.views.get(key))); }
+
+/** グループのキーと行の集計の列を付け替える。to(列名) は新しい列名か、無くなった列なら null */
+function mapGroupCols(v, to) {
+  v.groups = (v.groups || []).flatMap((g) => { const c = to(g.col); return c ? [{ ...g, col: c }] : []; });
+  if (v.groupOrder) v.groupOrder = v.groupOrder.flatMap((n) => { if (n === AGG_KEY) return [n]; const c = to(n); return c ? [c] : []; });
+  if (v.agg?.col) { const c = to(v.agg.col); v.agg = c ? { ...v.agg, col: c } : { fn: 'count', col: null }; }
 }
 
 /** 外部キーの列ごとに、参照先の行のラベルの SQL 式（参照先の別名は __l0）。たどる先は labels.js */
@@ -2559,11 +2597,11 @@ async function showSheet(key, { keepView = true } = {}) {
   }
   state.order = keys;
   state.key = key;
-  // URL から来たときは、# の並べ替え・絞り込みをこのシートに当てる
+  // URL から来たときは、# の並べ替え・絞り込み・グループをこのシートに当てる
   const fromUrl = state.pendingHash;
   state.pendingHash = null;
   // リンクの # が何か指していれば当てる。何も無い URL（タブの切り替え・戻る）なら今の並べ替えのまま
-  if (fromUrl?.raw.length && key) Object.assign(viewOf(key), { sorts: fromUrl.sorts, filters: fromUrl.filters });
+  if (fromUrl?.raw.length && key) Object.assign(viewOf(key), { sorts: fromUrl.sorts, filters: fromUrl.filters, ...fromUrl.group });
   state.urlView = fromUrl?.raw.length && key ? { key, raw: fromUrl.raw } : null;
   state.rangeReady = false; // 当て終えるまで、選択の変化で # を外さない
   setUrl();
@@ -2590,9 +2628,10 @@ async function showSheet(key, { keepView = true } = {}) {
       // URL などから来た、無い列の並べ替え・絞り込みは捨てる
       const has = (c) => state.model.columns.some((x) => x.name === c);
       view.sorts = view.sorts.filter((x) => has(x.col)); view.filters = view.filters.filter((x) => has(x.col));
+      mapGroupCols(view, (c) => (has(c) ? c : null));
       state.source = new TableSource(state.dbName, state.model, view, await labelColumns(state.model));
       state.prots = readProtections(state.model);
-      state.source.protect = protectionChecker(state.model, state.prots);
+      state.source.protect = protectionChecker(state.source.model, state.prots); // 列の番号はグリッドの並び（source.model）で数える
       if (state.prots.some((p) => p.kind === 'sheet')) state.source.editable = false;
     } else {
       state.prots = [];
@@ -2645,7 +2684,7 @@ function openGallery() {
   // PC のはじめ：並べた表示で、1行目をカード（show）で開く
   if (!phone.matches) {
     state.expanded = false;
-    if (state.grid.rowCount) { state.grid.moveTo(0, state.grid.cur.c); state.detailOpen = true; }
+    if (state.grid.rowCount) { state.grid.moveTo(0, state.grid.rowCol); state.detailOpen = true; }
   }
   state.gallery = new GalleryView($('grid-host'), state.grid, {
     labelColumn: sheetLabel().col,
@@ -2657,7 +2696,7 @@ function openGallery() {
       const g = state.grid, row = g.rowAt(r);
       if (!row) return;
       if (r !== g.cur.r && !(await detailCanLeave())) return;
-      g.moveTo(r, g.cur.c);
+      g.moveTo(r, g.rowCol);
       state.detailOpen = true;
       await openDetail({ focus: false });
       await openRef(0, g.cols[c].fk, row.values[c]);
@@ -2686,7 +2725,7 @@ async function openDetail({ focus = true } = {}) {
       labelColumn: sheetLabel().col,
       sheetName: state.key?.slice(2) ?? '',
       deleteRow: state.key?.[0] === 't' || state.source?.ops?.delete ? async () => {
-        g.moveTo(g.cur.r, g.cur.c);
+        g.moveTo(g.cur.r, g.rowCol);
         // 消したらカードを閉じて一覧に戻る（次の行を出すと、続けて消したと気づきにくい）
         if (await deleteSelectedRows()) toggleDetail(false);
       } : null,
@@ -2695,7 +2734,7 @@ async function openDetail({ focus = true } = {}) {
       beforeMove: () => refsCanLeave(0),
       onRowChange: () => dropRefs(0),
       // 欄を選んだら、表の選択をそのセルへ（ツールバーの書式がその欄に効く）
-      onFieldSelect: (r, c) => { if (g.none || g.cur.r !== r || g.cur.c !== c || g.colSelect) g.moveTo(r, c); },
+      onFieldSelect: (r, c) => { if (g.none || g.cur.r !== r || g.cur.c !== c || g.colSelect) g.moveTo(r, c, false, { snap: false }); },
       onFieldMenu: (c, anchor) => headerMenu(c, anchor),
     });
   }
@@ -2741,7 +2780,7 @@ async function filteredGrid(page, table, col, value, onSelect) {
   const view = { sorts: [], filters: [{ col, op: 'eq', value: String(value) }] };
   const source = new TableSource(state.dbName, model, view, await labelColumns(model));
   const prots = readProtections(model);
-  source.protect = protectionChecker(model, prots);
+  source.protect = protectionChecker(source.model, prots);
   if (prots.some((x) => x.kind === 'sheet')) source.editable = false;
   page.source = source;
   page.gridHost = el('div.ref-grid', { hidden: true });
@@ -3128,7 +3167,8 @@ function viewBar() {
     el('span#vb-view.vb-view',
       btn('vb-mode', 'table', tr('表・カードの切り替え'), modeMenu, el('span.vb-caret', '▾')),
       btn('vb-sort', 'sort', tr('並べ替え'), viewSortMenu, count('vb-sort')),
-      btn('vb-filter', 'filter', tr('絞り込み'), filterMenu, count('vb-filter'))),
+      btn('vb-filter', 'filter', tr('絞り込み'), filterMenu, count('vb-filter')),
+      btn('vb-group', 'group', tr('グループ'), groupMenu)),
     el('span.grow'),
     el('button#panel-btn.tb-btn', { title: tr('設計'), 'aria-label': tr('設計'), on: { click: () => togglePanel() } }, icon('design')));
 }
@@ -3154,7 +3194,7 @@ function setViewBarOpen(open) {
   $('vb-toggle').setAttribute('aria-expanded', String(open));
 }
 
-/** 表示の切り替え：表かカードの一覧を選ぶ */
+/** 表示の切り替え：表かカードを選ぶ */
 function modeMenu(anchor) {
   menu(anchor, [
     { label: tr('表'), icon: state.gallery ? '' : '✓', action: () => setMode('table') },
@@ -3167,10 +3207,13 @@ function updateModeBtns() {
   const mode = $('vb-mode');
   mode.disabled = !has;
   mode.firstChild.replaceWith(icon(state.gallery ? 'gallery' : 'table'));
-  for (const id of ['vb-sort', 'vb-filter']) $(id).disabled = !cols;
+  for (const id of ['vb-sort', 'vb-filter', 'vb-group']) $(id).disabled = !cols;
   const v = state.key ? viewOf(state.key) : { sorts: [], filters: [] };
-  $('vb-toggle').classList.toggle('has-view', cols && v.sorts.length + v.filters.length > 0);
-  for (const [id, n] of [['vb-sort', v.sorts.length], ['vb-filter', v.filters.length]]) {
+  // 集計の値での並べ替え・絞り込みも数える（グループにしているときだけ効く）
+  const g = !!v.groups?.length, a = showsAgg(v), nSort = visibleSorts(v).length + (a && v.aggSort ? 1 : 0), nFilter = v.filters.length + (a && v.aggFilter ? 1 : 0);
+  $('vb-toggle').classList.toggle('has-view', cols && nSort + nFilter > 0);
+  $('vb-group').classList.toggle('on', cols && g);
+  for (const [id, n] of [['vb-sort', nSort], ['vb-filter', nFilter]]) {
     $(id).classList.toggle('on', cols && n > 0);
     const c = $(`${id}-n`);
     c.hidden = !cols || !n; c.textContent = n;
@@ -3181,6 +3224,35 @@ function updateModeBtns() {
  * 並べ替え：かかっている条件を優先の順（上ほど優先）に並べる。
  * つまみで順番を変え、向きの切り替え・1つずつの解除・列の追加（最後に足す）ができる
  */
+/** グループのキーの列か */
+const isGroupKey = (v, col) => (v.groups || []).some((g) => g.col === col);
+
+/** 並べ替えの窓・ボタンの数字・チップに出す並べ替え（グループのキーの列は、グループの間は出さない） */
+function visibleSorts(v) { return v.sorts.filter((s) => !isGroupKey(v, s.col)); }
+
+/** 並べ替え・グループの窓の向きのボタン */
+const dirBtn = (dir, flip) => el('button.btn.sm', { type: 'button', on: { click: flip } }, dir === 'asc' ? tr('↑ 昇順') : tr('↓ 降順'));
+const flipDir = (x) => { x.dir = x.dir === 'asc' ? 'desc' : 'asc'; };
+
+/**
+ * 並べ替え・グループの窓の一覧の行（つまみ・列名・向き・ごみ箱）。i は items での位置。
+ * onOrder(並べ直した items) はドラッグで順番を変えたとき
+ */
+function orderRow(list, items, i, { apply, onOrder, removeTitle, noDir }) {
+  const x = items[i];
+  return el('div.sort-row', { dataset: { i } },
+    el('span.sort-grip', { title: tr('ドラッグで順番を変更'), on: { pointerdown: (e) => dragSortRow(e, list, items, onOrder) } }, icon('grip')),
+    el('span.sort-col', x.col),
+    noDir ? null : dirBtn(x.dir, () => { flipDir(x); apply(); }),
+    el('button.tb-btn', { type: 'button', title: removeTitle, 'aria-label': removeTitle, on: { click: () => { items.splice(i, 1); apply(); } } }, icon('trash')));
+}
+
+/** 「＋ 列を追加」の選択欄を、まだ使っていない列で作り直す（無ければ隠す） */
+function fillAddSelect(add, cols) {
+  add.replaceChildren(el('option', { value: '', selected: true, disabled: true }, tr('＋ 列を追加')), ...cols.map((c) => el('option', { value: c.name }, c.name)));
+  add.hidden = !cols.length;
+}
+
 function viewSortMenu(anchor) {
   const v = viewOf(state.key);
   const list = el('div.sort-list');
@@ -3188,27 +3260,35 @@ function viewSortMenu(anchor) {
   const clear = el('button.btn.danger-text', { type: 'button', on: { click: () => { v.sorts = []; apply(); } } }, tr('すべて解除'));
   // 読み込み直すとポップオーバーは閉じるので、終わったら同じボタンからもう一度開く
   const apply = () => reloadSheet().then(() => viewSortMenu($('vb-sort')));
-  const render = () => {
-    list.replaceChildren(...v.sorts.map((s, i) => el('div.sort-row', { dataset: { i } },
-      el('span.sort-grip', { title: tr('ドラッグで順番を変更'), on: { pointerdown: (e) => dragSortRow(e, list, v, apply) } }, icon('grip')),
-      el('span.sort-col', s.col),
-      el('button.btn.sm', { type: 'button', on: { click: () => { s.dir = s.dir === 'asc' ? 'desc' : 'asc'; apply(); } } }, s.dir === 'asc' ? tr('↑ 昇順') : tr('↓ 降順')),
-      el('button.tb-btn', { type: 'button', title: tr('この並べ替えを解除'), 'aria-label': tr('この並べ替えを解除'), on: { click: () => { v.sorts.splice(i, 1); apply(); } } }, icon('trash')))));
-    const rest = state.source.columns.filter((c) => !v.sorts.some((s) => s.col === c.name));
-    add.replaceChildren(el('option', { value: '', selected: true, disabled: true }, tr('＋ 列を追加')), ...rest.map((c) => el('option', { value: c.name }, c.name)));
-    add.hidden = !rest.length;
-    clear.hidden = !v.sorts.length;
-  };
-  render();
+  // グループのキーと集計の値は上の段。この段の中では入れ替えられる（比べる順だけが変わり、列の順は変わらない）。
+  // 普通の並べ替えとは入れ替えられない。キーを外すのはグループの窓から
+  const keys = keySorts(v), klist = el('div.sort-list');
+  const onKeyOrder = (order) => { v.groupOrder = order.map((x) => (x.col === AGG_COL ? AGG_KEY : x.col)); apply(); };
+  klist.replaceChildren(...keys.map((x, i) => {
+    const isAgg = x.col === AGG_COL;
+    return el('div.sort-row.sort-group', { dataset: { i }, title: isAgg ? tr('集計の値でグループを並べる') : tr('グループのキー（外すのはグループのボタンから）') },
+      // つまみはふつうの並べ替えと同じ印。グループのキーか集計かは、名前の横の小さい字で示す
+      el('span.sort-grip', { title: tr('ドラッグで順番を変更'), on: { pointerdown: (e) => dragSortRow(e, klist, keys, onKeyOrder) } }, icon('grip')),
+      el('span.sort-col', isAgg ? aggLabel(v.agg) : x.col, el('small', isAgg ? tr('Σ 集計') : tr('グループ'))),
+      dirBtn(x.dir, () => { if (isAgg) v.aggSort = v.aggSort === 'asc' ? 'desc' : 'asc'; else flipDir(x); apply(); }),
+      isAgg ? el('button.tb-btn', { type: 'button', title: tr('この並べ替えを解除'), 'aria-label': tr('この並べ替えを解除'), on: { click: () => { v.aggSort = null; apply(); } } }, icon('trash')) : null);
+  }));
+  const groups = keys.length ? [klist] : [];
+  // ドラッグで並べ直すのは見えている並べ替えだけ。グループの間は隠している並べ替えも後ろに残す
+  const vis = visibleSorts(v);
+  const onOrder = (order) => { v.sorts = [...order, ...v.sorts.filter((s) => !order.includes(s))]; apply(); };
+  list.replaceChildren(...vis.map((s, i) => orderRow(list, vis, i, { apply: () => { v.sorts = [...vis, ...v.sorts.filter((x) => isGroupKey(v, x.col))]; apply(); }, onOrder, removeTitle: tr('この並べ替えを解除') })));
+  fillAddSelect(add, dataCols().filter((c) => !isGroupKey(v, c.name) && !v.sorts.some((s) => s.col === c.name)));
+  clear.hidden = !vis.length;
   // 開いたときのフォーカスはメニュー自体に置く（「＋ 列を追加」に置くと、スマホでは端末の一覧が勝手に開く）
-  popover(anchor, el('div.sort-pop', { tabindex: -1, autofocus: true }, el('div.ask-title', tr('並べ替え（上ほど優先）')), list, el('div.ask-actions', add, el('span.grow'), clear)));
+  popover(anchor, el('div.sort-pop', { tabindex: -1, autofocus: true }, el('div.ask-title', tr('並べ替え（上ほど優先）')), ...groups, list, el('div.ask-actions', add, el('span.grow'), clear)));
 }
 
 /**
- * つまみのドラッグで並べ替えの行を動かし、離したら順番を確定する（指でもマウスでも。長押しは要らない）。
+ * つまみのドラッグで並べ替え・グループの行を動かし、離したら onOrder(並べ直した items) を呼ぶ（指でもマウスでも。長押しは要らない）。
  * 行を DOM の中で動かすとポインターのキャプチャが外れるので、動きと離したことは window で受け取る
  */
-function dragSortRow(e, list, v, apply) {
+function dragSortRow(e, list, items, onOrder) {
   const row = e.currentTarget.closest('.sort-row');
   e.preventDefault();
   row.classList.add('dragging');
@@ -3221,8 +3301,8 @@ function dragSortRow(e, list, v, apply) {
     removeEventListener('pointerup', end);
     removeEventListener('pointercancel', end);
     row.classList.remove('dragging');
-    const order = [...list.children].map((r) => v.sorts[r.dataset.i]);
-    if (order.some((s, i) => s !== v.sorts[i])) { v.sorts = order; apply(); }
+    const order = [...list.children].map((r) => items[r.dataset.i]);
+    if (order.some((x, i) => x !== items[i])) onOrder(order);
   };
   addEventListener('pointermove', move);
   addEventListener('pointerup', end);
@@ -3231,19 +3311,84 @@ function dragSortRow(e, list, v, apply) {
 
 /** 絞り込み：まだ無ければすぐ条件の入力を開く。あれば今の条件の一覧と追加 */
 function filterMenu(anchor) {
-  const v = viewOf(state.key), first = state.source.columns[0].name;
-  if (!v.filters.length) { filterPopover(anchor, first); return; }
+  const v = viewOf(state.key), first = dataCols()[0].name;
+  const aggF = showsAgg(v) && v.aggFilter;
+  // 条件を消したら、残りがあればメニューを開き直す（続けて消せるように）
+  const reopen = () => reloadSheet().then(() => { if (v.filters.length || (showsAgg(v) && v.aggFilter)) filterMenu($('vb-filter')); });
+  if (!v.filters.length && !aggF) { filterPopover(anchor, first); return; }
   menu(anchor, [
     { header: tr('絞り込み') },
-    ...v.filters.map((f, i) => ({ label: filterText(f), icon: '⏷', action: () => filterPopover(anchor, f.col, i) })),
+    aggF ? { label: aggFilterText(v), icon: 'Σ', action: () => aggFilterPopover(anchor), remove: { title: tr('絞り込みを解除'), action: () => { v.aggFilter = null; reopen(); } } } : null,
+    ...v.filters.map((f, i) => ({ label: filterText(f), icon: '⏷', action: () => filterPopover(anchor, f.col, i), remove: { title: tr('絞り込みを解除'), action: () => { v.filters.splice(i, 1); reopen(); } } })),
     '-',
     { label: tr('絞り込みを追加'), icon: tr('＋'), action: () => filterPopover(anchor, first) },
-    { label: tr('絞り込みをすべて解除'), icon: '×', action: () => { v.filters = []; reloadSheet(); } },
-  ]);
+    { label: tr('絞り込みをすべて解除'), icon: '×', action: () => { v.filters = []; v.aggFilter = null; reloadSheet(); } },
+  ].filter(Boolean));
 }
 
-async function reloadSheet() {
+/**
+ * グループ：キーの列（上ほど左の列）と行の集計を選ぶ。キーの列を先頭に動かし、キーの組み合わせが同じ行のセルを結合して見せる。
+ * 行の集計は行番号の右の欄に出す（既定は行数）。キーを足すとき、並べ替えに同じ列があればその向きを写す
+ */
+function groupMenu(anchor) {
+  const v = viewOf(state.key);
+  v.groups ??= [];
+  v.agg ??= { fn: 'count', col: null };
+  // キーが無くなったら、集計の値での並べ替え・絞り込みも外す（集計の列が無くなるので。幅は残す）
+  const apply = () => { if (!v.groups.length) { v.aggSort = null; v.aggFilter = null; v.groupOrder = null; } return reloadSheet().then(() => groupMenu($('vb-group'))); };
+  const cols = dataCols().filter((c) => !/BLOB/i.test(c.type || ''));
+  const list = el('div.sort-list');
+  list.replaceChildren(...v.groups.map((_, i) => orderRow(list, v.groups, i, { apply, onOrder: (order) => { v.groups = order; apply(); }, removeTitle: tr('このキーを外す'), noDir: true })));
+  const add = el('select.input.sort-add', { 'aria-label': tr('列を追加'), on: { change: () => { v.groups.push({ col: add.value, dir: v.sorts.find((s) => s.col === add.value)?.dir ?? 'asc' }); apply(); } } });
+  fillAddSelect(add, cols.filter((c) => !isGroupKey(v, c.name)));
+  const clear = el('button.btn.danger-text', { type: 'button', hidden: !v.groups.length, on: { click: () => { v.groups = []; apply(); } } }, tr('すべて解除'));
+  // 行の集計：関数と対象（＊ は行数なので count のときだけ。count 以外に変えたら、対象は数の列を先に選ぶ）
+  // 「行の集計を出す」を外すと集計の列は消える。関数と対象は覚えておき、入れ直すと戻る（集計の値での並べ替え・絞り込みは外す）
+  const show = el('input', { type: 'checkbox', checked: !v.aggOff, on: { change: () => { v.aggOff = !show.checked; if (v.aggOff) { v.aggSort = null; v.aggFilter = null; } apply(); } } });
+  // 集計の対象の初期値：主キーでもグループのキーでもない、最初の数の列（無ければ最初の列）
+  const defaultAggCol = () => {
+    const pk = state.model?.pk || [], free = cols.filter((c) => !pk.includes(c.name) && !isGroupKey(v, c.name));
+    return (free.find((c) => c.align === 'right') ?? free[0] ?? cols[0])?.name ?? null;
+  };
+  const fn = el('select.input', { 'aria-label': tr('集計の関数'), disabled: !!v.aggOff, on: { change: () => { v.agg = { fn: fn.value, col: fn.value === 'count' ? v.agg.col : v.agg.col ?? defaultAggCol() }; apply(); } } },
+    ...[['count', tr('count（件数）')], ['sum', tr('sum（合計）')], ['avg', tr('avg（平均）')], ['min', tr('min（最小）')], ['max', tr('max（最大）')]]
+      .map(([id, label]) => el('option', { value: id, selected: v.agg.fn === id }, label)));
+  const target = el('select.input', { 'aria-label': tr('集計の対象'), disabled: !!v.aggOff, on: { change: () => { v.agg = { fn: v.agg.fn, col: target.value || null }; apply(); } } },
+    v.agg.fn === 'count' ? el('option', { value: '', selected: !v.agg.col }, tr('＊（すべての行）')) : null,
+    ...cols.map((c) => el('option', { value: c.name, selected: v.agg.col === c.name }, c.name)));
+  popover(anchor, el('div.sort-pop', { tabindex: -1, autofocus: true },
+    el('div.ask-title', tr('グループ')), list, el('div.ask-actions', add, el('span.grow'), clear),
+    el('label.chk.agg-title', show, tr('行の集計を出す')), el('div.agg-row', fn, target)));
+}
+
+// 並べ替え・絞り込み・グループは、変えるたびに元に戻すに積む（シートを描くたびに今の形を覚え、読み込み直すときに比べる）
+const VIEW_UNDO_KEYS = ['sorts', 'filters', 'groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder'];
+const viewSnap = (v) => JSON.stringify(VIEW_UNDO_KEYS.map((k) => v[k] ?? null));
+const viewSnaps = new Map();
+
+/** 並べ替え・絞り込み・グループの変更を、元に戻すに1回分として積む */
+function pushViewUndo(key, before, after) {
+  const b = JSON.parse(before), a = JSON.parse(after), diff = (i) => JSON.stringify(b[i]) !== JSON.stringify(a[i]);
+  const what = VIEW_UNDO_KEYS.some((_, i) => i >= 2 && diff(i)) ? tr('グループ') : diff(1) ? tr('絞り込み') : tr('並べ替え');
+  const apply = async (vals) => {
+    const v = state.views.get(key);
+    if (!v) return;
+    VIEW_UNDO_KEYS.forEach((k, i) => { v[k] = JSON.parse(JSON.stringify(vals[i])); });
+    viewSnaps.set(key, viewSnap(v));
+    if (state.key === key) await reloadSheet({ record: false }); else saveGroup(key);
+  };
+  undo.push({ label: tr('「{0}」の{1}の変更', [key.slice(2), what]), sheet: key, undoFn: () => apply(b), redoFn: () => apply(a) });
+}
+
+async function reloadSheet({ record = true } = {}) {
   if (!state.key) return;
+  const v = state.views.get(state.key), before = viewSnaps.get(state.key);
+  if (v) {
+    const after = viewSnap(v);
+    if (record && before != null && before !== after) pushViewUndo(state.key, before, after);
+    viewSnaps.set(state.key, after);
+  }
+  saveGroup(state.key);
   const sel = state.grid ? { ...state.grid.cur } : null;
   const scroll = state.grid?.scroll.scrollTop;
   await showSheet(state.key);
@@ -3270,18 +3415,20 @@ function renderSheetHead(kind, name, error) {
     if (phone.matches) state.sheetSql = box; else parts.push(box);
   }
   const view = viewOf(state.key);
+  if (!viewSnaps.has(state.key)) viewSnaps.set(state.key, viewSnap(view)); // 元に戻すで比べる、はじめの形
+  const sorts = visibleSorts(view);
   const chips = el('div.chips',
-    view.sorts.length ? el('span.sort-chips', { title: tr('並べ替え（左ほど優先）') },
-      view.sorts.flatMap((s, i) => [
-        i ? el('span.sort-sep', '›') : null,
+    sorts.length ? el('span.sort-chips', { title: tr('並べ替え（左ほど優先）') },
+      sorts.flatMap((s, k) => { const i = view.sorts.indexOf(s); return [
+        k ? el('span.sort-sep', '›') : null,
         el('span.chip.sort', {
-          class: i === 0 && state.justSorted === s.col ? 'flash' : '',
-          title: view.sorts.length > 1 ? tr('クリックで昇順／降順を切り替え・ドラッグで優先順位を変更') : tr('クリックで昇順／降順を切り替え'),
+          class: k === 0 && state.justSorted === s.col ? 'flash' : '',
+          title: sorts.length > 1 ? tr('クリックで昇順／降順を切り替え・ドラッグで優先順位を変更') : tr('クリックで昇順／降順を切り替え'),
           dataset: { i },
           on: { pointerdown: (e) => sortChipPointer(e, i) },
-        }, view.sorts.length > 1 ? el('span.chip-grip', '⋮⋮') : null, `${s.dir === 'asc' ? '↑' : '↓'} ${s.col}`,
+        }, sorts.length > 1 ? el('span.chip-grip', '⋮⋮') : null, `${s.dir === 'asc' ? '↑' : '↓'} ${s.col}`,
         el('button.chip-x', { title: tr('この並べ替えを解除'), on: { click: () => removeSort(s.col) } }, '×')),
-      ])) : null,
+      ]; })) : null,
     view.filters.map((f, i) => el('span.chip.filter', {
       title: tr('クリックで編集'),
       on: { click: (e) => { if (!e.target.closest('.chip-x')) filterPopover(e.currentTarget, f.col, i); } },
@@ -3291,7 +3438,7 @@ function renderSheetHead(kind, name, error) {
     kind === 't' && state.source ? el('code.sheet-sql', { title: tr('このシートが実行している SQL') }, state.source.displaySql()) : null,
   );
   // 並べ替え・絞り込みがあるときだけ出す
-  if (view.sorts.length || view.filters.length) parts.push(chips);
+  if (sorts.length || view.filters.length) parts.push(chips);
   head.replaceChildren(...parts);
   updateModeBtns();
   updateProtBtn(kind);
@@ -3394,7 +3541,7 @@ function queryEditor(kind, name, error) {
         state.queries.find((x) => x.name === name).sql = sql;
         saveQueries();
       }
-      state.views.set(state.key, { sorts: [], filters: [] });
+      state.views.delete(state.key); // 並べ替え・絞り込みは外す（グループは保存してあるものから。無い列は開くときに外す）
       // スマホでは設計パネルが画面を覆うので、閉じて結果を見せる
       if (phone.matches) state.panelOpen = false;
       await refreshObjects();
@@ -3455,7 +3602,9 @@ async function saveAsView(queryName, sql) {
 /** 並べ替えを一番強い基準として積む（同じ列の古い基準は外す） */
 function pushSort(col, dir) {
   const v = viewOf(state.key);
-  v.sorts = [{ col, dir }, ...v.sorts.filter((s) => s.col !== col)];
+  const g = v.groups?.find((x) => x.col === col);
+  if (g) g.dir = dir; // グループのキーはいつも並べ替えの一番強い基準なので、向きだけ変える
+  else v.sorts = [{ col, dir }, ...v.sorts.filter((s) => s.col !== col)];
   state.justSorted = col;
   reloadSheet().finally(() => { state.justSorted = null; });
 }
@@ -3478,7 +3627,7 @@ function sortChipPointer(e, from) {
   const move = (ev) => {
     const dx = ev.clientX - sx;
     if (!dragging) {
-      if (Math.hypot(dx, ev.clientY - sy) < 5 || viewOf(state.key).sorts.length < 2) return;
+      if (Math.hypot(dx, ev.clientY - sy) < 5 || visibleSorts(viewOf(state.key)).length < 2) return;
       dragging = true;
       chip.classList.add('dragging');
       box.classList.add('sorting');
@@ -3495,7 +3644,9 @@ function sortChipPointer(e, from) {
     removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
     if (!dragging) { toggleSortDir(from); return; }
     const v = viewOf(state.key);
-    if (to !== from) { const [s] = v.sorts.splice(from, 1); v.sorts.splice(to, 0, s); }
+    // 順番は見えているチップの中で変える（グループの間は隠している並べ替えも残す）
+    const vis = visibleSorts(v), s = v.sorts[from];
+    if (to !== vis.indexOf(s)) { vis.splice(vis.indexOf(s), 1); vis.splice(to, 0, s); v.sorts = [...vis, ...v.sorts.filter((x) => !vis.includes(x))]; }
     reloadSheet();
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
@@ -3511,7 +3662,7 @@ function toggleSortDir(i) {
 function filterPopover(anchor, colName, index) {
   const view = viewOf(state.key);
   const cur = index != null ? view.filters[index] : { col: colName, op: 'eq', value: '' };
-  const colSel = el('select.input', state.source.columns.map((c) => el('option', { value: c.name, selected: c.name === cur.col }, c.name)));
+  const colSel = el('select.input', dataCols().map((c) => el('option', { value: c.name, selected: c.name === cur.col }, c.name)));
   const opSel = el('select.input', FILTER_OPS.map((o) => el('option', { value: o.id, selected: o.id === cur.op }, o.label)));
   const val = el('input.input', { value: cur.value ?? '', placeholder: tr('値') });
   const sync = () => { val.hidden = FILTER_OPS.find((o) => o.id === opSel.value)?.noValue; };
@@ -3555,6 +3706,10 @@ function gridHooks(kind) {
       if (editing) { fx.value = text; fx.placeholder = state.grid.sink.placeholder; } else updateFx();
     },
     onError: (e) => toast(friendlyError(e.message), 'error'),
+    // 結合したグループのセルを書き換えた（絞り込みで隠れた行も変わるので、何行変えたかを知らせる）
+    onGroupRenamed: (n) => toast(tr('{0} 行を変更しました', [n])),
+    // 集計の列の幅を変えたら、グループの設定として保存する
+    onGroupChange: () => saveGroup(state.key),
     // 1セルの入力を確定できなかった。スマホは数式バーで直す（引き受けたら true。PC はこれまで通りグリッドに任せる）
     onEditError: showEditError,
     // 新しい行を保存できなかった。スマホは ✓ を ✕ に変えて、下書きを取り消せるようにする
@@ -3605,6 +3760,7 @@ function gridHooks(kind) {
     onAddColumn: isTable ? (anchor) => quickAddColumn(anchor) : null,
     onContextMenu: (pos, range) => cellMenu(pos, range),
     onReadonlyEdit: (col) => toast(isTable ? (col ? tr('「{0}」は生成列のため編集できません', [col.name]) : tr('編集できません'))
+      : state.source?.ops?.update && isGroupKey(state.source.view, col?.name) ? tr('結合したグループのセルをまとめて書き換えられるのは表だけです')
       : state.source?.ops ? tr('このビューにはセルを変える INSTEAD OF UPDATE トリガーがありません')
       : tr('{0}の結果は編集できません。元のテーブルで編集してください', [KIND_NAME[kind]])),
     onBlobEdit: (r, c) => blobMenu(r, c),
@@ -3628,7 +3784,7 @@ function updateFx(s) {
   s ??= { r: g.cur.r, c: g.cur.c, row: g.rowAt(g.cur.r), isNew: g.cur.r === g.newRowIndex, col: g.cols[g.cur.c], range: g.range() };
   const col = s.col;
   const draft = s.isNew && g.hasDraft;
-  ref.textContent = col ? (s.isNew ? (g.draft ? `✎ ${draft ? tr('未保存') : tr('新しい行')} · ${col.name}` : tr('＋ 行を追加（クリックか Enter）')) : tr('{0} · {1}行目', [col.name, s.r + 1])) : '';
+  ref.textContent = col ? (s.isNew ? (g.draft ? `✎ ${draft ? tr('未保存') : tr('新しい行')} · ${col.name}` : tr('＋ 行を追加（クリックか Enter）')) : tr('{0} · {1}行目', [col.label ?? col.name, s.r + 1])) : '';
   const v = s.isNew ? (g.draft ? g.draft.values[s.c] : undefined) : s.row?.values[s.c];
   fx.readOnly = !(s.isNew ? g.canInsert : g.canUpdate) || col?.readonly || v instanceof Uint8Array;
   fx.classList.toggle('null', false);
@@ -3714,7 +3870,7 @@ async function exprPicker(anchor) {
       // スプレッドシートと同じく関数名は大文字で見せる（SQLite は大文字小文字を区別しない）
       key: n, label: n.toUpperCase(), insert: `${n.toUpperCase()}()`, caret: -1,
       sig: (FN_HELP[n]?.[0] ?? `${n}(…)`).replace(/^\w+/, (m) => m.toUpperCase()), hint: FN_HELP[n]?.[1] ?? tr('SQLite の組み込み関数') })),
-    [tr('列')]: state.source.columns.map((c) => ({ key: c.name, label: c.name, insert: q(c.name), sig: q(c.name), hint: tr('同じ行の「{0}」の値{1}', [c.name, c.type ? tr('（{0}）', [c.type]) : '']) })),
+    [tr('列')]: dataCols().map((c) => ({ key: c.name, label: c.name, insert: q(c.name), sig: q(c.name), hint: tr('同じ行の「{0}」の値{1}', [c.name, c.type ? tr('（{0}）', [c.type]) : '']) })),
     [tr('定数・構文')]: EXPR_CONSTS.map(([v, h]) => ({ key: v, label: v.trim(), insert: v, sig: v.trim(), hint: h, caret: v.startsWith('CASE') ? -'  THEN  ELSE  END'.length + 1 : 0 })),
   };
   let tab = tr('関数'), active = 0, items = [];
@@ -3982,8 +4138,9 @@ function headerMenu(c, anchor) {
   if (!state.grid.colSelect || c < sel.c0 || c > sel.c1) state.grid.selectCol(c);
   // 列ごと複数選んでいて c がその中にあれば、選んだ列すべてが対象（複数列ならではの項目だけ）
   const cols = state.grid.resizeCols(c);
+  if (cols.length === 1 && col.agg) return aggHeaderMenu(c, anchor);
   if (cols.length > 1) {
-    const names = cols.map((i) => state.source.columns[i].name);
+    const names = cols.map((i) => state.source.columns[i]).filter((x) => !x.agg).map((x) => x.name);
     const items = [
       { header: tr('{0} 列', [cols.length]) },
       ...formatItems(),
@@ -4000,7 +4157,7 @@ function headerMenu(c, anchor) {
     { header: col.name },
     { label: tr('昇順に並べ替え'), icon: '↑', action: () => pushSort(col.name, 'asc') },
     { label: tr('降順に並べ替え'), icon: '↓', action: () => pushSort(col.name, 'desc') },
-    viewOf(state.key).sorts.some((s) => s.col === col.name) ? { label: tr('この列の並べ替えを解除'), icon: '⇅', action: () => removeSort(col.name) } : null,
+    visibleSorts(viewOf(state.key)).some((s) => s.col === col.name) ? { label: tr('この列の並べ替えを解除'), icon: '⇅', action: () => removeSort(col.name) } : null,
     { label: tr('絞り込み…'), icon: '⏷', action: () => filterPopover(anchor instanceof Element ? anchor : $('sheet-head'), col.name) },
     '-',
     // 選んでいる範囲（列ごと選んだときは、その列の読み込み済みのセル）
@@ -4025,6 +4182,43 @@ function headerMenu(c, anchor) {
     items.push('-', { label: tr('列を削除…'), icon: '🗑', danger: true, disabled: state.model.columns.length <= 1, action: () => dropColumn(col.name) });
   }
   menu(anchor, [...items.filter(Boolean), ...linkItems()]);
+}
+
+/** 行の集計の列の列メニュー：集計の値でのグループの並べ替え・絞り込み、幅、集計の設定 */
+function aggHeaderMenu(c, anchor) {
+  const v = viewOf(state.key), at = anchor instanceof Element ? anchor : $('sheet-head');
+  const sortBy = (dir) => { v.aggSort = dir; reloadSheet(); };
+  menu(anchor, [
+    { header: aggLabel(v.agg) },
+    { label: tr('昇順に並べ替え'), icon: '↑', action: () => sortBy('asc') },
+    { label: tr('降順に並べ替え'), icon: '↓', action: () => sortBy('desc') },
+    v.aggSort ? { label: tr('この列の並べ替えを解除'), icon: '⇅', action: () => sortBy(null) } : null,
+    { label: tr('絞り込み…'), icon: '⏷', action: () => aggFilterPopover(at) },
+    '-', sizeItem('col', [c], anchor),
+    '-', { label: tr('集計の設定…'), icon: 'Σ', action: () => groupMenu($('vb-group')) },
+  ].filter(Boolean));
+}
+
+/** 集計の値での絞り込みの表示（例「合計（価格） ＞ より大きい 300」） */
+function aggFilterText(v) {
+  const f = v.aggFilter, op = FILTER_OPS.find((o) => o.id === f.op);
+  return `${aggLabel(v.agg)} ${op?.label ?? f.op}${op?.noValue ? '' : ' ' + f.value}`;
+}
+
+/** 集計の値での絞り込み（条件に合うグループだけ残す） */
+function aggFilterPopover(anchor) {
+  const v = viewOf(state.key), cur = v.aggFilter ?? { op: 'gt', value: '' };
+  const opSel = el('select.input', FILTER_OPS.filter((o) => project.AGG_FILTER_OPS.includes(o.id)).map((o) => el('option', { value: o.id, selected: o.id === cur.op }, o.label)));
+  const val = el('input.input', { value: cur.value ?? '', placeholder: tr('値'), inputmode: 'decimal' });
+  const sync = () => { val.hidden = FILTER_OPS.find((o) => o.id === opSel.value)?.noValue; };
+  opSel.addEventListener('change', sync); sync();
+  const done = (f) => { v.aggFilter = f; closePopover(); reloadSheet(); };
+  popover(anchor, el('form.filter-form', { tabindex: -1, autofocus: true, on: { submit: (e) => { e.preventDefault(); done({ op: opSel.value, value: val.value }); } } },
+    el('div.ask-title', tr('絞り込み（{0}）', [aggLabel(v.agg)])), el('p.muted', tr('条件に合うグループだけを残します')), opSel, val,
+    el('div.ask-actions',
+      v.aggFilter ? el('button.btn.danger-text', { type: 'button', on: { click: () => done(null) } }, tr('解除')) : null,
+      el('span.grow'),
+      el('button.btn.primary', { type: 'submit' }, tr('適用')))));
 }
 
 /**
@@ -4066,6 +4260,7 @@ async function renameColumn(name, anchor) {
     const v = viewOf(state.key);
     v.sorts.forEach((s) => { if (s.col === name) s.col = to; });
     v.filters.forEach((f) => { if (f.col === name) f.col = to; });
+    mapGroupCols(v, (c) => (c === name ? to : c));
     await reloadSheet();
   } catch (e) { toast(friendlyError(e.message), 'error'); }
 }
@@ -4099,6 +4294,7 @@ async function dropColumns(names) {
     const v = viewOf(state.key);
     v.sorts = v.sorts.filter((s) => !gone(s.col));
     v.filters = v.filters.filter((f) => !gone(f.col));
+    mapGroupCols(v, (c) => (gone(c) ? null : c));
     await reloadSheet();
   } catch (e) { toast(friendlyError(e.message), 'error'); }
 }
@@ -4143,7 +4339,7 @@ function quickAddColumn(anchor) {
       }
       closePopover();
       await reloadSheet();
-      state.grid?.moveTo(state.grid.cur.r, state.model.columns.length - 1);
+      state.grid?.moveTo(state.grid.cur.r, state.grid.cols.length - 1);
     } catch (e) { err.textContent = friendlyError(e.message); }
   };
   popover(anchor, el('form.add-col', { on: { submit: (e) => { e.preventDefault(); submit(); } } },
@@ -4171,7 +4367,7 @@ async function joinQuery(col) {
 
 async function jumpToRef(fk, value) {
   const key = 't:' + fk.table;
-  state.views.set(key, { sorts: [], filters: [{ col: fk.refCol, op: 'eq', value: String(value) }] });
+  Object.assign(viewOf(key), { sorts: [], filters: [{ col: fk.refCol, op: 'eq', value: String(value) }] });
   await showSheet(key);
   toast(tr('「{0}」の {1} = {2} を表示しています（チップの × で解除）', [fk.table, fk.refCol, value]));
 }
@@ -4351,13 +4547,15 @@ async function withSheet(key, fn) {
 
 /** 選択範囲から保護の対象を決める：列全体 → 列、行全体 → 行、それ以外 → 範囲 */
 async function protectSelection(anchor) {
-  const g = state.grid, m = state.model;
+  // 列の番号はグリッドの並び（集計の列・グループのキーの列が先頭）で数えるので、source.model で引く
+  const g = state.grid, m = state.source.model;
   const { r0, r1, c0, c1 } = g.range();
-  const cols = m.columns.slice(c0, c1 + 1).map((c) => c.name);
+  const cols = m.columns.slice(c0, c1 + 1).filter((c) => !c.agg).map((c) => c.name);
+  if (!cols.length) { toast(tr('行の集計の列は保護できません'), 'error'); return; }
   const wholeCols = g.colSelect || (r0 === 0 && r1 >= g.rowCount - 1 && g.rowCount > 1);
   if (wholeCols) return protect({ kind: 'cols', cols }, anchor);
   if (!canProtectRows(m)) { toast(tr('主キーのない表では、行や範囲は保護できません（列やシート全体は保護できます）'), 'error'); return; }
-  const last = Math.min(r1, g.rowCount - 1);
+  const last = Math.min(g.mergedEnd() ?? r1, g.rowCount - 1); // 結合したセルなら、そのグループの行すべて
   if (last < r0) return;
   if (last - r0 >= 1000) { toast(tr('一度に保護できるのは 1000 行までです'), 'error'); return; }
   const pkIdx = m.pk.map((p) => m.columns.findIndex((c) => c.name === p));
@@ -4428,7 +4626,7 @@ function protSection(m) {
 
 /** 保護の範囲をグリッドで選択する（先頭 5000 行の中で探す） */
 async function selectProtection(p) {
-  const g = state.grid, m = state.model;
+  const g = state.grid, m = state.source.model;
   const cIdx = (p.cols || []).map((n) => m.columns.findIndex((c) => c.name === n)).filter((i) => i >= 0);
   const c0 = cIdx.length ? Math.min(...cIdx) : 0, c1 = cIdx.length ? Math.max(...cIdx) : m.columns.length - 1;
   let r0 = 0, r1 = Math.max(0, g.rowCount - 1);
@@ -4628,6 +4826,8 @@ function updatePanel(focusCol) {
       const valid = new Set(state.panel.model.columns.map((c) => c.name));
       v.sorts = v.sorts.filter((s) => valid.has(s.col));
       v.filters = v.filters.filter((f) => valid.has(f.col));
+      mapGroupCols(v, (c) => (valid.has(c) ? c : null));
+      saveGroup(key);
       await showSheet(key);
     },
   });

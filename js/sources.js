@@ -158,6 +158,83 @@ function sortTerms(sorts, colExpr) {
   return (sorts || []).map((s) => `${colExpr(s.col)} ${s.dir === 'desc' ? 'DESC' : 'ASC'}`);
 }
 
+/** グループの比べる順（view.groupOrder）の中で、集計の値を指す名前 */
+export const AGG_KEY = 'Σ';
+
+/** 行の集計の列を出すか（グループにしていて、「行の集計を出す」を外していない） */
+export const showsAgg = (view) => !!view.groups?.length && !view.aggOff;
+
+/**
+ * グループのキーと集計の値の、比べる順（並べ替えの強い順）。列の順（view.groups）とは別に view.groupOrder で持つ。
+ * groupOrder を省けば「集計 → キーの列の順」。groupOrder に無いキーは後ろに、無い集計は先頭に足す。
+ * 集計はキーの後ろにも置けるが、そこでは並びは変わらない（キーの組み合わせが決まれば集計の値も1つ）
+ */
+export function keySorts(view) {
+  const g = view.groups || [];
+  if (!g.length) return [];
+  const a = showsAgg(view) && view.aggSort ? { col: AGG_COL, dir: view.aggSort } : null;
+  if (!view.groupOrder?.length) return a ? [a, ...g] : [...g];
+  const out = [];
+  for (const n of view.groupOrder) {
+    const x = n === AGG_KEY ? a : g.find((k) => k.col === n);
+    if (x && !out.includes(x)) out.push(x);
+  }
+  for (const x of g) if (!out.includes(x)) out.push(x);
+  if (a && !out.includes(a)) out.unshift(a);
+  return out;
+}
+
+/**
+ * 行の集計の列の、SQL での名前（表の列とぶつからないよう長くしてある）。グループにしているときだけ、列の先頭に置く。
+ * 並べ替え・絞り込み・幅は、表の列とは別にグループの設定（view.aggSort・aggFilter・aggWidth）で持つ
+ */
+export const AGG_COL = '__sqlite_sheet_agg';
+
+/** 集計の列の見出し（例「合計（価格）」） */
+export function aggLabel(agg) {
+  const fn = { sum: tr('合計'), avg: tr('平均'), min: tr('最小'), max: tr('最大'), count: tr('件数') }[agg?.fn];
+  return agg?.col && fn ? tr('{0}（{1}）', [fn, agg.col]) : tr('行数');
+}
+
+/** groupStats の ORDER BY：表の行と同じグループの順（キーと集計はグループの中でそろっているので、集計は MIN で取る） */
+function groupOrderBy(view, colExpr) {
+  const t = sortTerms(keySorts(view), (c) => (c === AGG_COL ? `MIN(${colExpr(c)})` : colExpr(c)));
+  return t.length ? ' ORDER BY ' + t.join(', ') : '';
+}
+
+/** 並べ替えの全体：グループのキーと集計（比べる順は keySorts）→ 並べ替えの設定 */
+function fullSorts(view) {
+  const g = view.groups || [];
+  return [...keySorts(view), ...(view.sorts || []).filter((s) => !g.some((x) => x.col === s.col))];
+}
+
+/** 集計の列（グリッドの列の情報） */
+function aggColumn(view) {
+  return {
+    name: AGG_COL, agg: true, label: aggLabel(view.agg), type: '', badges: [{ text: 'Σ', cls: 'agg', title: tr('行の集計') }],
+    readonly: true, align: 'right', fk: null,
+    sort: sortInfo(fullSorts(view), AGG_COL),
+    filtered: !!view.aggFilter,
+  };
+}
+
+/** 集計の列での絞り込み（グループごと残すか消すか）の WHERE。col は集計の列の SQL 式 */
+function aggWhere(view, col) {
+  return view.aggFilter ? whereClause([filterValue({ col: AGG_COL, ...view.aggFilter }, 'NUMERIC')], () => col) : { sql: '', bind: [] };
+}
+
+/** グループのキーの列を、キーの順に先頭へ並べ替えた列の並び（表示でも先頭に来る） */
+function groupFirst(cols, view, name = (c) => c.name) {
+  const keys = (view.groups || []).map((g) => cols.find((c) => name(c) === g.col)).filter((c) => c !== undefined);
+  return keys.length ? [...keys, ...cols.filter((c) => !keys.includes(c))] : cols;
+}
+
+/** 行の集計の SQL 式（{ fn, col }。col が無ければ count(*)） */
+function aggExpr(agg, colExpr) {
+  const fn = ['count', 'sum', 'avg', 'min', 'max'].includes(agg?.fn) ? agg.fn : 'count';
+  return agg?.col ? `${fn}(${colExpr(agg.col)})` : 'count(*)';
+}
+
 /** 列の並べ替え状態 { dir, rank, total } か null */
 function sortInfo(sorts, name) {
   const i = (sorts || []).findIndex((s) => s.col === name);
@@ -175,7 +252,11 @@ function filterValue(f, type) {
 export class TableSource {
   /** model: schema.readTable の結果、view: {sorts:[{col,dir}]（先頭が一番強い）, filters:[]} */
   constructor(dbName, model, view, labelCols) {
-    this.model = model;
+    // グループにしているときは、その列を先頭にした写しで扱う（列の番号はこの並びで数える）
+    // グループにしていれば、先頭に行の集計の列を置く（読み取り専用。値は SELECT のウィンドウ関数で出す）
+    this.hasAgg = showsAgg(view);
+    this.model = { ...model, columns: [...(this.hasAgg ? [{ name: AGG_COL, agg: true, type: '', generated: { expr: '' } }] : []), ...groupFirst(model.columns, view)] };
+    model = this.model;
     this.view = view;
     this.editable = true;
     this.widthKey = `${dbName}/${model.name}`;
@@ -191,6 +272,7 @@ export class TableSource {
     this.labelCols = labelCols; // 列名 → 参照先の行のラベルの SQL 式（参照先の別名は __l0）
     const uniq = new Set(model.uniques.filter((u) => u.length === 1).map((u) => u[0]));
     this.columns = model.columns.map((c) => {
+      if (c.agg) return aggColumn(view);
       const badges = [];
       const t = c.type || 'ANY';
       badges.push({ text: t, cls: 'type', title: tr('型') });
@@ -216,7 +298,7 @@ export class TableSource {
         strict: !!model.strict,
         emptyIsNull: !!model.strict && (a === 'INTEGER' || a === 'REAL' || a === 'NUMERIC'),
         fk: this.fkByCol.get(c.name) || null,
-        sort: sortInfo(view.sorts, c.name),
+        sort: sortInfo(fullSorts(view), c.name),
         filtered: view.filters.some((f) => f.col === c.name),
         title: c.check ? `CHECK (${c.check})` : '',
       };
@@ -243,22 +325,44 @@ export class TableSource {
     return whereClause(filters, (c) => `${this.t}.${q(c)}`);
   }
 
+  /**
+   * 行を取り出す FROM（と WHERE）。グループにしていれば、絞り込んだ行に集計の列を足した副問い合わせを表の名前で包み、
+   * 集計での絞り込みはその外で効かせる（どの文も「表名.列」で参照できるまま）。filtered=false なら絞り込みを当てない
+   */
+  from(filtered = true) {
+    const w = filtered ? this.where() : { sql: '', bind: [] };
+    if (!this.hasAgg) return { sql: ` FROM ${this.t}${w.sql}`, bind: w.bind };
+    const c = (x) => `${this.t}.${q(x)}`;
+    const part = this.view.groups.map((g) => c(g.col)).join(', ');
+    const af = filtered ? aggWhere(this.view, c(AGG_COL)) : { sql: '', bind: [] };
+    return {
+      sql: ` FROM (SELECT *, ${this.hasRowid ? `${this.t}._rowid_ AS _rowid_, ` : ''}${aggExpr(this.view.agg, c)} OVER (PARTITION BY ${part}) AS ${q(AGG_COL)} FROM ${this.t}${w.sql}) AS ${this.t}${af.sql}`,
+      bind: [...w.bind, ...af.bind],
+    };
+  }
+
   orderBy() {
     const tie = this.hasRowid ? `${this.t}._rowid_` : this.model.pk.map((c) => `${this.t}.${q(c)}`).join(', ');
-    return ' ORDER BY ' + [...sortTerms(this.view.sorts, (c) => `${this.t}.${q(c)}`), tie].join(', ');
+    return ' ORDER BY ' + [...sortTerms(fullSorts(this.view), (c) => `${this.t}.${q(c)}`), tie].join(', ');
   }
 
   /** グリッドに見せている SELECT（表示用） */
   displaySql() {
-    const w = this.where();
-    const terms = sortTerms(this.view.sorts, q);
-    return inline(`SELECT * FROM ${this.t}${w.sql}${terms.length ? ' ORDER BY ' + terms.join(', ') : ''}`, w.bind);
+    const f = this.from();
+    const terms = sortTerms(fullSorts(this.view), (c) => `${this.t}.${q(c)}`);
+    return inline(`SELECT *${f.sql}${terms.length ? ' ORDER BY ' + terms.join(', ') : ''}`, f.bind);
   }
 
   async count() {
-    const w = this.where();
-    const r = await db.query(`SELECT count(*) FROM ${this.t}${w.sql}`, w.bind);
+    const f = this.from();
+    const r = await db.query(`SELECT count(*)${f.sql}`, f.bind);
     return Number(r.rows[0][0]);
+  }
+
+  /** グループ（キーの組み合わせ）ごとの行数（絞り込みのあと）。[[...キーの値, 行数]]。並びは表のグループの順 */
+  async groupStats(cols) {
+    const f = this.from(), c = (x) => `${this.t}.${q(x)}`;
+    return (await db.query(`SELECT ${cols.map(c).join(', ')}, count(*)${f.sql} GROUP BY ${cols.map((_, i) => i + 1).join(', ')}${groupOrderBy(this.view, c)}`, f.bind)).rows;
   }
 
   toRow(raw) {
@@ -275,8 +379,8 @@ export class TableSource {
   }
 
   async fetch(offset, limit) {
-    const w = this.where();
-    const r = await db.query(`SELECT ${this.selectList()} FROM ${this.t}${w.sql}${this.orderBy()} LIMIT ? OFFSET ?`, [...w.bind, limit, offset]);
+    const f = this.from();
+    const r = await db.query(`SELECT ${this.selectList()}${f.sql}${this.orderBy()} LIMIT ? OFFSET ?`, [...f.bind, limit, offset]);
     return r.rows.map((raw) => this.toRow(raw));
   }
 
@@ -287,10 +391,10 @@ export class TableSource {
 
   /** 今の並べ替え・絞り込みで、その行（キーか、identOf の見分け方）が何行目か（0 始まり）。絞り込みで見えなければ null */
   async rowIndexOf(key) {
-    const w = this.where(), kw = this.keyWhere(key);
+    const w = this.from(), kw = this.keyWhere(key);
     const keyCols = Object.keys(key).map((c) => (c === '_rowid_' ? '_rowid_' : q(c)));
     const r = await db.query(
-      `SELECT rn FROM (SELECT ${keyCols.map((c) => `${this.t}.${c} AS ${c}`).join(', ')}, ROW_NUMBER() OVER (${this.orderBy().trim()}) - 1 AS rn FROM ${this.t}${w.sql}) WHERE ${kw.sql}`,
+      `SELECT rn FROM (SELECT ${keyCols.map((c) => `${this.t}.${c} AS ${c}`).join(', ')}, ROW_NUMBER() OVER (${this.orderBy().trim()}) - 1 AS rn${w.sql}) WHERE ${kw.sql}`,
       [...w.bind, ...kw.bind]);
     return r.rows[0] ? Number(r.rows[0][0]) : null;
   }
@@ -298,7 +402,7 @@ export class TableSource {
   /** rowIndexOf をまとめて（行の高さの復元用）。keys と同じ順に、何行目か（見えなければ null）を返す */
   async rowIndexesOf(keys) {
     if (!keys.length) return [];
-    const w = this.where();
+    const w = this.from();
     const cols = [...new Set(keys.flatMap((k) => Object.keys(k)))];
     const sqlCols = cols.map((c) => (c === '_rowid_' ? '_rowid_' : q(c)));
     const out = new Array(keys.length).fill(null);
@@ -308,7 +412,7 @@ export class TableSource {
       const part = keys.slice(s, s + 200);
       const cond = part.map((k) => `(${cols.map((c) => `${c === '_rowid_' ? '_rowid_' : q(c)} IS ?`).join(' AND ')})`).join(' OR ');
       const r = await db.query(
-        `SELECT rn, ${sqlCols.join(', ')} FROM (SELECT ${sqlCols.map((c) => `${this.t}.${c} AS ${c}`).join(', ')}, ROW_NUMBER() OVER (${this.orderBy().trim()}) - 1 AS rn FROM ${this.t}${w.sql}) WHERE ${cond}`,
+        `SELECT rn, ${sqlCols.join(', ')} FROM (SELECT ${sqlCols.map((c) => `${this.t}.${c} AS ${c}`).join(', ')}, ROW_NUMBER() OVER (${this.orderBy().trim()}) - 1 AS rn${w.sql}) WHERE ${cond}`,
         [...w.bind, ...part.flatMap((k) => cols.map((c) => k[c] ?? null))]);
       for (const [rn, ...vals] of r.rows) {
         const i = index.get(JSON.stringify(vals));
@@ -319,8 +423,9 @@ export class TableSource {
   }
 
   async fetchByKey(key) {
-    const kw = this.keyWhere(key);
-    const r = await db.query(`SELECT ${this.selectList()} FROM ${this.t} WHERE ${kw.sql}`, kw.bind);
+    // 書き換えた行を読み直す。集計の列があれば、絞り込んだ中での集計を出す（絞り込みから外れた行は、絞り込まずに読む）
+    const kw = this.keyWhere(key), one = async (f) => (await db.query(`SELECT ${this.selectList()} FROM (SELECT *${f.sql}) AS ${this.t} WHERE ${kw.sql}`, [...f.bind, ...kw.bind])).rows[0];
+    const r = { rows: [this.hasAgg ? (await one(this.from())) ?? (await one(this.from(false))) : (await db.query(`SELECT ${this.selectList()} FROM ${this.t} WHERE ${kw.sql}`, kw.bind)).rows[0]].filter(Boolean) };
     return r.rows[0] ? this.toRow(r.rows[0]) : null;
   }
 
@@ -405,6 +510,22 @@ export class TableSource {
 
   update(changes) { return this.write(changes, []); }
   async insert(rows) { await this.write([], rows); }
+
+  /**
+   * グループのキーの値をまとめて書き換える。キーの組み合わせが keys（[[列名, 値]]）で、絞り込みにも合う（見えている）行の
+   * 列 col を、1つの元に戻す操作で。変わった行の数を返す（元に戻すは変わった行だけを主キーで戻すので、もとから value だった行は巻き込まない）
+   */
+  async renameGroup(col, keys, value) {
+    const c = this.model.columns.find((x) => x.name === col);
+    const p = this.toSqlPart(value, c, false);
+    // 変えるのは見えている行だけ：キーの組み合わせが同じで、絞り込みの条件にも合う行（集計の値での絞り込みはグループごと残すか消すかなので、見えているグループの行はすべて見えている）
+    const f = this.where(), where = [...keys.map(([k]) => `${this.t}.${q(k)} IS ?`), ...(f.sql ? [`(${f.sql.replace(/^ WHERE /, '')})`] : [])].join(' AND ');
+    const stmt = { sql: `UPDATE ${this.t} SET ${q(col)} = ${p.sql} WHERE ${where}`, bind: [...(p.bind ?? []), ...keys.map(([, v]) => v), ...f.bind], checks: p.check ? [p.check] : [] };
+    let r;
+    try { r = await db.batchTracked([stmt]); } catch (e) { throw this.exprFailure(e, [p], false); }
+    const entry = pushChanges(tr('「{0}」の{1}', [this.model.name, tr('結合セルの書き換え')]), 't:' + this.model.name, r);
+    return entry?.tables[this.model.name]?.update ?? 0;
+  }
 
   /** セルの変更の文。plans は行ごとの変更、uniform は同じ値を複数行にまとめた UPDATE のとき真 */
   updatePlan(changes) {
@@ -520,9 +641,13 @@ export class QuerySource {
     // 包む前に、ユーザーの SQL そのものが読み取りの1文か確かめる（UPDATE などに分かりやすいエラーを出す）
     await db.checkQuery(this.sql);
     const r = await db.readQuery(`SELECT * FROM (${this.sql}\n) LIMIT 0`);
+    // 無い列のグループのキー・集計は外す（SQL を書き換えると列が変わるため）
+    const has = (c) => r.columns.includes(c);
+    if (this.view.groups) this.view.groups = this.view.groups.filter((g) => has(g.col));
+    if (this.view.agg?.col && !has(this.view.agg.col)) this.view.agg = { fn: 'count', col: null };
     this.columns = r.columns.map((name) => ({
       name, badges: [],
-      sort: sortInfo(this.view.sorts, name),
+      sort: sortInfo(fullSorts(this.view), name),
       filtered: this.view.filters.some((f) => f.col === name),
     }));
     // 先頭行から数値列を推定して右寄せ
@@ -531,22 +656,42 @@ export class QuerySource {
       const vals = s.rows.map((row) => row[i]).filter((v) => v != null);
       if (vals.length && vals.every((v) => typeof v === 'number' || typeof v === 'bigint')) c.align = 'right';
     });
+    // グループにしている列を先頭に（行の値も fetch で同じ順に並べ替える）
+    this.order = groupFirst([...this.columns.keys()], this.view, (i) => this.columns[i].name);
+    // グループにしていれば、先頭に行の集計の列（SELECT の最後に足す列）を置く
+    this.hasAgg = showsAgg(this.view);
+    const n = this.columns.length;
+    this.columns = [...(this.hasAgg ? [aggColumn(this.view)] : []), ...this.order.map((i) => this.columns[i])];
+    if (this.hasAgg) this.order = [n, ...this.order];
     return this;
   }
 
   where() { return whereClause(this.view.filters.map((f) => filterValue(f, 'ANY')), (c) => q(c)); }
-  orderBy() { const t = sortTerms(this.view.sorts, q); return t.length ? ' ORDER BY ' + t.join(', ') : ''; }
+  orderBy() { const t = sortTerms(fullSorts(this.view), q); return t.length ? ' ORDER BY ' + t.join(', ') : ''; }
+
+  /** 行を取り出す FROM（と WHERE）。グループにしていれば集計の列を最後に足し、集計での絞り込みはその外で効かせる */
+  from() {
+    const w = this.where(), base = ` FROM (${this.sql}\n)${w.sql}`;
+    if (!this.hasAgg) return { sql: base, bind: w.bind };
+    const af = aggWhere(this.view, q(AGG_COL));
+    return { sql: ` FROM (SELECT *, ${aggExpr(this.view.agg, q)} OVER (PARTITION BY ${this.view.groups.map((g) => q(g.col)).join(', ')}) AS ${q(AGG_COL)}${base})${af.sql}`, bind: [...w.bind, ...af.bind] };
+  }
 
   async count() {
-    const w = this.where();
-    const r = await db.readQuery(`SELECT count(*) FROM (${this.sql}\n)${w.sql}`, w.bind);
+    const f = this.from();
+    const r = await db.readQuery(`SELECT count(*)${f.sql}`, f.bind);
     return Number(r.rows[0][0]);
   }
 
+  async groupStats(cols) {
+    const f = this.from();
+    return (await db.readQuery(`SELECT ${cols.map(q).join(', ')}, count(*)${f.sql} GROUP BY ${cols.map((_, i) => i + 1).join(', ')}${groupOrderBy(this.view, q)}`, f.bind)).rows;
+  }
+
   async fetch(offset, limit) {
-    const w = this.where();
-    const r = await db.readQuery(`SELECT * FROM (${this.sql}\n)${w.sql}${this.orderBy()} LIMIT ? OFFSET ?`, [...w.bind, limit, offset]);
-    return r.rows.map((values) => ({ values }));
+    const f = this.from();
+    const r = await db.readQuery(`SELECT *${f.sql}${this.orderBy()} LIMIT ? OFFSET ?`, [...f.bind, limit, offset]);
+    return r.rows.map((raw) => ({ values: this.order.map((i) => raw[i]) }));
   }
 }
 
@@ -587,8 +732,10 @@ export class ViewSource extends QuerySource {
     return this;
   }
 
+  /** 行の全列の値で見分ける WHERE（集計の列は除く） */
   rowWhere(rowObj) {
-    return { sql: this.columns.map((c) => `${q(c.name)} IS ?`).join(' AND '), bind: rowObj.values.slice(0, this.columns.length) };
+    const idx = this.columns.map((c, i) => (c.agg ? -1 : i)).filter((i) => i >= 0);
+    return { sql: idx.map((i) => `${q(this.columns[i].name)} IS ?`).join(' AND '), bind: idx.map((i) => rowObj.values[i]) };
   }
 
   toSqlPart(v, col, newRow) { return TableSource.prototype.toSqlPart.call(this, v, col, newRow); }
@@ -638,7 +785,7 @@ export class ViewSource extends QuerySource {
     const stmts = rows.map((vals) => {
       const cols = [], parts = [];
       vals.forEach((v, c) => {
-        if (v === undefined) return;
+        if (v === undefined || this.columns[c]?.agg) return;
         cols.push(this.columns[c]); parts.push(this.toSqlPart(v, this.columns[c], true));
       });
       return {
@@ -653,7 +800,7 @@ export class ViewSource extends QuerySource {
     const probes = rows.map((vals) => {
       const conds = [], bind = [];
       vals.forEach((v, c) => {
-        if (v === undefined) return;
+        if (v === undefined || this.columns[c]?.agg) return;
         const p = this.toSqlPart(v, this.columns[c], true);
         if (p.sql === '?') { conds.push(`${q(this.columns[c].name)} IS ?`); bind.push(p.bind[0]); }
       });

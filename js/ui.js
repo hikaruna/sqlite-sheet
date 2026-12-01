@@ -147,15 +147,18 @@ addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && current && !modalOpen()) { e.stopPropagation(); e.preventDefault(); closePopover(); }
 }, true);
 
-/** メニュー。items: [{label, icon, kbd, danger, disabled, action}] または '-' */
+/** メニュー。items: [{label, icon, kbd, danger, disabled, action, remove?: {title, action}}] または '-'（remove は右端のごみ箱） */
 export function menu(anchor, items, opts) {
   const list = el('div.menu', { role: 'menu' }, items.map((it) => {
     if (it === '-') return el('div.menu-sep');
     if (it.header) return el('div.menu-header', it.header);
-    return el('button.menu-item', {
+    const item = el('button.menu-item', {
       class: it.danger ? 'danger' : '', disabled: it.disabled,
       on: { click: () => { closePopover(); it.action?.(); } },
     }, el('span.mi-icon', it.icon || ''), el('span.mi-label', it.label, it.desc ? el('span.mi-desc', it.desc) : null), it.kbd ? el('kbd', it.kbd) : null);
+    if (!it.remove) return item;
+    return el('div.menu-row', item, el('button.tb-btn.menu-x', { type: 'button', title: it.remove.title, 'aria-label': it.remove.title,
+      on: { click: () => { closePopover(); it.remove.action(); } } }, icon('trash')));
   }));
   return popover(anchor, list, opts);
 }
@@ -309,6 +312,7 @@ const ICONS = {
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 4v16"/>',
   sort: '<path d="M7 4v16M3 16l4 4 4-4M17 20V4M13 8l4-4 4 4"/>',
   filter: '<path d="M3 5h18l-7 8v6l-4 2v-8z"/>',
+  group: '<rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/>',
   colmenu: '<path d="M4 7h16M7 12h10M10 17h4"/>',
   // ラベル列（塗りつぶしの札）
   label: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h10.3l5.2 7-5.2 7H5.5A2.5 2.5 0 0 1 3 16.5z" fill="currentColor" stroke="none"/>',
