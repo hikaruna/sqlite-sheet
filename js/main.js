@@ -1913,7 +1913,7 @@ function formatItems() {
     // 表とフォームの切り替え（スマホはツールバーがないので、ここが入口）
     { header: tr('シートの見え方') },
     { label: tr('表'), icon: state.gallery ? '' : '✓', disabled: !state.grid, action: () => setMode('table') },
-    { label: tr('ギャラリー'), icon: state.gallery ? '✓' : '', disabled: !state.grid, action: () => setMode('gallery') },
+    { label: tr('カード'), icon: state.gallery ? '✓' : '', disabled: !state.grid, action: () => setMode('gallery') },
     ...FORMAT_UI.flatMap((f) => [{ header: tr(f.title) }, ...formatToggleItems(f)]),
   ];
 }
@@ -1971,7 +1971,7 @@ function formatTargets(name) {
   return g && !g.none ? g.selectedCells().filter((x) => g.canFormat(name, x.r, x.row, x.c)) : [];
 }
 
-/** 書式が変わったとき、表のほかにギャラリーのカードと詳細カード（シートの行）も描き直す */
+/** 書式が変わったとき、表のほかにカードの一覧のカードとカード（シートの行）も描き直す */
 function refreshFormatViews() {
   state.gallery?.refresh();
   state.detail?.refresh();
@@ -2540,7 +2540,7 @@ async function labelColumns(model) {
 
 async function showSheet(key, { keepView = true } = {}) {
   closePopover();
-  // 詳細カードに保存していない変更があれば、保存するか聞く（戻るなら留まる）
+  // カードに保存していない変更があれば、保存するか聞く（戻るなら留まる）
   if (!(await detailCanLeave())) { renderTabs(); return; }
   closeViews();
   // 別のシートへ移るなら未保存の新しい行を保存（失敗したら留まる）。同じシートの再表示なら下書きを引き継ぐ
@@ -2642,7 +2642,7 @@ async function showSheet(key, { keepView = true } = {}) {
 
 // ---------- フォーム（1行を1枚のカードで見る） ----------
 function openGallery() {
-  // PC のはじめ：並べた表示で、1行目を詳細カード（show）で開く
+  // PC のはじめ：並べた表示で、1行目をカード（show）で開く
   if (!phone.matches) {
     state.expanded = false;
     if (state.grid.rowCount) { state.grid.moveTo(0, state.grid.cur.c); state.detailOpen = true; }
@@ -2663,19 +2663,19 @@ function openGallery() {
       await openRef(0, g.cols[c].fk, row.values[c]);
     },
   });
-  document.body.classList.remove('has-sel'); // ギャラリーでは下はシートのタブ
+  document.body.classList.remove('has-sel'); // カードの一覧では下はシートのタブ
   applyExpanded();
   state.gallery.render().then(() => state.gallery?.reveal());
   if (!phone.matches) state.gallery.focus();
 }
 
-/** 詳細カード（右側のパネル）を開く。ギャラリーでカードを開いたときに、選んでいる行を見せる */
+/** カード（右側のパネル）を開く。カードの一覧でカードを開いたときに、選んでいる行を見せる */
 async function openDetail({ focus = true } = {}) {
   const g = state.grid;
   if (!g) return;
   if (g.editing) await g.commitEdit({ move: null });
   if (!state.detail) {
-    // 詳細カードはページの重ね：0 枚目がシートの行、その先は外部キーからたどった参照先（state.refs）
+    // カードはページの重ね：0 枚目がシートの行、その先は外部キーからたどった参照先（state.refs）
     const base = el('div.detail-page');
     $('detail').replaceChildren(el('div#detail-tabs.detail-tabs'), el('div#detail-pages.detail-pages', base));
     state.refs = [];
@@ -2703,14 +2703,14 @@ async function openDetail({ focus = true } = {}) {
   updateModeBtns();
 }
 
-/** 詳細カードのページ（シートの行・参照先・Related）に共通の hooks。page が null ならシートの行 */
+/** カードのページ（シートの行・参照先・Related）に共通の hooks。page が null ならシートの行 */
 function formHooks(page) {
   const ctx = () => (page ? { grid: page.grid, source: page.source, detail: page.form } : sheetCtx());
   return {
     fkPick: (r, c, anchor) => fkPicker(r, c, anchor, ctx()),
     blobMenu: (r, c, anchor) => blobMenu(r, c, anchor, ctx()),
     viewBlob: (r, c) => viewBlob(r, c, ctx()),
-    // 広げた表示（PC だけ）：詳細カードをシートの幅いっぱいに出す
+    // 広げた表示（PC だけ）：カードをシートの幅いっぱいに出す
     expanded: () => !!state.expanded && !phone.matches,
     onExpand: (on) => setExpanded(on),
     onError: (e) => toast(friendlyError(e.message), 'error'),
@@ -2765,7 +2765,7 @@ async function pushPage(from, page, build) {
   } catch (e) { toast(friendlyError(e.message), 'error'); page.host?.remove(); page.gridHost?.remove(); return false; }
 }
 
-/** 行のページ：絞り込んだ表の r 行目（r が newRowIndex なら新しい行）を詳細カードで見せる */
+/** 行のページ：絞り込んだ表の r 行目（r が newRowIndex なら新しい行）をカードで見せる */
 function rowPageForm(page, r, extra = {}) {
   const g = page.grid;
   if (r === g.newRowIndex) g.openDraft();
@@ -2920,7 +2920,7 @@ const relTitle = (rel) => (rel.dup ? tr('{0}（{1}）', [rel.table, rel.col]) : 
 /** カード・欄の見出し：同じ表から複数の関係があるときだけ、表の名前の横にどの列で指しているかを薄く添える */
 const relTitleEl = (rel) => (rel.dup ? [rel.table, el('span.rel-via', rel.col)] : [rel.table]);
 
-/** セルの文字（ギャラリーと同じ：外部キーは参照先の名前、BLOB は種類と大きさ、NULL は薄く） */
+/** セルの文字（カードの一覧と同じ：外部キーは参照先の名前、BLOB は種類と大きさ、NULL は薄く） */
 function relCell(row, c) {
   const v = row.values[c];
   if (v == null) return el('span.g-null', NULL_LABEL);
@@ -2929,7 +2929,7 @@ function relCell(row, c) {
   return label != null ? String(label) : String(v);
 }
 
-/** 詳細カード form（ページ i）の Related のカードを box に描く */
+/** カード form（ページ i）の Related のカードを box に描く */
 async function renderRelated(form, box, i) {
   box._cleanup?.();
   const token = (box._token = (box._token || 0) + 1);
@@ -3001,7 +3001,7 @@ function dropRefs(i) {
   else renderDetailTabs();
 }
 
-/** ページ i を閉じる（0 なら詳細カードを閉じる）。後ろのページも閉じる */
+/** ページ i を閉じる（0 ならカードを閉じる）。後ろのページも閉じる */
 async function closePage(i) {
   if (i === 0) return toggleDetail(false);
   if (!(await refsCanLeave(i - 1))) return;
@@ -3018,7 +3018,7 @@ function showPage(i) {
   page?.updateTitle?.();
 }
 
-/** PC の並べた表示：参照先を開いているとき、詳細カードの上にページのタブを並べる */
+/** PC の並べた表示：参照先を開いているとき、カードの上にページのタブを並べる */
 function renderDetailTabs() {
   const tabs = $('detail-tabs');
   if (!tabs) return;
@@ -3038,8 +3038,8 @@ function detailCrumbs(i) {
 }
 
 /**
- * 最大化（PC だけ）：リストか詳細カードのどちらか一方を幅いっぱいに出す。
- * 詳細カードを開いていれば詳細カード、閉じていればリストが最大。並べた表示に戻るのは詳細カードの ⤡ だけ
+ * 最大化（PC だけ）：リストかカードのどちらか一方を幅いっぱいに出す。
+ * カードを開いていればカード、閉じていればリストが最大。並べた表示に戻るのはカードの ⤡ だけ
  */
 function setExpanded(on) {
   state.expanded = on;
@@ -3056,7 +3056,7 @@ function applyExpanded() {
   document.body.classList.toggle('view-expanded', !!state.expanded && !!state.gallery);
 }
 
-/** リストの ⤢：リストを最大にする（詳細カードは閉じる） */
+/** リストの ⤢：リストを最大にする（カードは閉じる） */
 async function expandList() {
   if (state.detail && !(await detailCanLeave())) return;
   state.expanded = true;
@@ -3065,7 +3065,7 @@ async function expandList() {
   state.gallery?.focus();
 }
 
-/** シートを離れるとき：ギャラリーと詳細カードを片付ける（詳細パネルを開いているかは覚えておく） */
+/** シートを離れるとき：カードの一覧とカードを片付ける（詳細パネルを開いているかは覚えておく） */
 function closeViews() {
   document.body.classList.remove('view-expanded');
   if (state.refs) dropRefs(0);
@@ -3074,7 +3074,7 @@ function closeViews() {
   $('grid-host')?.classList.remove('gallery-mode');
 }
 
-/** 詳細カードを離れてよいか（保存していない変更があれば、保存するか聞く） */
+/** カードを離れてよいか（保存していない変更があれば、保存するか聞く） */
 async function detailCanLeave() {
   if (!state.detail) return true;
   if (!(await refsCanLeave(0))) return false;
@@ -3101,7 +3101,7 @@ async function setMode(mode) {
   viewOf(state.key).mode = mode;
   if (mode === 'gallery' && !state.gallery) { openGallery(); if (state.detailOpen) await openDetail({ focus: false }); }
   if (mode === 'table' && state.gallery) {
-    // 詳細カードはギャラリーの一部なので、表に戻すと閉じる
+    // カードはカードの一覧の一部なので、表に戻すと閉じる
     if (state.refs) dropRefs(0);
     if (state.detail) { state.detail.destroy(); state.detail = null; $('detail').hidden = true; }
     state.detailOpen = false;
@@ -3115,14 +3115,14 @@ async function setMode(mode) {
 }
 
 // ---------- ビューのバー（シートの上：表示の切り替え・並べ替え・絞り込み・設計） ----------
-// 選択やモードに関係なく出すので、スマホのギャラリーからも表に戻れ、設計も開ける
+// 選択やモードに関係なく出すので、スマホのカードの一覧からも表に戻れ、設計も開ける
 function viewBar() {
   const btn = (id, ic, title, onClick, ...extra) => el(`button#${id}.tb-btn`, { title, 'aria-label': title, disabled: true, on: { click: (e) => onClick(e.currentTarget) } }, icon(ic), ...extra);
   const count = (id) => el(`span#${id}-n.tb-count`, { hidden: true });
   return el('div#viewbar.viewbar',
     // PC では中身ごとツールバーに移す（placeBars）
     el('span#vb-view.vb-view',
-      btn('vb-mode', 'table', tr('表・ギャラリーの切り替え'), modeMenu, el('span.vb-caret', '▾')),
+      btn('vb-mode', 'table', tr('表・カードの切り替え'), modeMenu, el('span.vb-caret', '▾')),
       btn('vb-sort', 'sort', tr('並べ替え'), viewSortMenu, count('vb-sort')),
       btn('vb-filter', 'filter', tr('絞り込み'), filterMenu, count('vb-filter'))),
     el('span.grow'),
@@ -3150,11 +3150,11 @@ function setViewBarOpen(open) {
   $('vb-toggle').setAttribute('aria-expanded', String(open));
 }
 
-/** 表示の切り替え：表かギャラリーを選ぶ */
+/** 表示の切り替え：表かカードの一覧を選ぶ */
 function modeMenu(anchor) {
   menu(anchor, [
     { label: tr('表'), icon: state.gallery ? '' : '✓', action: () => setMode('table') },
-    { label: tr('ギャラリー'), icon: state.gallery ? '✓' : '', action: () => setMode('gallery') },
+    { label: tr('カード'), icon: state.gallery ? '✓' : '', action: () => setMode('gallery') },
   ]);
 }
 
@@ -3533,7 +3533,7 @@ function gridHooks(kind) {
   return {
     externalImages: () => !store.isUntrusted(state.dbName),
     onSelect: (s) => {
-      // 「選んでいる」状態（スマホでは下をツールバーにする）は表のときだけ。ギャラリーではシートのタブのまま
+      // 「選んでいる」状態（スマホでは下をツールバーにする）は表のときだけ。カードの一覧ではシートのタブのまま
       document.body.classList.toggle('has-sel', !!s && !state.gallery);
       updateFormatButtons();
       state.gallery?.render().then(() => state.gallery?.reveal());
@@ -4172,7 +4172,7 @@ async function jumpToRef(fk, value) {
   toast(tr('「{0}」の {1} = {2} を表示しています（チップの × で解除）', [fk.table, fk.refCol, value]));
 }
 
-/** 操作する表：シートの表か、詳細カードで外部キーからたどった参照先の表 */
+/** 操作する表：シートの表か、カードで外部キーからたどった参照先の表 */
 const sheetCtx = () => ({ grid: state.grid, source: state.source, detail: state.detail });
 
 function fkPicker(r, c, anchor, ctx = sheetCtx()) {
@@ -4195,7 +4195,7 @@ function fkPicker(r, c, anchor, ctx = sheetCtx()) {
     const g = ctx.grid;
     const changes = pairs.map(([ci], i) => ({ r, c: ci, value: vals[i] == null ? null : String(vals[i]) }));
     if (r === g.newRowIndex) { pairs.forEach(([ci], i) => g.draftSet(ci, formText(vals[i]), ci === labelC ? label : null)); g.render(); g.emitSelect(); }
-    // 詳細カードでは保存するまで書かない
+    // カードでは保存するまで書かない
     else if (ctx.detail) for (const ch of changes) await ctx.detail.stage(ch.c, ch.value, ch.c === c ? label : undefined);
     else await g.write(changes, { reopen: !ctx.detail });
     ctx.detail ? ctx.detail.focus(c) : g.focus();
@@ -4455,7 +4455,7 @@ async function deleteSelectedRows() {
 /** BLOB のセルの操作（ファイルから読み込む・ダウンロード・NULL にする） */
 function blobActions(r, c, ctx = sheetCtx()) {
   const g = ctx.grid;
-  // 詳細カード（新しい行でないとき）では、読み込み・NULL は保存するまでカードの中だけで持つ
+  // カード（新しい行でないとき）では、読み込み・NULL は保存するまでカードの中だけで持つ
   const d = ctx.detail && !ctx.detail.isNew && ctx.detail.r === r ? ctx.detail : null;
   const v = d ? d.shownValue(c) : g.rowAt(r)?.values[c];
   return {

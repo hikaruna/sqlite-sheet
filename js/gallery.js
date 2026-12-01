@@ -1,4 +1,4 @@
-// ギャラリー：シートの行をカードにして縦1列に並べる（左にサムネイル、題名・いくつかの列）
+// カードの一覧：シートの行をカードにして縦1列に並べる（左にサムネイル、題名・いくつかの列）
 // 表（Grid）を裏で使う。行の読み込みは Grid のページをそのまま使い、選んだ行は grid.cur.r。
 // 見えている分のカードだけを描く。上のバー（スマホでは右下の丸いボタン）から行を足す
 import { t as tr } from './i18n.js';
@@ -11,7 +11,7 @@ const SUB = 2;       // 題名の下に出す列の数
 const SAMPLE = 50;   // サムネイルの列を決めるために見る行の数
 
 export class GalleryView {
-  /** hooks: { beforeMove(): 別の行へ移ってよいか（詳細カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし） } */
+  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし） } */
   constructor(host, grid, hooks = {}) {
     this.host = host;
     this.grid = grid;
@@ -30,10 +30,10 @@ export class GalleryView {
       this.list,
       grid.canInsert ? el('button.g-fab', { title: tr('行を追加'), 'aria-label': tr('行を追加'), on: { click: add } }, '＋') : null);
     host.append(this.root);
-    // 詳細カードの中に埋め込むリスト（Related の Expand）は、シートの見た目を変えない
+    // カードの中に埋め込むリスト（Related の Expand）は、シートの見た目を変えない
     if (!hooks.embedded) {
       host.classList.add('gallery-mode');
-      // 数式バーは表のときの道具なので、ギャラリーでは出さない
+      // 数式バーは表のときの道具なので、カードの一覧では出さない
       document.body.classList.add('in-gallery');
     }
     this.ro = new ResizeObserver(() => { this.layout = null; this.render(); });
