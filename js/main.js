@@ -2685,7 +2685,11 @@ async function openDetail({ focus = true } = {}) {
       ...formHooks(null),
       labelColumn: sheetLabel().col,
       sheetName: state.key?.slice(2) ?? '',
-      deleteRow: state.key?.[0] === 't' || state.source?.ops?.delete ? async () => { g.moveTo(g.cur.r, g.cur.c); await deleteSelectedRows(); } : null,
+      deleteRow: state.key?.[0] === 't' || state.source?.ops?.delete ? async () => {
+        g.moveTo(g.cur.r, g.cur.c);
+        // 消したらカードを閉じて一覧に戻る（次の行を出すと、続けて消したと気づきにくい）
+        if (await deleteSelectedRows()) toggleDetail(false);
+      } : null,
       onClose: () => toggleDetail(false),
       // シートの行を移る前に、参照先のページの未保存も確かめる。移ったら参照先は閉じる
       beforeMove: () => refsCanLeave(0),
@@ -4449,7 +4453,8 @@ async function deleteSelectedRows() {
     await g.reload();
     g.moveTo(r0, g.cur.c);
     toast(tr('{0} 行を削除しました（{1}Z で元に戻せます）', [rows.length, MOD]));
-  } catch (e) { toast(friendlyError(e.message), 'error'); }
+    return true;
+  } catch (e) { toast(friendlyError(e.message), 'error'); return false; }
 }
 
 /** BLOB のセルの操作（ファイルから読み込む・ダウンロード・NULL にする） */
