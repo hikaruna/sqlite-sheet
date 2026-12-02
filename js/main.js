@@ -2729,6 +2729,13 @@ async function openDetail({ focus = true } = {}) {
         if (await deleteRows([state.detail.row])) toggleDetail(false);
       } : null,
       onClose: () => toggleDetail(false),
+      // ビューは行を見分けられず、保存した行が動いたか・ビューから消えたかを確かめられない。別の行を出さないよう一覧に戻る
+      onSaved: async () => {
+        if (g.source.identOf) return;
+        await toggleDetail(false);
+        await g.deselect();
+        toast(tr('ビューでは保存した行の位置を確かめられないため、一覧に戻りました'));
+      },
       // シートの行を移る前に、参照先のページの未保存も確かめる。移ったら参照先は閉じる
       beforeMove: () => refsCanLeave(0),
       onRowChange: () => dropRefs(0),
