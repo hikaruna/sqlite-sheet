@@ -6,6 +6,9 @@
 - ブランチ上のプロジェクトファイルを公開版で確かめる URL:
   `https://www.hikaruna.net/sqlite-sheet/?project=https://raw.githubusercontent.com/hikaruna/sqlite-sheet/<ブランチ>/docs/examples/<名前>.sqlitesheet`
 
+- クラウドで作業したときの確認の手順は githack で開くものにする：
+  `https://raw.githack.com/hikaruna/sqlite-sheet/<コミット>/index.html`（ブランチ名の URL は古い版が返ることがあるので、コミットで指す）
+
 ## サンプル
 
 - ホームの「✨ サンプル」のメニューに出す4つは `js/main.js` の `SAMPLES` に並べている
