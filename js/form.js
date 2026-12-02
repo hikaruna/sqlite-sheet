@@ -23,6 +23,8 @@ export class FormView {
    *   onError(err): 知らせる
    *   onUndo(), onRedo(): 元に戻す・やり直す
    *   onClose(): パネルを閉じる
+   *   onChanged(): 書き込んだ（表を読み直す）
+   *   onSaved(): 「保存」で書き終えた（別の行へ移るついでの保存は除く）
    *   onFieldSelect(r, c): 欄を選んだ（表の選択をそのセルへ移して、書式の対象にする）
    *   onFieldMenu(c, anchor): 欄の名前を右クリック・長押しした（列メニュー）
    * }
@@ -446,8 +448,8 @@ export class FormView {
     input.style.height = `${input.scrollHeight + 2}px`;
   }
 
-  /** 保存していない値をまとめて1回で書く。書けたら true */
-  async save() {
+  /** 保存していない値をまとめて1回で書く。書けたら true。stay：別の行へ移るついでの保存 */
+  async save({ stay = false } = {}) {
     if (this.isNew) return this.saveNew();
     if (!this.dirtyAny) return true;
     const g = this.grid, cells = [];
@@ -470,7 +472,8 @@ export class FormView {
     this.row = row;
     this.discard(); // 書いた値で入れ直す
     await this.setMode('show');
-    this.hooks.onChanged?.();
+    await this.hooks.onChanged?.();
+    if (!stay) this.hooks.onSaved?.();
     return true;
   }
 
@@ -497,7 +500,7 @@ export class FormView {
         { label: tr('保存する'), value: 'save', primary: true },
       ],
     });
-    if (ans === 'save') return this.isNew ? this.saveNew({ stay: true }) : this.save();
+    if (ans === 'save') return this.isNew ? this.saveNew({ stay: true }) : this.save({ stay: true });
     if (ans === 'discard') { if (this.isNew) this.grid.discardDraft(); else this.discard(); return true; }
     this.focus();
     return false;
@@ -564,7 +567,8 @@ export class FormView {
       await g.addRow();
       if (this.hooks.onSavedNew) { await this.hooks.onSavedNew(); return true; }
       await this.render();
-      this.hooks.onChanged?.();
+      await this.hooks.onChanged?.();
+      if (!stay) this.hooks.onSaved?.();
       return true;
     }
     const before = g.rowCount;
@@ -580,6 +584,7 @@ export class FormView {
     else g.moveTo(Math.max(0, Math.min(g.rowCount - 1, before)), g.rowCol);
     await this.hooks.onChanged?.();
     await this.render();
+    this.hooks.onSaved?.();
     return true;
   }
 

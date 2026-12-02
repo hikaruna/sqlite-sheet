@@ -832,6 +832,7 @@ export default {
   "前の行（Alt+←）": "Previous row (Alt+←)",
   "次の行（Alt+→）": "Next row (Alt+→)",
   "絞り込みで一覧に出ていない行です": "This row is hidden by the filter",
+  "ビューでは保存した行の位置を確かめられないため、一覧に戻りました": "Back to the list: a saved row can't be located in a view",
   "{0} / {1}": "{0} / {1}",
   "行を追加": "Add row",
   "広げて表示": "Expand",
