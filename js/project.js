@@ -1,9 +1,9 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, format?, labelColumn?, sort?, filter?, mode?, group?, viewKey? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, format?, labelColumn?, sort?, filter?, mode?, hidden?, summary?, group?, viewKey? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
-import { CELL_FORMATS } from './grid.js';
+import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
 
 export const FORMAT = 'sqlite-sheet';
 export const VERSION = 1;
@@ -16,6 +16,8 @@ const TYPE_OF = { t: 'table', v: 'view', q: 'query' };
 const URL_ONLY = ['db_name', 'project', 'sheet', 'range'];
 /** 絞り込みの演算子（sources.js の FILTER_OPS と同じ。sources.js は DB を読み込むので、ここでは名前だけ持つ） */
 const FILTER_OP_IDS = ['eq', 'ne', 'contains', 'starts', 'gt', 'ge', 'lt', 'le', 'null', 'notnull', 'empty'];
+/** 集計行の集計の種類の id */
+const SUMMARY_IDS = SUMMARY_KINDS.map((k) => k.id);
 
 // ======================================================================
 // ブラケット記法
@@ -110,7 +112,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'group']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'summary', 'group']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -277,24 +279,36 @@ export function cleanSheetView(s) {
     if (filter.length) out.filter = filter;
   }
   if (s.mode === 'gallery') out.mode = 'gallery';
+  if (Array.isArray(s.hidden)) {
+    const hidden = [...new Set(s.hidden.filter((c) => typeof c === 'string' && c))];
+    if (hidden.length) out.hidden = hidden;
+  }
+  if (s.summary && typeof s.summary === 'object' && !Array.isArray(s.summary)) {
+    const summary = Object.fromEntries(Object.entries(s.summary).filter(([c, k]) => c && SUMMARY_IDS.includes(k)));
+    if (Object.keys(summary).length) out.summary = summary;
+  }
   return Object.keys(out).length ? out : null;
 }
 
-/** シートの sort・filter・mode → ビューの { sorts, filters, mode } */
+/** シートの sort・filter・mode・hidden・summary → ビューの { sorts, filters, mode, hidden, summary } */
 export function sheetViewToView(sv) {
   return {
     sorts: (sv?.sort || []).map(parseGroupKey).filter(Boolean),
     filters: (sv?.filter || []).map(([col, op, value]) => ({ col, op, value })),
     mode: sv?.mode === 'gallery' ? 'gallery' : undefined,
+    hidden: sv?.hidden || [],
+    summary: sv?.summary || {},
   };
 }
 
-/** ビュー → シートの sort・filter・mode（どれも無ければ null） */
+/** ビュー → シートの sort・filter・mode・hidden・summary（どれも無ければ null） */
 export function viewToSheetView(v) {
   return cleanSheetView({
     sort: (v.sorts || []).map((x) => `${x.col}:${x.dir}`),
     filter: (v.filters || []).map((f) => [f.col, f.op, f.value ?? '']),
     mode: v.mode,
+    hidden: v.hidden,
+    summary: v.summary,
   });
 }
 
