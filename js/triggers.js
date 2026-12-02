@@ -69,7 +69,7 @@ export async function triggerDialog(table, kind, onChanged) {
     const tpls = await templates(table, isView);
     const have = new Set(list.map((t) => triggerEvent(t.sql)));
     body.replaceChildren(
-      isView ? el('p', tr('INSTEAD OF トリガーがあると、このビューのシートで値の変更・行の追加・行の削除ができます。'))
+      isView ? el('p', tr('INSTEAD OF トリガーとキーがそろうと、このビューのシートで値の変更・行の追加・行の削除ができます。キーは設計パネルで決めます。'))
         : el('p', tr('行の追加・変更・削除のたびに自動で動く処理です。保護のトリガーはここには出ません。')),
       list.length ? el('div.trig-list', list.map((t) => el('div.idx-row',
         el('div', el('b', t.name), el('div.muted.mono.sm', triggerEvent(t.sql))),

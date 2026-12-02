@@ -286,6 +286,23 @@ function readQuery(sql, bind) {
   return run(sql, bind);
 }
 
+/**
+ * 読み取りの1文を用意だけして、出力列ごとの出どころを返す：[{name, table, column}]。
+ * table・column は元の表と列の名前（ビューは一番下の表まで辿る）。式の列は null
+ */
+function columnOrigins(sql) {
+  checkRead(sql);
+  const { capi } = sqlite3;
+  const st = need().prepare(sql);
+  try {
+    const out = [];
+    for (let i = 0; i < st.columnCount; i++) {
+      out.push({ name: capi.sqlite3_column_name(st.pointer, i), table: capi.sqlite3_column_table_name(st.pointer, i), column: capi.sqlite3_column_origin_name(st.pointer, i) });
+    }
+    return out;
+  } finally { st.finalize(); }
+}
+
 // 文の配列を1トランザクション（SAVEPOINT）で実行。失敗したら全部戻す
 function batch(stmts) {
   const d = need();
@@ -661,7 +678,7 @@ async function copy(from, to) {
   return true;
 }
 
-const api = { init, acquire, release, list, open, allowAttach, openFile, openBytes, close, save, checkFile, markClean, begin, commit, rollback, run, exec, checkQuery, checkTrigger, readQuery, batch, batchTracked, applyChangeset, consoleRun, rebuild, create, exportDb, importDb, remove, rename, copy };
+const api = { init, acquire, release, list, open, allowAttach, openFile, openBytes, close, save, checkFile, markClean, begin, commit, rollback, run, exec, checkQuery, checkTrigger, readQuery, columnOrigins, batch, batchTracked, applyChangeset, consoleRun, rebuild, create, exportDb, importDb, remove, rename, copy };
 
 // 呼び出しは1つずつ順に処理する（ファイルの読み書きを待つ間に、次の呼び出しが割り込まないように）
 let queue = Promise.resolve();

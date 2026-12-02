@@ -71,6 +71,8 @@ export const db = {
   query: (sql, bind) => call('run', sql, bind),
   /** クエリシート・ビュー用：読み取り専用の1文だけを実行する */
   readQuery: (sql, bind) => call('readQuery', sql, bind),
+  /** 読み取りの1文の出力列ごとの出どころ [{name, table, column}]（式の列は table・column が null） */
+  columnOrigins: (sql) => call('columnOrigins', sql),
   /** ユーザーのクエリが読み取り専用の1文か確かめる（違えばエラー） */
   checkQuery: (sql) => call('checkQuery', sql),
   checkTrigger: (sql) => call('checkTrigger', sql),

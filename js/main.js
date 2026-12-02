@@ -8,7 +8,7 @@ import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
 import { parseTsv } from './clipboard.js';
-import { TableSource, QuerySource, ViewSource, viewWriteOps, FILTER_OPS, friendlyError, convertInput, formText, formToDefault, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
+import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formToDefault, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
 import { DesignPanel } from './design-panel.js';
 import { SqlConsole } from './console.js';
@@ -2470,6 +2470,8 @@ function moveSheetState(fromKey, toKey) {
   const g = view ? project.viewToGroup(view) : project.readGroup(state.dbName, fromKey);
   project.writeGroup(state.dbName, fromKey, null);
   project.writeGroup(state.dbName, toKey, g);
+  // ビューのキーの設定も新しい名前へ
+  if (fromKey[0] === 'v') { const vk = project.readViewKey(state.dbName, fromKey); project.writeViewKey(state.dbName, fromKey, null); project.writeViewKey(state.dbName, toKey, vk); }
   renameInOrder(fromKey, toKey);
 }
 
@@ -2623,6 +2625,7 @@ async function showSheet(key, { keepView = true } = {}) {
   const kind = key[0], name = key.slice(2);
   const view = viewOf(key);
   try {
+    state.viewKey = kind === 'v' ? await resolveViewKey(key) : null;
     if (kind === 't') {
       state.model = await readTable(name);
       // URL などから来た、無い列の並べ替え・絞り込みは捨てる
@@ -2636,12 +2639,12 @@ async function showSheet(key, { keepView = true } = {}) {
     } else {
       state.prots = [];
       state.model = null;
-      const ops = kind === 'v' ? await viewWriteOps(name) : null;
-      if (ops && (ops.update || ops.insert || ops.delete)) {
-        state.source = await new ViewSource(`${state.dbName}/${key}`, name, view, ops).init();
+      if (kind === 'v') {
+        // トリガーが無くても ViewSource にして、キーの列に印を付ける（書き込めるかは ViewSource が決める）
+        state.source = await new ViewSource(`${state.dbName}/${key}`, name, view, await viewWriteOps(name), state.viewKey.cols).init();
         state.source.onNotice = (m) => toast(m, 'info', 6000);
       } else {
-        const sql = kind === 'v' ? `SELECT * FROM ${q(name)}` : state.queries.find((x) => x.name === name)?.sql || 'SELECT 1';
+        const sql = state.queries.find((x) => x.name === name)?.sql || 'SELECT 1';
         state.source = await new QuerySource(`${state.dbName}/${key}`, sql, view).init();
       }
     }
@@ -2724,7 +2727,7 @@ async function openDetail({ focus = true } = {}) {
       ...formHooks(null),
       labelColumn: sheetLabel().col,
       sheetName: state.key?.slice(2) ?? '',
-      deleteRow: state.key?.[0] === 't' || state.source?.ops?.delete ? async () => {
+      deleteRow: state.key?.[0] === 't' || (state.source?.editable && state.source?.ops?.delete) ? async () => {
         // カードの行を消す。消したらカードを閉じて一覧に戻る（次の行を出すと、続けて消したと気づきにくい）
         if (await deleteRows([state.detail.row])) toggleDetail(false);
       } : null,
@@ -2824,7 +2827,7 @@ function rowPageForm(page, r, extra = {}) {
     labelColumn: page.labelColumn,
     sheetName: page.table,
     steps: false,
-    deleteRow: page.source.editable ? () => deleteRefRow(page) : null,
+    deleteRow: page.source.editable && page.source.ops?.delete !== false ? () => deleteRefRow(page) : null,
     onClose: () => closePage(pageIndex(page)),
     ...extra,
   });
@@ -3768,7 +3771,8 @@ function gridHooks(kind) {
     onContextMenu: (pos, range) => cellMenu(pos, range),
     onReadonlyEdit: (col) => toast(isTable ? (col ? tr('「{0}」は生成列のため編集できません', [col.name]) : tr('編集できません'))
       : state.source?.ops?.update && isGroupKey(state.source.view, col?.name) ? tr('結合したグループのセルをまとめて書き換えられるのは表だけです')
-      : state.source?.ops ? tr('このビューにはセルを変える INSTEAD OF UPDATE トリガーがありません')
+      : state.source?.hasTriggers && !state.source.canWrite ? tr('このビューにはキーがないため編集できません。設計でキーを決めると編集できます')
+      : state.source?.hasTriggers ? tr('このビューにはセルを変える INSTEAD OF UPDATE トリガーがありません')
       : tr('{0}の結果は編集できません。元のテーブルで編集してください', [KIND_NAME[kind]])),
     onBlobEdit: (r, c) => blobMenu(r, c),
     onBlobView: (r, c) => viewBlob(r, c),
@@ -3780,7 +3784,7 @@ function gridHooks(kind) {
       return true;
     } : null,
     onFkPick: isTable ? (r, c, anchor) => fkPicker(r, c, anchor) : null,
-    onDeleteRows: isTable || state.source?.ops?.delete ? () => deleteSelectedRows() : null,
+    onDeleteRows: isTable || (state.source?.editable && state.source?.ops?.delete) ? () => deleteSelectedRows() : null,
   };
 }
 
@@ -4506,7 +4510,7 @@ async function cellMenu(pos, range) {
     const rows = Math.min(range.r1, g.rowCount - 1) - range.r0 + 1;
     const many = rows > 1;
     const items = [many ? { header: tr('{0} 行', [rows]) } : null, rows >= 1 ? sizeItem('row', [range.r0], pos) : null];
-    const vops = state.source?.ops;
+    const vops = state.source?.editable ? state.source.ops : null;
     if (!isTable && vops?.insert) items.push('-',
       { label: many ? tr('{0} 行を複製', [rows]) : tr('行を複製'), icon: '⧉', disabled: rows < 1, action: async () => { try { await state.source.duplicateRows(await g.rowsBetween(range.r0, range.r0 + rows - 1)); await g.reload(); } catch (e) { toast(friendlyError(e.message), 'error'); } } });
     if (isTable) items.push('-',
@@ -4763,6 +4767,48 @@ function viewBlob(r, c, ctx = sheetCtx()) {
   ], { className: 'blob-view', onClose: () => { if (url) URL.revokeObjectURL(url); g.focus(); } });
 }
 
+// ---------- ビューのキー ----------
+/** 保存したキーの設定と、自動で見つけたキーから、使うキーを決める。{setting, auto, cols} */
+async function resolveViewKey(key) {
+  const setting = project.readViewKey(state.dbName, key);
+  const auto = await detectViewKey(key.slice(2)).catch(() => null);
+  const cols = setting.mode === 'set' ? setting.cols : setting.mode === 'auto' ? auto ?? [] : [];
+  return { setting, auto, cols };
+}
+
+/** キーの設定を変えて、シートを開き直す（元に戻す・やり直すもできる） */
+async function setViewKey(key, next) {
+  const before = project.readViewKey(state.dbName, key);
+  const apply = async (k) => { project.writeViewKey(state.dbName, key, k); if (state.key === key) await showSheet(key, { keepView: true }); };
+  undo.push({ label: tr('「{0}」のキーの変更', [key.slice(2)]), sheet: key, undoFn: () => apply(before), redoFn: () => apply(next) });
+  await apply(next);
+}
+
+/** 設計パネルの「キー」の節の中身 */
+function viewKeySection(key) {
+  const info = state.viewKey;
+  if (!info) return [];
+  const { setting, auto } = info;
+  const cols = (state.source?.columns || []).filter((c) => !c.agg).map((c) => c.name);
+  const opt = (mode, label, sub) => el('label.vk-opt', el('input', { type: 'radio', name: 'vk-mode', checked: setting.mode === mode, on: { change: () => {
+    if (mode === 'set') setViewKey(key, { mode: 'set', cols: setting.mode === 'set' ? setting.cols : auto ?? cols.slice(0, 1) });
+    else setViewKey(key, { mode });
+  } } }), el('span', label), sub ? el('span.muted.sm', ' ', sub) : null);
+  const picked = setting.mode === 'set' ? setting.cols : [];
+  const hasTriggers = !!state.source?.hasTriggers;
+  return [
+    el('p.muted.sm', tr('ビューの行を1つに決める列です。INSTEAD OF トリガーとキーがそろうと、シートで編集できます。')),
+    opt('auto', tr('自動'), auto ? auto.join(', ') : tr('（見つかりません）')),
+    opt('set', tr('列を指定')),
+    setting.mode === 'set' ? el('div.vk-cols', cols.map((n) => el('label.vk-col', el('input', { type: 'checkbox', checked: picked.includes(n), on: { change: (e) => {
+      const next = e.target.checked ? [...picked, n] : picked.filter((x) => x !== n);
+      if (next.length) setViewKey(key, { mode: 'set', cols: cols.filter((x) => next.includes(x)) }); else e.target.checked = true;
+    } } }), el('span.mono.sm', n)))) : null,
+    opt('none', tr('なし（読み取り専用）')),
+    hasTriggers && !state.source.canWrite ? el('p.sm.vk-warn', tr('キーがないため、このビューは読み取り専用です。キーを決めると編集できます')) : null,
+  ];
+}
+
 // ---------- 設計パネル ----------
 /** ビュー・クエリの設計：スマホでは SQL の欄、ビューはトリガーの一覧と管理の入口 */
 function sheetDesign(kind) {
@@ -4775,6 +4821,7 @@ function sheetDesign(kind) {
       el('button.icon-btn', { title: tr('閉じる'), on: { click: () => togglePanel(false) } }, '×')),
     el('div.dp-body',
       state.sheetSql ? sec(isView ? tr('ビューの定義') : tr('クエリ'), state.sheetSql) : null,
+      isView ? sec(tr('キー'), ...viewKeySection(state.key)) : null,
       isView ? sec(tr('トリガー'),
         triggers.length
           ? triggers.map((t) => el('div.idx-row', el('div', el('b', t.name)), el('span.muted.mono.sm', `INSTEAD OF ${t.op.toUpperCase()}`)))

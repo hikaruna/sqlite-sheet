@@ -160,6 +160,8 @@ export function cleanSheets(list) {
     if (typeof s.labelColumn === 'string' && s.labelColumn) x.labelColumn = s.labelColumn;
     const g = cleanGroup(s.group);
     if (g) x.group = g;
+    const vk = s.type === 'view' ? cleanViewKey(s.viewKey) : null;
+    if (vk) x.viewKey = vk;
     out.push(x);
   }
   return { sheets: out, bad };
@@ -331,6 +333,26 @@ export function writeGroup(dbKey, key, g) {
   try { if (g) localStorage.setItem('group:' + sheetKey(dbKey, key), JSON.stringify(g)); else localStorage.removeItem('group:' + sheetKey(dbKey, key)); } catch { /* 見た目の設定なので無視 */ }
 }
 
+/**
+ * ビューのキーの設定を検査する。{mode:'auto'}（既定なので null を返す）・{mode:'none'}・{mode:'set', cols:[列名…]}
+ */
+export function cleanViewKey(k) {
+  if (!k || typeof k !== 'object') return null;
+  if (k.mode === 'none') return { mode: 'none' };
+  if (k.mode === 'set' && Array.isArray(k.cols)) {
+    const cols = [...new Set(k.cols.filter((c) => typeof c === 'string' && c))];
+    return cols.length ? { mode: 'set', cols } : null;
+  }
+  return null;
+}
+
+/** 端末に保存したビューのキー（viewkey:<DB>/v:<名前>）。無ければ自動 */
+export const readViewKey = (dbKey, key) => cleanViewKey(readJson('viewkey:' + sheetKey(dbKey, key), null)) ?? { mode: 'auto' };
+export function writeViewKey(dbKey, key, k) {
+  const v = cleanViewKey(k);
+  try { if (v) localStorage.setItem('viewkey:' + sheetKey(dbKey, key), JSON.stringify(v)); else localStorage.removeItem('viewkey:' + sheetKey(dbKey, key)); } catch { /* 無視 */ }
+}
+
 /** 文字列の短い指紋（長いデータをそのままキーにしない） */
 export function fingerprint(str) {
   let h = 0x811c9dc5;
@@ -383,6 +405,8 @@ export function collectSheets(dbKey, keys, queries) {
     try { const lc = localStorage.getItem('label:' + sk); if (lc) s.labelColumn = lc; } catch { /* 無視 */ }
     const g = readGroup(dbKey, key);
     if (g) s.group = g;
+    const vk = key[0] === 'v' ? cleanViewKey(readJson('viewkey:' + sk, null)) : null;
+    if (vk) s.viewKey = vk;
     return s;
   });
 }
@@ -403,6 +427,7 @@ export async function applySheets(dbKey, sheets, pkOf) {
     if (s.labelColumn) try { localStorage.setItem('label:' + sk, s.labelColumn); } catch { /* 無視 */ }
     // グループも列名だけ（無い列は開くときに外す）
     if (s.group) writeGroup(dbKey, key, s.group);
+    if (s.viewKey) writeViewKey(dbKey, key, s.viewKey);
     if (!s.widths && !s.heights && !s.format) continue;
     const pk = s.type === 'table' ? await pkOf(s.name) : null;
     if (s.type === 'table' && !pk) continue; // 無いテーブル

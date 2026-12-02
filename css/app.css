@@ -533,6 +533,10 @@ body.at-home .viewbar { display: none; }
 .dp-sec { padding: 4px 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
 .dp-sec:last-child { border-bottom: 0; }
 .dp-sec h3 { font-size: 12px; margin: 0 0 8px; color: var(--text-2); }
+.vk-opt { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; cursor: pointer; }
+.vk-cols { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 2px 0 4px 22px; }
+.vk-col { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.vk-warn { margin: 8px 0 0; color: var(--text-2); }
 .opt { display: flex; gap: 10px; align-items: flex-start; padding: 6px 2px; cursor: pointer; }
 .opt input { margin-top: 3px; accent-color: var(--accent); }
 .opt div { display: grid; }

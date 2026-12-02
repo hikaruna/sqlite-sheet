@@ -717,31 +717,271 @@ export async function viewWriteOps(name) {
   return ops;
 }
 
+// ---------- ビューのキーの自動判定 ----------
+// 見つけるのはよくある形だけ。迷ったら null（間違ったキーを選ばない）
+
+/** 識別子の引用符を外す（"a"・`a`・[a]）。識別子でなければ null */
+function ident(s) {
+  const t = s.trim();
+  let m = /^"((?:[^"]|"")+)"$/.exec(t); if (m) return m[1].replace(/""/g, '"');
+  m = /^`((?:[^`]|``)+)`$/.exec(t); if (m) return m[1].replace(/``/g, '`');
+  m = /^\[([^\]]+)\]$/.exec(t); if (m) return m[1];
+  return /^[A-Za-z_\u0080-￿][\w\u0080-￿$]*$/.test(t) ? t : null;
+}
+const IDENT = String.raw`(?:"(?:[^"]|"")+"|\x60(?:[^\x60]|\x60\x60)+\x60|\[[^\]]+\]|[A-Za-z_\u0080-￿][\w\u0080-￿$]*)`;
+
+/** 括弧の外のカンマで分ける */
+function splitTop(s) {
+  const out = []; let depth = 0, cur = '', quote = null;
+  for (const ch of s) {
+    if (quote) { cur += ch; if (ch === quote) quote = null; continue; }
+    if (ch === "'" || ch === '"' || ch === '`') { quote = ch; cur += ch; continue; }
+    if (ch === '[') { quote = ']'; cur += ch; continue; }
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) { out.push(cur); cur = ''; continue; }
+    cur += ch;
+  }
+  out.push(cur);
+  return out.map((x) => x.trim());
+}
+
+/** SQLite の名前は大文字・小文字を区別しない */
+const sameName = (a, b) => a != null && b != null && a.toLowerCase() === b.toLowerCase();
+
 /**
- * INSTEAD OF トリガーのあるビュー。書き込みはビューへの UPDATE / INSERT / DELETE で、中身はトリガーに任せる。
- * ビューには行の鍵がないので、行は全列の値で見分ける（同じ値の行が複数あればまとめて変わる）
+ * ビューの行を1つに決められる列（出力の列名の配列）を、ビューの SQL から探す。見つからなければ null。
+ * どの列が要るかは FROM・JOIN・GROUP BY を読んで決め、それがビューのどの列で出ているかは
+ * SQLite が教える出どころ（sqlite3_column_table_name / origin_name）で探す。式の列は使わない。
+ * 1) GROUP BY の列が全部そのまま出ている → その列
+ * 2) 表1つ、または「JOIN … ON 列 = 列」の連なりで、行が重ならない表（key-preserved）の主キー（複合なら全部）が出ている → その列
+ * 3) 重ならない表がなければ、すべての表の主キーが出ている → その組。主キーのない表があればキーなし
+ * 同じ表を2回使うもの・FROM にビューがあるものは、出どころで見分けられないのでキーなし
+ */
+export async function detectViewKey(name) {
+  const r = await db.query(`SELECT sql FROM sqlite_schema WHERE type = 'view' AND name = ?`, [name]);
+  let sql = r.rows[0]?.[0];
+  if (!sql) return null;
+  sql = sql.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim().replace(/;$/, '');
+  const m = /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?VIEW\s+[\s\S]*?\bAS\s+SELECT\s+([\s\S]*?)\s+FROM\s+([\s\S]*)$/i.exec(sql);
+  if (!m) return null;
+  if (/\(\s*SELECT\b|\bOVER\b|\bUNION\b|\bINTERSECT\b|\bEXCEPT\b|\bVALUES\b|\bNATURAL\b|\bUSING\b|\bWITH\b/i.test(sql)) return null;
+  const [, list, rest] = m;
+  if (/^(DISTINCT|ALL)\b/i.test(list)) return null;
+  const tail = /\s+(WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|WINDOW)\b/i.exec(rest);
+  const tables = await parseFrom(tail ? rest.slice(0, tail.index) : rest);
+  if (!tables) return null;
+  if (tables.some((t, i) => tables.findIndex((x) => sameName(x.name, t.name)) !== i)) return null;
+
+  // ビューの列ごとの出どころ（開けないビューならキーなし）
+  const origins = await db.columnOrigins(`SELECT * FROM ${q(name)}`).catch(() => null);
+  if (!origins) return null;
+  // 表 t の列 col が出ているビューの列名（出ていなければ null）
+  const direct = (t, col) => origins.find((o) => sameName(o.table, t.name) && sameName(o.column, col))?.name ?? null;
+  // 出ていなくても、INNER JOIN の ON で等しいと決まる列が出ていれば、その列で代わりにする
+  const byAlias = (alias) => tables.find((x) => sameName(x.alias, alias));
+  const outName = (t, col) => {
+    const own = direct(t, col);
+    if (own) return own;
+    for (const [x, y] of tables.eqs) {
+      const other = sameName(x[0], t.alias) && sameName(x[1], col) ? y : sameName(y[0], t.alias) && sameName(y[1], col) ? x : null;
+      const hit = other && direct(byAlias(other[0]), other[1]);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  // 重なりのない列名の組だけをキーにする
+  const unique = (out) => (out && out.every(Boolean) && new Set(out).size === out.length ? out : null);
+
+  // 1) GROUP BY：「[別名.]列」だけからなり、全部出ていればその列（ON で等しい列でもよい）
+  const gb = /\bGROUP\s+BY\s+([\s\S]*?)(?:\s+(?:HAVING|ORDER\s+BY|LIMIT|WINDOW)\b|$)/i.exec(rest);
+  if (gb) {
+    const out = [];
+    for (const g of splitTop(gb[1])) {
+      const gm = new RegExp(String.raw`^(?:(${IDENT})\s*\.\s*)?(${IDENT})$`).exec(g);
+      if (!gm) return null;
+      const col = ident(gm[2]);
+      let t;
+      if (gm[1]) t = byAlias(ident(gm[1]));
+      else {
+        // 別名なし：その列を持つ表がちょうど1つのときだけ（出力の別名と同じ名前なら迷うのでやめる）
+        if (origins.some((o) => sameName(o.name, col) && !sameName(o.column, col))) return null;
+        const has = [];
+        for (const x of tables) if ((await db.query(`SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE`, [x.name, col])).rows.length) has.push(x);
+        if (has.length === 1) t = has[0];
+      }
+      if (!t) return null;
+      out.push(outName(t, col));
+    }
+    return unique(out);
+  }
+
+  // 表 t の主キーの列が全部出ていれば、その出力の列名の配列（主キーのない表なら null）
+  const pkOut = (t) => (t.pk.length ? t.pk.map((c) => outName(t, c)) : null);
+  // 2) 重ならない表（key-preserved）の主キー
+  for (const t of tables.filter((x) => x.preserved)) {
+    const out = unique(pkOut(t));
+    if (out) return out;
+  }
+  // 3) 重ならない表がない（一の側を残す OUTER JOIN・多対多・キーでない列での JOIN）：すべての表の主キーの組
+  const all = tables.map(pkOut);
+  return all.every(Boolean) ? unique(all.flat()) : null;
+}
+
+/** 表の主キーの列（複合なら全部、宣言の順）。主キーのない表（rowid だけ）は []、表が無い（ビューを含む）なら undefined */
+async function pkCols(table) {
+  // ビューは表ではない（出どころは一番下の表を指すので、名前が合わない）
+  if (!(await db.query(`SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ? COLLATE NOCASE`, [table])).rows.length) return undefined;
+  const r = await db.query(`SELECT name, pk FROM pragma_table_info(?)`, [table]);
+  if (!r.rows.length) return undefined;
+  return r.rows.filter(([, k]) => k > 0).sort((a, b) => a[1] - b[1]).map(([n]) => n);
+}
+
+/**
+ * FROM の「表 [AS 別名] {結合 表 [AS 別名] [ON a.x = b.y]}」を読み、表ごとに行が重ならないか（preserved）を決める。
+ * 結合はカンマ・[INNER|CROSS|LEFT|RIGHT|FULL [OUTER]] JOIN。形が違えば null。左から1つずつ：
+ * - INNER：新しい表の側の列がその表の主キー（1列）なら、それまでの表は重ならないまま。
+ *   相手の列が「重ならない表」の主キー（1列）なら、新しい表も重ならない
+ * - LEFT：それまでの表は INNER と同じ。新しい表は重なりうる（相手のない行で NULL が出る）
+ * - RIGHT：それまでの表は重なりうる。新しい表は INNER と同じ
+ * - FULL・掛け合わせ（CROSS・カンマ・ON なし）：どの表も重なりうる
+ */
+async function parseFrom(from) {
+  const KW = String.raw`(?!(?:LEFT|RIGHT|FULL|INNER|CROSS|NATURAL|JOIN|ON|USING)\b)`;
+  const tableRe = new RegExp(String.raw`^\s*(${IDENT})(?:\s+(?:AS\s+)?${KW}(${IDENT}))?`, 'i');
+  let m = tableRe.exec(from);
+  if (!m) return null;
+  const first = ident(m[1]);
+  const tables = [{ name: first, alias: m[2] ? ident(m[2]) : first, preserved: true }];
+  tables.eqs = []; // INNER JOIN の ON で等しいと決まる列の組 [[別名, 列], [別名, 列]]
+  let rest = from.slice(m[0].length);
+  // カンマ / [INNER|CROSS|LEFT|RIGHT|FULL [OUTER]] JOIN 表 [別名] [ON 列 = 列]。ON が無ければ掛け合わせ
+  const joinRe = new RegExp(String.raw`^\s*(?:,|(?:(INNER|CROSS)\s+|(LEFT|RIGHT|FULL)(?:\s+OUTER)?\s+)?JOIN)\s+(${IDENT})(?:\s+(?:AS\s+)?${KW}(${IDENT}))?(?:\s+ON\s+(?:(${IDENT})\s*\.\s*)?(${IDENT})\s*=\s*(?:(${IDENT})\s*\.\s*)?(${IDENT}))?`, 'i');
+  const joins = [];
+  while (rest.trim()) {
+    m = joinRe.exec(rest);
+    if (!m) return null;
+    const name = ident(m[3]);
+    const kind = m[6] === undefined || /^CROSS$/i.test(m[1] || '') ? 'cross' : (m[2] || 'inner').toLowerCase();
+    joins.push({ name, kind, alias: m[4] ? ident(m[4]) : name, a: [m[5] && ident(m[5]), m[6] && ident(m[6])], b: [m[7] && ident(m[7]), m[8] && ident(m[8])] });
+    rest = rest.slice(m[0].length);
+  }
+  tables[0].pk = await pkCols(first);
+  if (tables[0].pk === undefined) return null;
+  const isPk = (x, col) => x.pk.length === 1 && sameName(x.pk[0], col);
+  const clear = () => { for (const x of tables) x.preserved = false; };
+  for (const j of joins) {
+    const t = { name: j.name, alias: j.alias, pk: await pkCols(j.name), preserved: false };
+    if (t.pk === undefined) return null;
+    if (j.kind !== 'cross') {
+      let mine, other;
+      if (sameName(j.a[0], t.alias)) { mine = j.a; other = j.b; } else if (sameName(j.b[0], t.alias)) { mine = j.b; other = j.a; } else return null;
+      const left = tables.find((x) => sameName(x.alias, other[0]));
+      if (!left) return null;
+      // 新しい表が重ならないか（相手の列が重ならない表の主キー）は、それまでの表の印を変える前に決める
+      const toOne = !!left.preserved && isPk(left, other[1]);
+      if (j.kind === 'inner') {
+        if (!isPk(t, mine[1])) clear();
+        t.preserved = toOne;
+        tables.eqs.push([[t.alias, mine[1]], [left.alias, other[1]]]);
+      } else if (j.kind === 'left') {
+        // 右の表は、相手のない行で NULL が何行も出るので重ならないとは言えない
+        if (!isPk(t, mine[1])) clear();
+      } else if (j.kind === 'right') {
+        // それまでの表は、相手のない行で NULL が何行も出る。新しい表は INNER と同じ
+        clear();
+        t.preserved = toOne;
+      } else clear(); // FULL：どちらの側も NULL の行が出る
+    } else clear(); // 掛け合わせ：どの表の行も何度も出る
+    tables.push(t);
+  }
+  return tables;
+}
+
+/**
+ * ビュー。書き込みはビューへの UPDATE / INSERT / DELETE で、中身は INSTEAD OF トリガーに任せる。
+ * 行はビューのキー（keyCols：自動で見つけたか人が決めた列）で見分ける。トリガーかキーが無ければ読み取り専用
  */
 export class ViewSource extends QuerySource {
-  constructor(widthKey, name, view, ops) {
+  constructor(widthKey, name, view, ops, keyCols = []) {
     super(widthKey, `SELECT * FROM ${q(name)}`, view);
     this.name = name;
     this.t = q(name);
     this.ops = ops;
-    this.editable = ops.update || ops.insert || ops.delete;
+    this.keyCols = keyCols;
+    this.editable = keyCols.length > 0 && this.hasTriggers;
   }
+
+  /** 書き込みの INSTEAD OF トリガーがあるか */
+  get hasTriggers() { return !!(this.ops.update || this.ops.insert || this.ops.delete); }
+  /** キーがあるか（トリガーとそろえば書き込める） */
+  get canWrite() { return this.keyCols.length > 0; }
 
   async init() {
     await super.init();
     const info = await db.query(`SELECT name, type FROM pragma_table_info(?)`, [this.name]);
     const types = new Map(info.rows.map(([n, t]) => [n, t]));
     for (const c of this.columns) c.type = types.get(c.name) || '';
+    // 無い列をキーにしていたら、キーなし（読み取り専用）
+    if (this.keyCols.some((k) => !this.columns.some((c) => !c.agg && c.name === k))) { this.keyCols = []; this.editable = false; }
+    const n = this.keyCols.length;
+    for (const c of this.columns) {
+      if (c.agg || !this.keyCols.includes(c.name)) continue;
+      c.badges = [...(c.badges || []), { text: n > 1 ? `🔑${this.keyCols.indexOf(c.name) + 1}` : '🔑', cls: 'pk', title: tr('ビューのキー') }];
+    }
     return this;
   }
 
-  /** 行の全列の値で見分ける WHERE（集計の列は除く） */
-  rowWhere(rowObj) {
-    const idx = this.columns.map((c, i) => (c.agg ? -1 : i)).filter((i) => i >= 0);
-    return { sql: idx.map((i) => `${q(this.columns[i].name)} IS ?`).join(' AND '), bind: idx.map((i) => rowObj.values[i]) };
+  /** 行のキー {列名: 値} */
+  keyOf(values) { return Object.fromEntries(this.keyCols.map((k) => [k, values[this.columns.findIndex((c) => !c.agg && c.name === k)]])); }
+
+  async fetch(offset, limit) {
+    const rows = await super.fetch(offset, limit);
+    if (this.canWrite) for (const r of rows) r.key = this.keyOf(r.values);
+    return rows;
+  }
+
+  keyWhere(key) {
+    const cols = Object.keys(key);
+    return { sql: cols.map((c) => `${q(c)} IS ?`).join(' AND '), bind: cols.map((c) => key[c]) };
+  }
+
+  async countKey(key) {
+    const w = this.keyWhere(key);
+    return Number((await db.readQuery(`SELECT count(*) FROM ${this.t} WHERE ${w.sql}`, w.bind)).rows[0][0]);
+  }
+
+  /** キーで指した行がちょうど1つあるか確かめる（無い・重なっていれば止める） */
+  async checkOne(key) {
+    const n = await this.countKey(key);
+    if (n === 1) return;
+    const what = Object.entries(key).map(([k, v]) => `${k} = ${v === null ? 'NULL' : v instanceof Uint8Array ? 'BLOB' : v}`).join(', ');
+    throw new Error(n === 0 ? tr('この行（{0}）が見つかりません。読み直してください', [what])
+      : tr('キー（{0}）が同じ行が {1} 行あるため、書き込みを止めました。ビューの設計でキーを見直してください', [what, n]));
+  }
+
+  /** 行を読み直す。集計の列があれば絞り込んだ中での集計（絞り込みから外れた行は、集計なしで読む） */
+  async fetchByKey(key) {
+    const kw = this.keyWhere(key), f = this.from();
+    let raw = (await db.readQuery(`SELECT * FROM (SELECT *${f.sql}) WHERE ${kw.sql} LIMIT 1`, [...f.bind, ...kw.bind])).rows[0];
+    let values;
+    if (raw) values = this.order.map((i) => raw[i]);
+    else {
+      raw = (await db.readQuery(`SELECT * FROM ${this.t} WHERE ${kw.sql} LIMIT 1`, kw.bind)).rows[0];
+      if (!raw) return null;
+      values = this.order.map((i) => (i < raw.length ? raw[i] : null));
+    }
+    return { values, key: this.keyOf(values) };
+  }
+
+  /** 今の並べ替え・絞り込みで、その行が何行目か（0 始まり）。見えなければ null */
+  async rowIndexOf(key) {
+    // 元に戻した場所などは元の表のキーで来ることがある。ビューのキーの形でなければ分からない
+    const cols = Object.keys(key ?? {});
+    if (!this.canWrite || cols.length !== this.keyCols.length || !cols.every((c) => this.keyCols.includes(c))) return null;
+    const f = this.from(), kw = this.keyWhere(key);
+    const r = await db.readQuery(`SELECT __rn FROM (SELECT *, ROW_NUMBER() OVER (${this.orderBy().trim()}) - 1 AS __rn${f.sql}) WHERE ${kw.sql}`, [...f.bind, ...kw.bind]);
+    return r.rows[0] ? Number(r.rows[0][0]) : null;
   }
 
   toSqlPart(v, col, newRow) { return TableSource.prototype.toSqlPart.call(this, v, col, newRow); }
@@ -751,35 +991,64 @@ export class ViewSource extends QuerySource {
     pushChanges(tr('「{0}」の{1}', [this.name, what(n)]), 'v:' + this.name, r);
   }
 
-  /** 書き込み後はどの行がどこへ行ったか分からないので null（読み直してもらう） */
+  /**
+   * 変更を書き、行ごとに新しい姿 [{row, rowObj}] を返す。
+   * 行の追い方：キーを変えたなら新しいキーの行（書く前から同じキーの行があれば飛ばす）→ 元のキーの行。
+   * どちらでも見つからない行があれば null（読み直してもらう）
+   */
   async update(changes) {
-    if (!this.ops.update) throw new Error(tr('このビューは編集できません'));
+    if (!this.ops.update || !this.canWrite) throw new Error(tr('このビューは編集できません'));
     const byRow = new Map();
     for (const ch of changes) {
-      if (!byRow.has(ch.row)) byRow.set(ch.row, { rowObj: ch.rowObj, cols: [], parts: [] });
+      if (!byRow.has(ch.row)) byRow.set(ch.row, { row: ch.row, rowObj: ch.rowObj, cols: [], parts: [] });
       const col = this.columns[ch.col];
       const r = byRow.get(ch.row);
       r.cols.push(col); r.parts.push(this.toSqlPart(ch.value, col, false));
     }
-    const stmts = [...byRow.values()].map(({ rowObj, cols, parts }) => {
-      const w = this.rowWhere(rowObj);
+    const plans = [...byRow.values()];
+    for (const p of plans) {
+      p.oldKey = p.rowObj.key ?? this.keyOf(p.rowObj.values);
+      await this.checkOne(p.oldKey);
+      // キーの列に入れる値。式なら書くまで値が分からない
+      const newKey = { ...p.oldKey };
+      let changed = false, known = true;
+      p.cols.forEach((c, i) => {
+        if (!this.keyCols.includes(c.name)) return;
+        if (p.parts[i].sql !== '?') { known = false; return; }
+        newKey[c.name] = p.parts[i].bind[0];
+        if (!sameValue(newKey[c.name], p.oldKey[c.name])) changed = true;
+      });
+      p.newKey = changed && known ? newKey : null;
+      // キーを式で変えた、または新しいキーの行が書く前からある（入れ替えなど）と、書いた後にどの行が変えた行か分からない。
+      // そのときは追わずに読み直してもらう
+      p.unsure = !known || (changed && (await this.countKey(newKey)) > 0);
+    }
+    const stmts = plans.map(({ oldKey, cols, parts }) => {
+      const w = this.keyWhere(oldKey);
       return {
         sql: `UPDATE ${this.t} SET ${cols.map((c, i) => `${q(c.name)} = ${parts[i].sql}`).join(', ')} WHERE ${w.sql}`,
-        bind: [...parts.flatMap((p) => p.bind ?? []), ...w.bind],
-        checks: parts.filter((p) => p.check).map((p) => p.check),
+        bind: [...parts.flatMap((x) => x.bind ?? []), ...w.bind],
+        checks: parts.filter((x) => x.check).map((x) => x.check),
       };
     });
-    // 元の行がそのまま残っていれば、トリガーがその変更を扱わなかった（同じ値の行の数で比べる）
-    const plans = [...byRow.values()].filter(({ rowObj, cols, parts }) => cols.some((c, i) =>
-      parts[i].sql !== '?' || !sameValue(parts[i].bind[0], rowObj.values[this.columns.indexOf(c)])));
-    const before = await Promise.all(plans.map((p) => this.countLike(p.rowObj)));
     await this.run(stmts, (n) => (n > 1 ? tr('{0} セルの変更', [n]) : tr('セルの変更')), changes.length);
-    const after = await Promise.all(plans.map((p) => this.countLike(p.rowObj)));
-    if (plans.some((p, i) => after[i] >= before[i])) this.onNotice?.(tr('変更がビューに反映されませんでした（トリガーがこの列を扱っていない可能性があります）'));
-    return null;
+    const out = [];
+    let lost = false, ignored = false;
+    for (const p of plans) {
+      if (p.unsure) { lost = true; continue; }
+      const fresh = (p.newKey && await this.fetchByKey(p.newKey)) || await this.fetchByKey(p.oldKey);
+      if (!fresh) { lost = true; continue; }
+      // 変えるつもりの値（式でないもの）が1つも入らなかったら、トリガーがその変更を扱わなかった
+      const meant = p.cols.map((c, i) => [this.columns.indexOf(c), p.parts[i]])
+        .filter(([ci, x]) => x.sql === '?' && !sameValue(x.bind[0], p.rowObj.values[ci]));
+      if (meant.length && meant.every(([ci]) => sameValue(fresh.values[ci], p.rowObj.values[ci]))) ignored = true;
+      out.push({ row: p.row, rowObj: fresh });
+    }
+    if (ignored) this.onNotice?.(tr('変更がビューに反映されませんでした（トリガーがこの列を扱っていない可能性があります）'));
+    return lost ? null : out;
   }
 
-  /** ビューは変更と追加を別々に書く（それぞれ元に戻す1操作）。戻り値は update と同じ（変更があれば null） */
+  /** ビューは変更と追加を別々に書く（それぞれ元に戻す1操作）。戻り値は update と同じ */
   async write(changes, rows) {
     const res = changes.length ? await this.update(changes) : [];
     if (rows.length) await this.insert(rows);
@@ -787,7 +1056,7 @@ export class ViewSource extends QuerySource {
   }
 
   async insert(rows) {
-    if (!this.ops.insert) throw new Error(tr('このビューには行を追加できません'));
+    if (!this.ops.insert || !this.canWrite) throw new Error(tr('このビューには行を追加できません'));
     const stmts = rows.map((vals) => {
       const cols = [], parts = [];
       vals.forEach((v, c) => {
@@ -818,19 +1087,16 @@ export class ViewSource extends QuerySource {
     if ((await seen()).some((n, i) => n <= before[i])) this.onNotice?.(tr('追加した行は、このビューの条件に合わないため表示されていません'));
   }
 
-  /** その行と全列が同じ値の行の数 */
-  async countLike(rowObj) {
-    const w = this.rowWhere(rowObj);
-    return Number((await db.readQuery(`SELECT count(*) FROM ${this.t} WHERE ${w.sql}`, w.bind)).rows[0][0]);
-  }
-
   async deleteRows(rowObjs) {
-    if (!this.ops.delete) throw new Error(tr('このビューの行は削除できません'));
-    const stmts = rowObjs.map((x) => { const w = this.rowWhere(x); return { sql: `DELETE FROM ${this.t} WHERE ${w.sql}`, bind: w.bind }; });
+    if (!this.ops.delete || !this.canWrite) throw new Error(tr('このビューの行は削除できません'));
+    const keys = rowObjs.map((x) => x.key ?? this.keyOf(x.values));
+    for (const k of keys) await this.checkOne(k);
+    const stmts = keys.map((k) => { const w = this.keyWhere(k); return { sql: `DELETE FROM ${this.t} WHERE ${w.sql}`, bind: w.bind }; });
     await this.run(stmts, (n) => (n > 1 ? tr('{0} 行の削除', [n]) : tr('行の削除')), rowObjs.length);
   }
 
   async duplicateRows(rowObjs) {
-    await this.insert(rowObjs.map((r) => r.values.slice(0, this.columns.length)));
+    // キーの列は入れない（同じキーの行を作らない。キーはトリガーの採番に任せる）
+    await this.insert(rowObjs.map((r) => this.columns.map((c, i) => (c.agg || this.keyCols.includes(c.name) ? undefined : r.values[i]))));
   }
 }

@@ -179,9 +179,20 @@
           "widths": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }, "description": "列の幅。`{ 列名: 幅(px) }`", "example": { "名前": 180 } },
           "heights": { "type": "array", "items": { "$ref": "#/components/schemas/RowHeight" }, "description": "行の高さ" },
           "format": { "$ref": "#/components/schemas/CellFormats" },
-          "group": { "$ref": "#/components/schemas/Group" }
+          "group": { "$ref": "#/components/schemas/Group" },
+          "viewKey": { "$ref": "#/components/schemas/ViewKey" }
         },
         "example": { "type": "query", "name": "高い順", "sql": "SELECT * FROM 商品 ORDER BY 価格 DESC", "widths": { "価格": 90 } }
+      },
+      "ViewKey": {
+        "type": "object",
+        "description": "ビューのキー。ビューの行を1つに決める列。INSTEAD OF トリガーとキーがそろったビューだけ、シートで値の変更・行の追加・行の削除ができる。`type` が `view` のときだけ効く。省けば自動\n\n- 自動（省いたとき）：ビューの SQL から探す。GROUP BY の列が全部 SELECT にあればその列。行が重ならない表（JOIN の相手が主キーで結ばれている表。OUTER JOIN で NULL の行が出る側は除く）の主キーが SELECT にあればその列。無ければ（FULL JOIN・CROSS JOIN・多対多など）、FROM のすべての表の主キーの組。同じ表を2回使うもの・FROM にビューがあるもの・どれでもないものはキーなし。式の列はキーにしない\n- 書き込む前に、キーで指した行がちょうど1つあるか確かめ、そうでなければ止める\n- 無い列を指定していれば、キーなし（読み取り専用）として扱う",
+        "required": ["mode"],
+        "properties": {
+          "mode": { "type": "string", "enum": ["set", "none"], "description": "`set`：`cols` の列をキーにする。`none`：キーなし（読み取り専用）" },
+          "cols": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "キーの列名。`mode` が `set` のときだけ書き、そのときは必須" }
+        },
+        "example": { "mode": "set", "cols": ["注文ID", "行番号"] }
       },
       "Group": {
         "type": "object",
