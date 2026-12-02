@@ -83,7 +83,19 @@ export class Grid {
   get leadW() { return RHW + (this.aggN ? this.colW(0) : 0); }
 
   openDraft() {
-    this.draft ??= { values: new Array(this.cols.length).fill(undefined), errors: {} };
+    if (this.draft) return;
+    // 下書きを開く前に選んでいた行（新しい行を離れるときに戻る先）
+    if (this.cur.r !== this.newRowIndex) this.draftFrom = this.rowAt(this.cur.r)?.key ?? null;
+    this.draft = { values: new Array(this.cols.length).fill(undefined), errors: {} };
+  }
+
+  /** 新しい行を離れ、下書きを開く前に選んでいた行へ戻る。その行が一覧に無ければ動かずに false */
+  async leaveNew() {
+    this.draft = null;
+    const at = await this.rowOfKey(this.draftFrom);
+    if (at == null) return false;
+    this.moveTo(at, this.rowCol);
+    return true;
   }
 
   /** label：参照先から選んだ行のラベル（打った値には付けない） */
@@ -146,15 +158,26 @@ export class Grid {
     this.render(); this.emitSelect();
   }
 
-  /** 下書きの行を1回の INSERT で保存する。成功したら追加した行のキー（わからない・下書きなしなら true）、失敗なら false */
-  flushDraft() {
-    if (!this.hasDraft) { this.draft = null; return Promise.resolve(true); }
+  /** キー key の行が、今の並べ替え・絞り込みで何行目か。一覧に出ない・分からなければ null */
+  async rowOfKey(key) {
+    if (key == null || !this.source.rowIndexOf) return null;
+    return this.source.rowIndexOf(key).catch(() => null);
+  }
+
+  /** 下書きの行を1回の INSERT で保存する。成功（または下書きなし）なら true */
+  async flushDraft() { return (await this.saveDraft()).ok; }
+
+  /**
+   * 下書きの行を保存し、{ ok, key } を返す。key は追加した行のキー（分からない・下書きがなければ null）
+   */
+  saveDraft() {
+    if (!this.hasDraft) { this.draft = null; return Promise.resolve({ ok: true, key: null }); }
     if (this.flushing) return this.flushing;
     const values = this.draft.values.slice();
     const draftRow = this.newRowIndex;
     this.flushing = (async () => {
       try {
-        const [key] = (await this.source.insert([values.map(draftToValue)])) ?? [];
+        const keys = await this.source.insert([values.map(draftToValue)]);
         this.draft = null;
         const onNew = this.cur.r === draftRow;
         const editingNew = this.editing && this.editing.r === draftRow;
@@ -163,7 +186,7 @@ export class Grid {
         if (onNew) { this.cur = { r: this.newRowIndex, c: this.cur.c }; this.ext = { ...this.cur }; this.openDraft(); }
         if (editingNew) this.editing.r = this.newRowIndex;
         this.ensureVisible(); this.render(); this.emitSelect();
-        return key ?? true;
+        return { ok: true, key: keys?.[0] ?? null };
       } catch (err) {
         this.hooks.onError?.(err);
         this.draft ??= { values, errors: {} };
@@ -175,7 +198,7 @@ export class Grid {
         this.ext = { ...this.cur };
         this.ensureVisible(); this.render(); this.emitSelect(); this.focus();
         this.hooks.onDraftError?.(err);
-        return false;
+        return { ok: false, key: null };
       } finally { this.flushing = null; }
     })();
     return this.flushing;
@@ -280,14 +303,17 @@ export class Grid {
   }
 
   /**
-   * keep：その行（identOf の見分け方）を選ぶ。並びが変わればその位置へ移し、絞り込みで一覧から外れたら何も選ばない。
+   * 表を読み直す。選んでいる行はキーで追い、並びが変わればその位置へ移す（一覧から外れたら位置はそのまま）。
+   * keep：選んでいる行の代わりにその行（identOf の見分け方）を選ぶ。一覧から外れたら何も選ばない。
    * 選択を移したら true
    */
   async reload({ keepSelection = true, keep = null } = {}) {
     const token = (this.reloadToken = (this.reloadToken || 0) + 1);
+    // 選んでいる行は、何行目かでなくキーで追う（並べ替えで位置が変わっても同じ行を選んだまま）
+    const key = keep ?? (keepSelection && !this.none ? this.rowAt(this.cur.r)?.key : null);
     const count = await this.source.count();
     const groups = await this.loadGroupStats();
-    const at = keep && this.source.rowIndexOf ? await this.source.rowIndexOf(keep) : undefined; // 一覧から外れたら null
+    const at = await this.rowOfKey(key);
     if (token !== this.reloadToken) return; // 後から始まった再読み込みを優先
     this.groupStats = groups;
     // 保存してある行の高さが、今の並べ替え・絞り込みで何行目にあるか
@@ -298,8 +324,12 @@ export class Grid {
     this.rowCount = count;
     if (!keepSelection) { this.cur = { r: 0, c: 0 }; this.ext = { ...this.cur }; }
     const moved = at != null && (at !== this.cur.r || this.none);
-    if (moved) { this.cur = { r: at, c: this.cur.c }; this.ext = { ...this.cur }; this.none = false; }
-    if (at === null) this.none = true;
+    if (moved) {
+      const d = at - this.cur.r;
+      this.cur = { ...this.cur, r: at }; this.ext = this.none ? { ...this.cur } : { ...this.ext, r: this.ext.r + d };
+      this.none = false;
+    }
+    if (keep && at == null) this.none = true; // 指した行が一覧から外れた
     this.clampCursor();
     this.autoHeights = new Map(); // 読み込み直すので、折り返しの高さも測り直す
     this.setHeightMap(heightMap);
@@ -1631,32 +1661,33 @@ export class Grid {
     return !this.source.protect?.(row.values, c).length;
   }
 
-  /** 行 row（一覧に出ていない行でもよい）のセルを書き換える。changes: [{c, value}]。書いた行の新しい姿を返す（失敗したら知らせて null） */
+  /**
+   * 行 row（一覧に出ていない行でもよい）のセルを書き換える。changes: [{c, value}]。
+   * { ok, row } を返す。row は書いた行の新しい姿（追えなければ null）。失敗したら知らせて ok: false
+   */
   async writeRow(row, changes) {
     const updates = changes.filter((ch) => !this.cols[ch.c]?.readonly).map((ch) => ({ row: 0, col: ch.c, value: ch.value, rowObj: row }));
     try {
       const res = await this.source.write(updates, []);
-      return res?.[0]?.rowObj ?? row; // ビューは書いた行を見つけ直せないので、読み直すまで元の姿
+      return { ok: true, row: res?.[0]?.rowObj ?? null };
     } catch (err) {
       this.hooks.onError?.(err);
-      return null;
+      return { ok: false, row: null };
     }
   }
 
-  /** 行 row を DB から読み直す（一覧に出ていない行でも）。見分け方のない表（ビューなど）や、消えていれば null */
-  async refetchRow(row) {
-    return this.source.identOf ? this.fetchRow(this.source.identOf(row)) : null;
-  }
+  /** 行 row を DB から読み直す（一覧に出ていない行でも）。見分け方のない表（キーのないビューなど）や、消えていれば null */
+  async refetchRow(row) { return this.fetchRow(this.source.identOf?.(row)); }
 
   /** キー（または identOf の見分け方）の行を DB から読む（一覧に出ていない行でも）。なければ null */
-  async fetchRow(key) { return this.source.fetchByKey ? this.source.fetchByKey(key) : null; }
+  async fetchRow(key) { return key != null && this.source.fetchByKey ? this.source.fetchByKey(key) : null; }
 
   /** 入力なしでも記録として成り立つ表（必須の列がない）か */
   get canInsertEmpty() { return this.canInsert && !this.cols.some((c) => c.required); }
 
-  /** 「＋」の操作：入力の要らない表は即 INSERT、それ以外は下書きの行を開く */
+  /** 「＋」の操作：行を1つ足す（入力の要らない表）か、下書きの行を開く。足したら追加した行のキーを返す（分からなければ null） */
   async addRow() {
-    if (!this.canInsert) return;
+    if (!this.canInsert) return null;
     if (this.editing) await this.commitEdit({ move: null });
     const toDraft = () => {
       this.openDraft();
@@ -1664,20 +1695,22 @@ export class Grid {
       this.cur = { r: this.newRowIndex, c: 0 }; this.ext = { ...this.cur };
       this.ensureVisible(); this.render(); this.emitSelect();
     };
-    if (!this.canInsertEmpty) return toDraft();
+    if (!this.canInsertEmpty) { toDraft(); return null; }
     try {
-      const [key] = (await this.source.insert([new Array(this.cols.length).fill(undefined)])) ?? [];
-      // 追加した行の位置（キーで探す）。わからない・絞り込みで出ないときは末尾
-      const at = key && this.source.rowIndexOf ? await this.source.rowIndexOf(key) : null;
+      const keys = await this.source.insert([new Array(this.cols.length).fill(undefined)]);
       await this.reload();
+      const key = keys?.[0] ?? null;
       // 自動採番・生成列を飛ばして、最初に入力しそうな列へ
       let c = this.cols.findIndex((col) => !col.readonly && !col.auto);
       if (c < 0) c = 0;
-      this.moveTo(at ?? this.rowCount - 1, c);
+      // 追加した行へ。どの行か分からなければ、別の行を選ばないよう「＋」の行に居る
+      this.moveTo((await this.rowOfKey(key)) ?? this.newRowIndex, c);
+      return key;
     } catch (err) {
       // 既定値だけでは制約（外部キー・CHECK など）を満たせない。下書きの行を開いて値を入れてもらう
       this.hooks.onError?.(err);
       toDraft();
+      return null;
     }
   }
 
@@ -1795,7 +1828,8 @@ export class Grid {
 
   /** 書き込み。changes: [{r, c, value(文字列 or null)}] 新しい行へのものは INSERT。
    *  reopen: 1セルの入力が失敗したとき、セルで編集し直せるようにするか（フォームは自分の欄で直すので false） */
-  /** group=false なら、キーの列のセル1つでもその行だけを書き換える（カードからの書き込み） */
+  /** group=false なら、キーの列のセル1つでもその行だけを書き換える（カードからの書き込み）
+   *  成功なら { rows }：変えた行の書いた後の行（キーを変えたなら新しいキー）。追えずに読み直したなら rows は null。失敗なら false */
   async write(changes, { reopen = true, group = true } = {}) {
     const updates = [], inserts = new Map();
     for (const ch of changes) {
@@ -1817,7 +1851,7 @@ export class Grid {
         const n = await this.source.renameGroup(this.cols[ch.c].name, keys, ch.value);
         await this.reload();
         this.hooks.onGroupRenamed?.(n);
-        return true;
+        return { rows: null };
       }
       // 変更と追加は1つのトランザクションで書く（どれかが失敗したら全部戻る）
       const rows = [...inserts.keys()].sort((a, b) => a - b).map((k) => inserts.get(k));
@@ -1856,7 +1890,7 @@ export class Grid {
         this.ensureVisible();
       }
       this.render(); this.emitSelect();
-      return true;
+      return { rows: res == null ? null : res.map((x) => x.rowObj) };
     } catch (err) {
       // 1セルの入力なら、失敗した値を残して再編集できるようにする
       const ch = changes.length === 1 ? changes[0] : null;

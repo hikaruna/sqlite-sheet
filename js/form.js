@@ -24,7 +24,6 @@ export class FormView {
    *   onUndo(), onRedo(): 元に戻す・やり直す
    *   onClose(): パネルを閉じる
    *   onChanged(): 書き込んだ（表を読み直す）
-   *   onSaved(): 「保存」で書き終えた（別の行へ移るついでの保存は除く）
    *   onFieldSelect(r, c): 欄を選んだ（表の選択をそのセルへ移して、書式の対象にする）
    *   onFieldMenu(c, anchor): 欄の名前を右クリック・長押しした（列メニュー）
    * }
@@ -462,18 +461,17 @@ export class FormView {
     }
     if (!cells.length) { this.discard(); return true; }
     const edits = this.edits;
-    const row = await g.writeRow(this.row, cells);
-    if (this.edits !== edits) return !!row; // 書いている間に作り直した
-    if (!row) {
+    const { ok, row } = await g.writeRow(this.row, cells);
+    if (this.edits !== edits) return ok; // 書いている間に作り直した
+    if (!ok) {
       for (const e of edits.values()) e.failed = true;
       this.refresh();
       return false;
     }
-    this.row = row;
     this.discard(); // 書いた値で入れ直す
-    await this.setMode('show');
-    await this.hooks.onChanged?.();
-    if (!stay) this.hooks.onSaved?.();
+    if (stay) { await this.hooks.onChanged?.(); return true; }
+    this.mode = 'show'; this.built = null;
+    await this.showSaved(row);
     return true;
   }
 
@@ -564,34 +562,39 @@ export class FormView {
     if (!g.hasDraft) {
       // 何も入れていない：入力の要らない表ならそのまま1行足す
       if (!g.canInsertEmpty) { this.hooks.onError?.(new Error(tr('値を入れてから追加してください'))); return false; }
-      await g.addRow();
+      const key = await g.addRow();
       if (this.hooks.onSavedNew) { await this.hooks.onSavedNew(); return true; }
-      await this.render();
-      await this.hooks.onChanged?.();
-      if (!stay) this.hooks.onSaved?.();
+      await this.showSaved(await g.fetchRow(key));
       return true;
     }
-    const before = g.rowCount;
-    const key = await g.flushDraft();
-    if (!key) { this.built = null; await this.render(); return false; }
+    const { ok, key } = await g.saveDraft();
+    if (!ok) { this.built = null; await this.render(); return false; }
     // Related の「Add」：保存したら元のページへ戻る
     if (this.hooks.onSavedNew) { await this.hooks.onSavedNew(); return true; }
-    if (stay) { this.hooks.onChanged?.(); return true; }
-    // 追加した行を出す。読み直し（onChanged）で一覧でもその行を選ぶ（絞り込みで出なければ選ばない）。
-    // キーがわからなければ（ビュー）末尾の行
-    const row = key !== true && (await g.fetchRow(key));
-    if (row) this.hold(row);
-    else g.moveTo(Math.max(0, Math.min(g.rowCount - 1, before)), g.rowCol);
-    await this.hooks.onChanged?.();
-    await this.render();
-    this.hooks.onSaved?.();
+    if (stay) await this.hooks.onChanged?.();
+    else await this.showSaved(await g.fetchRow(key));
     return true;
+  }
+
+  /**
+   * 書いた行 row（DB から読んだ新しい姿）を出す。表もビューも、何行目かでなく見分け方で追う。
+   * 読み直し（onChanged）で一覧でもその行を選び、絞り込みで一覧に出なければ選ばずにその行を出し続ける。
+   * 行が分からなければ（ビューのトリガーの中での採番、トリガーが行を変えて追えないなど）、
+   * 別の行を見せないよう onSavedUnknown に任せる（一覧へ戻る）
+   */
+  async showSaved(row) {
+    if (row) this.hold(row);
+    else if (this.isNew) await this.grid.leaveNew(); // 新しい行のままにせず、追加を始める前の行へ
+    await this.hooks.onChanged?.(); // 開いている表を読み直す
+    if (!row) return this.hooks.onSavedUnknown?.(); // カードを閉じて一覧へ
+    await this.render();
   }
 
   async cancelNew() {
     this.grid.discardDraft();
     if (this.hooks.onCancelNew) return this.hooks.onCancelNew();
-    this.grid.moveTo(Math.max(0, this.grid.rowCount - 1), this.grid.rowCol);
+    // 戻る行が無ければ（一覧が空・絞り込みで外れた）、別の行は見せずに一覧へ
+    if (!(await this.grid.leaveNew())) return this.hooks.onClose?.();
     await this.render();
   }
 

@@ -322,7 +322,8 @@ export class TableSource {
 
   where() {
     const filters = this.view.filters.map((f) => filterValue(f, this.model.columns.find((c) => c.name === f.col)?.type));
-    return whereClause(filters, (c) => `${this.t}.${q(c)}`);
+    const col = (c) => (c === '_rowid_' ? `${this.t}._rowid_` : `${this.t}.${q(c)}`);
+    return whereClause(filters, col);
   }
 
   /**
@@ -479,7 +480,7 @@ export class TableSource {
   /**
    * セルの変更と行の追加を、1つのトランザクション（SAVEPOINT）・1つの元に戻す操作として書く。
    * changes: [{row, col, value, rowObj}]、rows: 追加する行の値の配列。
-   * 更新した行の新しい姿（updated: [{row, rowObj}]）と、追加した行のキー（inserted: rows と同じ順）を返す
+   * 更新した行の新しい姿（updated: [{row, rowObj}]）と、追加した行のキー（inserted: rows と同じ順、分からなければ null）を返す
    */
   async apply(changes, rows) {
     const u = this.updatePlan(changes), i = this.insertPlan(rows);
@@ -500,8 +501,8 @@ export class TableSource {
         if (fresh) out.push({ row: p.row, rowObj: fresh });
       }
     }
-    // INSERT の RETURNING で返ったキー
-    const inserted = r.results.slice(u.stmts.length).map((x) => x.rows[0] && Object.fromEntries(this.keyCols().map((c, j) => [c, x.rows[0][j]])));
+    // 追加した行のキー（RETURNING）
+    const inserted = r.results.slice(u.stmts.length).map((x) => (x.rows[0] ? Object.fromEntries(this.keyCols().map((c, j) => [c, x.rows[0][j]])) : null));
     const n = inserted.filter(Boolean).length;
     const what = [
       changes.length && (changes.length > 1 ? tr('{0} セルの変更', [changes.length]) : tr('セルの変更')),
@@ -932,6 +933,9 @@ export class ViewSource extends QuerySource {
     return this;
   }
 
+  /** 行の見分け方（TableSource と同じ）。ビューのキー。キーが無ければ null（行を追えない） */
+  identOf(rowObj) { return this.canWrite ? rowObj.key : null; }
+
   /** 行のキー {列名: 値} */
   keyOf(values) { return Object.fromEntries(this.keyCols.map((k) => [k, values[this.columns.findIndex((c) => !c.agg && c.name === k)]])); }
 
@@ -1082,9 +1086,24 @@ export class ViewSource extends QuerySource {
       return { sql: conds.length ? ' WHERE ' + conds.join(' AND ') : '', bind };
     });
     const seen = () => Promise.all(probes.map((w) => db.readQuery(`SELECT count(*) FROM ${this.t}${w.sql}`, w.bind).then((x) => Number(x.rows[0][0]))));
+    // 追う先のキー：キーの列に値（式でないもの）を全部入れた行だけ。書く前から同じキーの行があれば追わない
+    const wanted = await Promise.all(rows.map(async (vals) => {
+      const key = {};
+      for (const k of this.keyCols) {
+        const c = this.columns.findIndex((col) => !col.agg && col.name === k);
+        const v = vals[c];
+        if (v === undefined) return null;
+        const p = this.toSqlPart(v, this.columns[c], true);
+        if (p.sql !== '?') return null;
+        key[k] = p.bind[0];
+      }
+      return (await this.countKey(key)) === 0 ? key : null;
+    }));
     const before = await seen();
     await this.run(stmts, (n) => (n > 1 ? tr('{0} 行の追加', [n]) : tr('行の追加')), rows.length);
     if ((await seen()).some((n, i) => n <= before[i])) this.onNotice?.(tr('追加した行は、このビューの条件に合わないため表示されていません'));
+    // 書いた後、そのキーの行がちょうど1つあれば、それが追加した行
+    return Promise.all(wanted.map(async (k) => (k && (await this.countKey(k)) === 1 ? k : null)));
   }
 
   async deleteRows(rowObjs) {

@@ -2732,19 +2732,14 @@ async function openDetail({ focus = true } = {}) {
         if (await deleteRows([state.detail.row])) toggleDetail(false);
       } : null,
       onClose: () => toggleDetail(false),
-      // ビューは行を見分けられず、保存した行が動いたか・ビューから消えたかを確かめられない。別の行を出さないよう一覧に戻る
-      onSaved: async () => {
-        if (g.source.identOf) return;
-        await toggleDetail(false);
-        await g.deselect();
-        toast(tr('ビューでは保存した行の位置を確かめられないため、一覧に戻りました'));
-      },
       // シートの行を移る前に、参照先のページの未保存も確かめる。移ったら参照先は閉じる
       beforeMove: () => refsCanLeave(0),
       onRowChange: () => dropRefs(0),
       // 欄を選んだら、表の選択をそのセルへ（ツールバーの書式がその欄に効く）
       onFieldSelect: (r, c) => { if (g.none || g.cur.r !== r || g.cur.c !== c || g.colSelect) g.moveTo(r, c, false, { snap: false }); },
       onFieldMenu: (c, anchor) => headerMenu(c, anchor),
+      // 書いた行が分からない・見つからない：別の行を見せずに一覧へ戻る
+      onSavedUnknown: () => { toggleDetail(false); toast(tr('保存しました。保存した行が見つからないため、一覧に戻ります'), 'info', 6000); },
     });
   }
   $('detail').hidden = false;
@@ -2783,20 +2778,30 @@ const pageIndex = (page) => (page ? state.refs.indexOf(page) + 1 : 0);
 const detailPages = () => [{ form: state.detail }, ...state.refs];
 const pageLabel = (page) => (page.label ? page.label() : page.form.rowLabel());
 
-/** 表 table を、列 col = value で絞り込んだ表（見えないところに置く Grid）を作る。page に grid・source・gridHost を入れる */
-async function filteredGrid(page, table, col, value, onSelect) {
+/** 表 table の Source（ラベル列と保護つき） */
+async function tableSourceFor(table, view) {
   const model = await readTable(table);
-  const view = { sorts: [], filters: [{ col, op: 'eq', value: String(value) }] };
   const source = new TableSource(state.dbName, model, view, await labelColumns(model));
   const prots = readProtections(model);
   source.protect = protectionChecker(source.model, prots);
   if (prots.some((x) => x.kind === 'sheet')) source.editable = false;
+  return source;
+}
+
+/** source を見えないところに置く Grid にして、page に grid・source・gridHost・labelColumn を入れる */
+async function hiddenGrid(page, source, onSelect, labelColumn) {
   page.source = source;
   page.gridHost = el('div.ref-grid', { hidden: true });
   page.grid = new Grid(page.gridHost, source, { onSelect, onError: (e) => toast(friendlyError(e.message), 'error'), onUndo: doUndo, onRedo: doRedo });
   await page.grid.reload({ keepSelection: false });
-  page.labelColumn = await labelColumnOf(db, state.dbName, table);
+  page.labelColumn = labelColumn;
   return page;
+}
+
+/** 表 table を、列 col = value で絞り込んだ表（見えないところに置く Grid）を作る */
+async function filteredGrid(page, table, col, value, onSelect) {
+  const source = await tableSourceFor(table, { sorts: [], filters: [{ col, op: 'eq', value: String(value) }] });
+  return hiddenGrid(page, source, onSelect, await labelColumnOf(db, state.dbName, table));
 }
 
 /** ページを重ねる（from より後ろのページは閉じる）。build(page) でページの中身を作る */
@@ -2916,13 +2921,19 @@ async function deleteRefRow(page) {
 async function refreshPages() {
   // シートの表も読み直す（Related の Add・削除はシートの表そのものの行のこともある）
   // カードの行を見分け方で追う：並びが変わったら新しい位置を選んで見せる。絞り込みで一覧から外れたら選択を外す（カードはその行を出し続ける）
-  const g = state.grid, row = state.detail?.row;
-  const moved = await g?.reload({ keep: row && g.source.identOf?.(row) });
+  const g = state.grid;
+  const moved = g && await reloadKeeping(g, state.detail);
   if (moved) g.ensureVisible();
   await state.gallery?.render();
   if (moved) state.gallery?.reveal();
-  for (const page of state.refs || []) { await page.grid.reload(); page.gallery?.render(); }
+  for (const page of state.refs || []) { await reloadKeeping(page.grid, page.form); page.gallery?.render(); }
   for (const page of detailPages()) page.form?.refreshRelated();
+}
+
+/** 表 g を読み直し、カード form が出している行を見分け方で選び直す（form.js の pick を参照）。選択を移したら true */
+function reloadKeeping(g, form) {
+  const row = form?.row;
+  return g.reload({ keep: row && g.source.identOf?.(row) });
 }
 
 /** 元に戻す・やり直すのあと：参照先・Related の表と、開いているページの Related を読み直す */
