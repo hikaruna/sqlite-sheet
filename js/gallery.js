@@ -60,10 +60,11 @@ export class GalleryView {
     const n = Math.min(g.rowCount, SAMPLE);
     const rows = n ? (await g.rowsBetween(0, n - 1)).filter(Boolean) : [];
     const isBlobCol = (col) => /BLOB/i.test(col.type || '');
-    let thumb = cols.findIndex((col, c) => rows.some((row, r) => g.hasPreview(row.values[c], r, row, c)));
+    // 表で隠している列は、カードにも出さない（題名のラベル列は除く）
+    let thumb = cols.findIndex((col, c) => !g.isHidden(c) && rows.some((row, r) => g.hasPreview(row.values[c], r, row, c)));
     // まだ行がなくても、BLOB の列があればサムネイルの枠を取っておく
-    if (thumb < 0 && !rows.length) thumb = cols.findIndex(isBlobCol);
-    const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !isBlobCol(cols[c]) && !cols[c].auto && !cols[c].agg && cols[c].name !== this.hooks.hideColumn);
+    if (thumb < 0 && !rows.length) thumb = cols.findIndex((col, c) => !g.isHidden(c) && isBlobCol(col));
+    const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !g.isHidden(c) && !isBlobCol(cols[c]) && !cols[c].auto && !cols[c].agg && cols[c].name !== this.hooks.hideColumn);
     // 題名はシートのラベル列（自動の選び方も含めてラベル列に任せる。外部キーなら参照先のラベルが出る）
     const title = cols.findIndex((col) => col.name === this.hooks.labelColumn);
     return { thumb, title, sub: usable.filter((c) => c !== title).slice(0, SUB) };

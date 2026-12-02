@@ -317,6 +317,18 @@ body.at-home .viewbar { display: none; }
 .gh-more:empty { display: none; }
 .gh-more > * { flex: none; margin-left: 4px; }
 .gh-cell:hover { background: var(--surface-3); }
+/* 集計行：見出しのすぐ下に固定する。見た目は行の集計の列（.gc.frozen）に合わせる。高さは grid.js の SH と同じ */
+.grid-sum {
+  position: sticky; top: 34px; z-index: 3; display: flex; height: 30px;
+  background: var(--surface-2); border-bottom: 1px solid var(--line-strong); color: var(--text-2);
+}
+.gs-corner { position: sticky; left: 0; z-index: 2; flex: none; height: 100%; background: var(--surface-2); border-right: 1px solid var(--line-strong); }
+.gs-cell {
+  flex: none; height: 100%; padding: 0 8px; line-height: 29px; border-right: 1px solid var(--line);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.gs-cell.num { text-align: right; }
+.gs-cell.frozen { position: sticky; z-index: 2; background: var(--surface-2); border-right: 1px solid var(--line-strong); }
 .gh-name { text-overflow: ellipsis; white-space: nowrap; }
 .gh-spacer { flex: 1; }
 .gh-badge {
@@ -684,6 +696,13 @@ body.at-home .viewbar { display: none; }
 label.agg-title { margin-bottom: 6px; }
 .agg-row { display: flex; gap: 8px; }
 .agg-row select { flex: 1; min-width: 0; }
+/* 列の表示と集計：左に表示のチェックと列名、右に集計の種類 */
+.cols-pop { width: 340px; }
+.cols-list { display: grid; gap: 4px; max-height: 60vh; overflow: auto; }
+.cols-row { display: grid; grid-template-columns: 1fr 140px; align-items: center; gap: 8px; }
+.cols-head { color: var(--text-3); font-size: 11px; font-weight: 600; }
+.cols-row label.chk { min-width: 0; }
+.cols-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sort-add { width: auto; max-width: 60%; }
 .fk-list { max-height: 280px; overflow: auto; display: grid; margin: 0 -6px; }
 .fk-item { display: flex; gap: 10px; align-items: baseline; padding: 6px 10px; border: 0; border-radius: 6px; background: none; text-align: left; }
@@ -984,6 +1003,8 @@ body.dropping::after {
   .popover.as-sheet .ask, .popover.as-sheet .filter-form, .popover.as-sheet .add-col,
   .popover.as-sheet .sort-pop,
   .popover.as-sheet .fk-picker, .popover.as-sheet .prot-panel { width: auto; max-width: none; }
+  /* 入力欄の文字が 16px になるので、集計の種類の欄を広げる */
+  .popover.as-sheet .cols-row { grid-template-columns: 1fr 190px; }
   .palette-pop.as-sheet { width: 100%; }
   .modal { width: calc(100vw - 16px); padding: 18px 16px 14px; }
   /* 設計パネル・SQL コンソールは全画面 */

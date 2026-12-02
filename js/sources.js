@@ -235,6 +235,29 @@ function aggExpr(agg, colExpr) {
   return agg?.col ? `${fn}(${colExpr(agg.col)})` : 'count(*)';
 }
 
+/** 集計行の「値ごとの件数」で出す値の数の上限（多い順） */
+const SUMMARY_VALUES_MAX = 20;
+
+/**
+ * 集計行の値（絞り込んだ後の全部の行で数える）。specs は [{ col, kind }]（kind は grid.js の SUMMARY_KINDS）。
+ * run は SQL を流す関数、f は from() の結果、x(列名) は列の SQL 式、label(列名) は参照先のラベルの SQL 式か null。
+ * 返り値 { total: 行数, by: { 列名: 値 } }。count・fill は空でない値の数、values は [{ v, label, n }]（多い順）
+ */
+async function summarize(run, f, specs, x, label = () => null) {
+  const scalar = specs.filter((s) => s.kind !== 'values');
+  const exprs = scalar.map((s) => (s.kind === 'count' || s.kind === 'fill'
+    ? `, count(CASE WHEN ${x(s.col)} IS NOT NULL AND ${x(s.col)} <> '' THEN 1 END)`
+    : `, ${s.kind}(${x(s.col)})`));
+  const r = await run(`SELECT count(*)${exprs.join('')}${f.sql}`, f.bind);
+  const by = Object.fromEntries(scalar.map((s, i) => [s.col, r.rows[0][i + 1]]));
+  for (const s of specs.filter((s) => s.kind === 'values')) {
+    const rows = (await run(`SELECT v, max(l), count(*) FROM (SELECT ${x(s.col)} AS v, ${label(s.col) || 'NULL'} AS l${f.sql}) `
+      + `WHERE v IS NOT NULL AND v <> '' GROUP BY v ORDER BY 3 DESC, v LIMIT ${SUMMARY_VALUES_MAX}`, f.bind)).rows;
+    by[s.col] = rows.map(([v, l, n]) => ({ v, label: l, n: Number(n) }));
+  }
+  return { total: Number(r.rows[0][0]), by };
+}
+
 /** 列の並べ替え状態 { dir, rank, total } か null */
 function sortInfo(sorts, name) {
   const i = (sorts || []).findIndex((s) => s.col === name);
@@ -307,14 +330,17 @@ export class TableSource {
 
   keyCols() { return this.hasRowid ? ['_rowid_'] : this.model.pk; }
 
+  /** 外部キーの列の、参照先の行のラベルを引く SQL 式（ラベルが無ければ null） */
+  labelSql(c) {
+    const lx = c?.fk && this.labelCols.get(c.name);
+    if (!lx) return null;
+    const on = c.fk.cols.map((name, j) => `__l0.${q(c.fk.refCols[j])} = ${this.t}.${q(name)}`).join(' AND ');
+    return `(SELECT ${lx} FROM ${q(c.fk.table)} AS __l0 WHERE ${on} LIMIT 1)`;
+  }
+
   selectList() {
     const cols = this.model.columns.map((c) => `${this.t}.${q(c.name)}`);
-    const labels = this.columns.map((c, i) => {
-      const lx = c.fk && this.labelCols.get(c.name);
-      if (!lx) return null;
-      const on = c.fk.cols.map((name, j) => `__l0.${q(c.fk.refCols[j])} = ${this.t}.${q(name)}`).join(' AND ');
-      return `(SELECT ${lx} FROM ${q(c.fk.table)} AS __l0 WHERE ${on} LIMIT 1) AS __l${i}`;
-    });
+    const labels = this.columns.map((c, i) => { const l = this.labelSql(c); return l && `${l} AS __l${i}`; });
     this.labelIdx = labels.map((l) => !!l);
     const key = this.hasRowid ? [`${this.t}._rowid_`] : [];
     return [...key, ...cols, ...labels.filter(Boolean)].join(', ');
@@ -358,6 +384,12 @@ export class TableSource {
     const f = this.from();
     const r = await db.query(`SELECT count(*)${f.sql}`, f.bind);
     return Number(r.rows[0][0]);
+  }
+
+  /** 集計行の値（summarize） */
+  summary(specs) {
+    const byName = (n) => this.columns.find((c) => c.name === n);
+    return summarize((sql, bind) => db.query(sql, bind), this.from(), specs, (n) => `${this.t}.${q(n)}`, (n) => this.labelSql(byName(n)));
   }
 
   /** グループ（キーの組み合わせ）ごとの行数（絞り込みのあと）。[[...キーの値, 行数]]。並びは表のグループの順 */
@@ -692,6 +724,9 @@ export class QuerySource {
     const r = await db.readQuery(`SELECT count(*)${f.sql}`, f.bind);
     return Number(r.rows[0][0]);
   }
+
+  /** 集計行の値（summarize） */
+  summary(specs) { return summarize((sql, bind) => db.readQuery(sql, bind), this.from(), specs, q); }
 
   async groupStats(cols) {
     const f = this.from();

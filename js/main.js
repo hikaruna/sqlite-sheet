@@ -3,7 +3,7 @@ import { t as tr, lang, LANGS, setLang, locale } from './i18n.js';
 import { db, q } from './db-client.js';
 import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
-import { Grid, CELL_FORMATS, NULL_LABEL } from './grid.js';
+import { Grid, CELL_FORMATS, NULL_LABEL, summaryKinds } from './grid.js';
 import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
@@ -2467,6 +2467,8 @@ async function renameSchema({ fromTable, toTable, cols }) {
     const ren = (c) => cols.find(([a]) => a === c)?.[1] ?? c;
     view.sorts.forEach((s) => { s.col = ren(s.col); });
     view.filters.forEach((f) => { f.col = ren(f.col); });
+    view.hidden = (view.hidden || []).map(ren);
+    view.summary = Object.fromEntries(Object.entries(view.summary || {}).map(([c, k]) => [ren(c), k]));
     mapGroupCols(view, ren);
     saveView(toKey);
   }
@@ -3171,7 +3173,8 @@ function viewBar() {
       btn('vb-mode', 'table', tr('表・カードの切り替え'), modeMenu, el('span.vb-caret', '▾')),
       btn('vb-sort', 'sort', tr('並べ替え'), viewSortMenu, count('vb-sort')),
       btn('vb-filter', 'filter', tr('絞り込み'), filterMenu, count('vb-filter')),
-      btn('vb-group', 'group', tr('グループ'), groupMenu)),
+      btn('vb-group', 'group', tr('グループ'), groupMenu),
+      btn('vb-cols', 'columns', tr('列の表示と集計'), columnsMenu)),
     el('span.grow'),
     el('button#panel-btn.tb-btn', { title: tr('設計'), 'aria-label': tr('設計'), on: { click: () => togglePanel() } }, icon('design')));
 }
@@ -3210,12 +3213,13 @@ function updateModeBtns() {
   const mode = $('vb-mode');
   mode.disabled = !has;
   mode.firstChild.replaceWith(icon(state.gallery ? 'gallery' : 'table'));
-  for (const id of ['vb-sort', 'vb-filter', 'vb-group']) $(id).disabled = !cols;
+  for (const id of ['vb-sort', 'vb-filter', 'vb-group', 'vb-cols']) $(id).disabled = !cols;
   const v = state.key ? viewOf(state.key) : { sorts: [], filters: [] };
   // 集計の値での並べ替え・絞り込みも数える（グループにしているときだけ効く）
   const g = !!v.groups?.length, a = showsAgg(v), nSort = visibleSorts(v).length + (a && v.aggSort ? 1 : 0), nFilter = v.filters.length + (a && v.aggFilter ? 1 : 0);
   $('vb-toggle').classList.toggle('has-view', cols && nSort + nFilter > 0);
   $('vb-group').classList.toggle('on', cols && g);
+  $('vb-cols').classList.toggle('on', cols && (!!v.hidden?.length || Object.keys(v.summary || {}).length > 0));
   for (const [id, n] of [['vb-sort', nSort], ['vb-filter', nFilter]]) {
     $(id).classList.toggle('on', cols && n > 0);
     const c = $(`${id}-n`);
@@ -3333,16 +3337,27 @@ function filterMenu(anchor) {
  * グループ：キーの列（上ほど左の列）と行の集計を選ぶ。キーの列を先頭に動かし、キーの組み合わせが同じ行のセルを結合して見せる。
  * 行の集計は行番号の右の欄に出す（既定は行数）。キーを足すとき、並べ替えに同じ列があればその向きを写す
  */
+/** グループのキーに列を足す。向きは、その列で並べ替えていればその向き */
+function addGroupKey(v, col) {
+  v.groups ??= [];
+  v.agg ??= { fn: 'count', col: null };
+  v.groups.push({ col, dir: v.sorts.find((s) => s.col === col)?.dir ?? 'asc' });
+}
+
+/** キーが無くなったら、集計の値での並べ替え・絞り込みも外す（集計の列が無くなるので。幅は残す） */
+function dropAggIfNoGroups(v) {
+  if (!v.groups?.length) { v.aggSort = null; v.aggFilter = null; v.groupOrder = null; }
+}
+
 function groupMenu(anchor) {
   const v = viewOf(state.key);
   v.groups ??= [];
   v.agg ??= { fn: 'count', col: null };
-  // キーが無くなったら、集計の値での並べ替え・絞り込みも外す（集計の列が無くなるので。幅は残す）
-  const apply = () => { if (!v.groups.length) { v.aggSort = null; v.aggFilter = null; v.groupOrder = null; } return reloadSheet().then(() => groupMenu($('vb-group'))); };
+  const apply = () => { dropAggIfNoGroups(v); return reloadSheet().then(() => groupMenu($('vb-group'))); };
   const cols = dataCols().filter((c) => !/BLOB/i.test(c.type || ''));
   const list = el('div.sort-list');
   list.replaceChildren(...v.groups.map((_, i) => orderRow(list, v.groups, i, { apply, onOrder: (order) => { v.groups = order; apply(); }, removeTitle: tr('このキーを外す'), noDir: true })));
-  const add = el('select.input.sort-add', { 'aria-label': tr('列を追加'), on: { change: () => { v.groups.push({ col: add.value, dir: v.sorts.find((s) => s.col === add.value)?.dir ?? 'asc' }); apply(); } } });
+  const add = el('select.input.sort-add', { 'aria-label': tr('列を追加'), on: { change: () => { addGroupKey(v, add.value); apply(); } } });
   fillAddSelect(add, cols.filter((c) => !isGroupKey(v, c.name)));
   const clear = el('button.btn.danger-text', { type: 'button', hidden: !v.groups.length, on: { click: () => { v.groups = []; apply(); } } }, tr('すべて解除'));
   // 行の集計：関数と対象（＊ は行数なので count のときだけ。count 以外に変えたら、対象は数の列を先に選ぶ）
@@ -3364,15 +3379,62 @@ function groupMenu(anchor) {
     el('label.chk.agg-title', show, tr('行の集計を出す')), el('div.agg-row', fn, target)));
 }
 
-// 並べ替え・絞り込み・グループは、変えるたびに元に戻すに積む（シートを描くたびに今の形を覚え、読み込み直すときに比べる）
-const VIEW_UNDO_KEYS = ['sorts', 'filters', 'groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder'];
+/**
+ * 列の表示と集計行：列ごとに、表に出すかと、集計行（見出しのすぐ下の行）に出す集計を選ぶ。選ぶたびに描き直す。
+ * 見えている列を全部は隠せない。隠した列の集計は覚えておき、出し直すと戻る
+ */
+function columnsMenu(anchor) {
+  const v = viewOf(state.key), hidden = v.hidden || [], summary = v.summary || {};
+  const reopen = () => columnsMenu($('vb-cols'));
+  const apply = () => reloadSheet().then(reopen);
+  const rows = dataCols().map((c) => {
+    const isHidden = hidden.includes(c.name);
+    const shown = el('input', { type: 'checkbox', checked: !isHidden, disabled: !isHidden && !canHide([c.name]), on: { change: () => {
+      if (shown.checked) { v.hidden = hidden.filter((n) => n !== c.name); apply(); } else hideColumns([c.name]).then(reopen);
+    } } });
+    const kind = el('select.input', { 'aria-label': tr('「{0}」の集計', [c.name]), disabled: isHidden, on: { change: () => {
+      const { [c.name]: _, ...rest } = summary;
+      v.summary = kind.value ? { ...rest, [c.name]: kind.value } : rest;
+      apply();
+    } } },
+      el('option', { value: '' }, tr('なし')),
+      ...summaryKinds(c).map((k) => el('option', { value: k.id, selected: summary[c.name] === k.id }, tr(k.label))));
+    return el('div.cols-row', el('label.chk', shown, el('span.cols-name', c.name)), kind);
+  });
+  const reset = el('button.btn.danger-text', { type: 'button', hidden: !hidden.length && !Object.keys(summary).length, on: { click: () => { v.hidden = []; v.summary = {}; apply(); } } }, tr('既定に戻す'));
+  popover(anchor, el('div.sort-pop.cols-pop', { tabindex: -1, autofocus: true },
+    el('div.ask-title', tr('列の表示と集計')),
+    el('div.cols-row.cols-head', el('span', tr('表示する')), el('span', tr('集計行'))),
+    el('div.cols-list', ...rows),
+    el('div.ask-actions', el('span.grow'), reset)));
+}
+
+/** names の列を隠せるか（見えている列が1つも残らなくなるなら隠せない） */
+function canHide(names) {
+  const hidden = viewOf(state.key).hidden || [];
+  return dataCols().some((c) => !hidden.includes(c.name) && !names.includes(c.name));
+}
+
+/** names の列を隠す（列の表示と集計・列の見出しのメニューから） */
+async function hideColumns(names) {
+  const v = viewOf(state.key);
+  v.hidden = [...new Set([...(v.hidden || []), ...names])];
+  // 必須の列（NOT NULL で既定値なし）を隠すと、行を足すときに見えない列で止まるので知らせる
+  for (const c of dataCols()) if (names.includes(c.name) && c.required) toast(tr('「{0}」は行を足すときに値が要る列です。隠したままだと行を足せません', [c.name]));
+  await reloadSheet();
+}
+
+// 並べ替え・絞り込み・グループ・列の表示と集計は、変えるたびに元に戻すに積む（シートを描くたびに今の形を覚え、読み込み直すときに比べる）
+const VIEW_UNDO_KEYS = ['sorts', 'filters', 'groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder', 'hidden', 'summary'];
+const GROUP_UNDO_KEYS = ['groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder'];
 const viewSnap = (v) => JSON.stringify(VIEW_UNDO_KEYS.map((k) => v[k] ?? null));
 const viewSnaps = new Map();
 
 /** 並べ替え・絞り込み・グループの変更を、元に戻すに1回分として積む */
 function pushViewUndo(key, before, after) {
-  const b = JSON.parse(before), a = JSON.parse(after), diff = (i) => JSON.stringify(b[i]) !== JSON.stringify(a[i]);
-  const what = VIEW_UNDO_KEYS.some((_, i) => i >= 2 && diff(i)) ? tr('グループ') : diff(1) ? tr('絞り込み') : tr('並べ替え');
+  const b = JSON.parse(before), a = JSON.parse(after);
+  const diff = (k) => { const i = VIEW_UNDO_KEYS.indexOf(k); return JSON.stringify(b[i]) !== JSON.stringify(a[i]); };
+  const what = GROUP_UNDO_KEYS.some(diff) ? tr('グループ') : diff('filters') ? tr('絞り込み') : diff('sorts') ? tr('並べ替え') : tr('列の表示と集計');
   const apply = async (vals) => {
     const v = state.views.get(key);
     if (!v) return;
@@ -4148,6 +4210,8 @@ function headerMenu(c, anchor) {
     const names = cols.map((i) => state.source.columns[i]).filter((x) => !x.agg).map((x) => x.name);
     const items = [
       { header: tr('{0} 列', [cols.length]) },
+      { label: tr('{0} 列を隠す', [cols.length]), icon: '◌', disabled: !canHide(names), action: () => hideColumns(names) },
+      '-',
       ...formatItems(),
       '-', sizeItem('col', cols, anchor),
       ...cellSection('col'),
@@ -4164,6 +4228,9 @@ function headerMenu(c, anchor) {
     { label: tr('降順に並べ替え'), icon: '↓', action: () => pushSort(col.name, 'desc') },
     visibleSorts(viewOf(state.key)).some((s) => s.col === col.name) ? { label: tr('この列の並べ替えを解除'), icon: '⇅', action: () => removeSort(col.name) } : null,
     { label: tr('絞り込み…'), icon: '⏷', action: () => filterPopover(anchor instanceof Element ? anchor : $('sheet-head'), col.name) },
+    groupItem(col),
+    { label: tr('この列を隠す'), icon: '◌', disabled: !canHide([col.name]), action: () => hideColumns([col.name]) },
+    { label: tr('集計行…'), icon: 'Σ', action: () => columnsMenu($('vb-cols')) },
     '-',
     // 選んでいる範囲（列ごと選んだときは、その列の読み込み済みのセル）
     ...formatItems(),
@@ -4187,6 +4254,18 @@ function headerMenu(c, anchor) {
     items.push('-', { label: tr('列を削除…'), icon: '🗑', danger: true, disabled: state.model.columns.length <= 1, action: () => dropColumn(col.name) });
   }
   menu(anchor, [...items.filter(Boolean), ...linkItems()]);
+}
+
+/** 列メニューの「この列でグループ化」：グループのキーに足す（キーならキーから外す）。BLOB の列はキーにできない */
+function groupItem(col) {
+  if (/BLOB/i.test(col.type || '')) return null;
+  const v = viewOf(state.key);
+  if (isGroupKey(v, col.name)) return { label: tr('グループから外す'), icon: icon('group'), action: () => {
+    v.groups = v.groups.filter((x) => x.col !== col.name);
+    dropAggIfNoGroups(v);
+    reloadSheet();
+  } };
+  return { label: tr('この列でグループ化'), icon: icon('group'), action: () => { addGroupKey(v, col.name); reloadSheet(); } };
 }
 
 /** 行の集計の列の列メニュー：集計の値でのグループの並べ替え・絞り込み、幅、集計の設定 */

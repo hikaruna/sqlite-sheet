@@ -136,6 +136,8 @@ export class FormView {
     this.edits = new Map();
     this.fields = g.cols.map((col, c) => (show ? this.showField(col, c) : this.field(col, c)));
     this.fields.forEach((f, c) => this.wireField(f.box, c));
+    // 隠した列（シートの設定の hidden）は、詳細・追加・編集でも出さない
+    this.fields.forEach((f, c) => { if (g.isHidden(c)) f.box.hidden = true; });
     const total = g.rowCount;
     const canEdit = g.cols.some((col, c) => this.canEdit(c));
     const listed = this.r >= 0; // 一覧に出ている行か（‹ › は一覧の中で前後へ動く）
@@ -532,7 +534,7 @@ export class FormView {
   }
 
   focusNext(c) {
-    const next = this.fields.slice(c + 1).find((f) => f.input && !f.input.disabled);
+    const next = this.fields.slice(c + 1).find((f) => f.input && !f.input.disabled && !f.box.hidden);
     next?.input.focus();
   }
 
