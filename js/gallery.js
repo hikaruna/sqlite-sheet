@@ -209,7 +209,8 @@ export class GalleryView {
 
   async open(r) {
     const g = this.grid;
-    if (r !== g.cur.r && this.hooks.beforeMove && !(await this.hooks.beforeMove())) return;
+    // 何も選んでいないとき（カードが一覧に出ていない行を出しているとき）は、同じ位置の行でも移る
+    if ((r !== g.cur.r || g.none) && this.hooks.beforeMove && !(await this.hooks.beforeMove())) return;
     if (r === g.newRowIndex) g.openDraft();
     g.moveTo(r, g.rowCol);
     this.hooks.onOpen?.(r);
@@ -235,7 +236,7 @@ export class GalleryView {
     if (move) {
       e.preventDefault();
       const r = Math.max(0, Math.min(max, g.cur.r + move));
-      if (r !== g.cur.r && this.hooks.beforeMove && !(await this.hooks.beforeMove())) return;
+      if ((r !== g.cur.r || g.none) && this.hooks.beforeMove && !(await this.hooks.beforeMove())) return;
       g.moveTo(r, g.rowCol);
       this.reveal(r);
     } else if (e.key === 'Enter') { e.preventDefault(); this.open(g.cur.r); }

@@ -826,6 +826,7 @@ export default {
   "表": "Table",
   "前の行（Alt+←）": "Previous row (Alt+←)",
   "次の行（Alt+→）": "Next row (Alt+→)",
+  "絞り込みで一覧に出ていない行です": "This row is hidden by the filter",
   "{0} / {1}": "{0} / {1}",
   "行を追加": "Add row",
   "広げて表示": "Expand",

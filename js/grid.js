@@ -279,10 +279,15 @@ export class Grid {
     this.renderHeader();
   }
 
-  async reload({ keepSelection = true } = {}) {
+  /**
+   * keep：その行（identOf の見分け方）を選ぶ。並びが変わればその位置へ移し、絞り込みで一覧から外れたら何も選ばない。
+   * 選択を移したら true
+   */
+  async reload({ keepSelection = true, keep = null } = {}) {
     const token = (this.reloadToken = (this.reloadToken || 0) + 1);
     const count = await this.source.count();
     const groups = await this.loadGroupStats();
+    const at = keep && this.source.rowIndexOf ? await this.source.rowIndexOf(keep) : undefined; // 一覧から外れたら null
     if (token !== this.reloadToken) return; // 後から始まった再読み込みを優先
     this.groupStats = groups;
     // 保存してある行の高さが、今の並べ替え・絞り込みで何行目にあるか
@@ -292,12 +297,16 @@ export class Grid {
     this.loading.clear();
     this.rowCount = count;
     if (!keepSelection) { this.cur = { r: 0, c: 0 }; this.ext = { ...this.cur }; }
+    const moved = at != null && (at !== this.cur.r || this.none);
+    if (moved) { this.cur = { r: at, c: this.cur.c }; this.ext = { ...this.cur }; this.none = false; }
+    if (at === null) this.none = true;
     this.clampCursor();
     this.autoHeights = new Map(); // 読み込み直すので、折り返しの高さも測り直す
     this.setHeightMap(heightMap);
     this.renderHeader();
     this.render();
     this.emitSelect();
+    return moved;
   }
 
   focus() { this.sink.focus({ preventScroll: true }); }
@@ -1608,15 +1617,35 @@ export class Grid {
   }
 
   canEdit(r, c) {
-    if (!this.source.editable) return false;
-    if (r !== this.newRowIndex && !this.canUpdate) return false;
+    if (r !== this.newRowIndex) return this.canEditRow(this.rowAt(r), c);
     const col = this.cols[c];
-    if (!col || col.readonly) return false;
-    if (r !== this.newRowIndex && !this.rowAt(r)) return false;
-    if (r !== this.newRowIndex && this.isGroupCol(c) && !this.source.renameGroup) return false; // 結合したセルをまとめて書き換えられるのは表だけ
-    if (this.protAt(r, c).length) return false;
-    if (r === this.newRowIndex && !this.draft) return false; // 「＋」の上：行を作るまでは入力できない
-    return true;
+    // 「＋」の上：行を作るまでは入力できない
+    return !!(this.source.editable && col && !col.readonly && this.draft && !this.protAt(r, c).length);
+  }
+
+  /** 既にある行 row のセルを書き換えられるか（一覧に出ていない行でもよい） */
+  canEditRow(row, c) {
+    const col = this.cols[c];
+    if (!row || !this.source.editable || !this.canUpdate || !col || col.readonly) return false;
+    if (this.isGroupCol(c) && !this.source.renameGroup) return false; // 結合したセルをまとめて書き換えられるのは表だけ
+    return !this.source.protect?.(row.values, c).length;
+  }
+
+  /** 行 row（一覧に出ていない行でもよい）のセルを書き換える。changes: [{c, value}]。書いた行の新しい姿を返す（失敗したら知らせて null） */
+  async writeRow(row, changes) {
+    const updates = changes.filter((ch) => !this.cols[ch.c]?.readonly).map((ch) => ({ row: 0, col: ch.c, value: ch.value, rowObj: row }));
+    try {
+      const res = await this.source.write(updates, []);
+      return res?.[0]?.rowObj ?? row; // ビューは書いた行を見つけ直せないので、読み直すまで元の姿
+    } catch (err) {
+      this.hooks.onError?.(err);
+      return null;
+    }
+  }
+
+  /** 行 row を DB から読み直す（一覧に出ていない行でも）。見分け方のない表（ビューなど）や、消えていれば null */
+  async refetchRow(row) {
+    return this.source.identOf ? this.source.fetchByKey(this.source.identOf(row)) : null;
   }
 
   /** 入力なしでも記録として成り立つ表（必須の列がない）か */
