@@ -58,6 +58,12 @@ export class FormView {
 
   get dirtyAny() { return this.edits.size > 0; }
 
+  /** 出す行を row にする（一覧に出ていなくても）。読み込み途中の pick は捨てる */
+  hold(row) {
+    this.pickToken = (this.pickToken || 0) + 1;
+    this.row = row; this.r = -1; this.isNew = false;
+  }
+
   /** 出している行のセルを書き換えられるか */
   canEdit(c) { return this.row ? this.grid.canEditRow(this.row, c) : this.grid.canEdit(this.r, c); }
 
@@ -562,16 +568,18 @@ export class FormView {
       return true;
     }
     const before = g.rowCount;
-    const ok = await g.flushDraft();
-    if (!ok) { this.built = null; await this.render(); return false; }
+    const key = await g.flushDraft();
+    if (!key) { this.built = null; await this.render(); return false; }
     // Related の「Add」：保存したら元のページへ戻る
     if (this.hooks.onSavedNew) { await this.hooks.onSavedNew(); return true; }
-    this.hooks.onChanged?.();
-    if (!stay) {
-      // 並べ替えがなければ追加した行は末尾。並べ替え中は末尾とは限らないので、末尾の行を見せる
-      g.moveTo(Math.max(0, Math.min(g.rowCount - 1, before)), g.rowCol);
-      await this.render();
-    }
+    if (stay) { this.hooks.onChanged?.(); return true; }
+    // 追加した行を出す。読み直し（onChanged）で一覧でもその行を選ぶ（絞り込みで出なければ選ばない）。
+    // キーがわからなければ（ビュー）末尾の行
+    const row = key !== true && (await g.fetchRow(key));
+    if (row) this.hold(row);
+    else g.moveTo(Math.max(0, Math.min(g.rowCount - 1, before)), g.rowCol);
+    await this.hooks.onChanged?.();
+    await this.render();
     return true;
   }
 

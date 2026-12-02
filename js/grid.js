@@ -146,7 +146,7 @@ export class Grid {
     this.render(); this.emitSelect();
   }
 
-  /** 下書きの行を1回の INSERT で保存する。成功（または下書きなし）なら true */
+  /** 下書きの行を1回の INSERT で保存する。成功したら追加した行のキー（わからない・下書きなしなら true）、失敗なら false */
   flushDraft() {
     if (!this.hasDraft) { this.draft = null; return Promise.resolve(true); }
     if (this.flushing) return this.flushing;
@@ -154,7 +154,7 @@ export class Grid {
     const draftRow = this.newRowIndex;
     this.flushing = (async () => {
       try {
-        await this.source.insert([values.map(draftToValue)]);
+        const [key] = (await this.source.insert([values.map(draftToValue)])) ?? [];
         this.draft = null;
         const onNew = this.cur.r === draftRow;
         const editingNew = this.editing && this.editing.r === draftRow;
@@ -163,7 +163,7 @@ export class Grid {
         if (onNew) { this.cur = { r: this.newRowIndex, c: this.cur.c }; this.ext = { ...this.cur }; this.openDraft(); }
         if (editingNew) this.editing.r = this.newRowIndex;
         this.ensureVisible(); this.render(); this.emitSelect();
-        return true;
+        return key ?? true;
       } catch (err) {
         this.hooks.onError?.(err);
         this.draft ??= { values, errors: {} };
@@ -1645,8 +1645,11 @@ export class Grid {
 
   /** 行 row を DB から読み直す（一覧に出ていない行でも）。見分け方のない表（ビューなど）や、消えていれば null */
   async refetchRow(row) {
-    return this.source.identOf ? this.source.fetchByKey(this.source.identOf(row)) : null;
+    return this.source.identOf ? this.fetchRow(this.source.identOf(row)) : null;
   }
+
+  /** キー（または identOf の見分け方）の行を DB から読む（一覧に出ていない行でも）。なければ null */
+  async fetchRow(key) { return this.source.fetchByKey ? this.source.fetchByKey(key) : null; }
 
   /** 入力なしでも記録として成り立つ表（必須の列がない）か */
   get canInsertEmpty() { return this.canInsert && !this.cols.some((c) => c.required); }
@@ -1663,13 +1666,14 @@ export class Grid {
     };
     if (!this.canInsertEmpty) return toDraft();
     try {
-      await this.source.insert([new Array(this.cols.length).fill(undefined)]);
+      const [key] = (await this.source.insert([new Array(this.cols.length).fill(undefined)])) ?? [];
+      // 追加した行の位置（キーで探す）。わからない・絞り込みで出ないときは末尾
+      const at = key && this.source.rowIndexOf ? await this.source.rowIndexOf(key) : null;
       await this.reload();
       // 自動採番・生成列を飛ばして、最初に入力しそうな列へ
       let c = this.cols.findIndex((col) => !col.readonly && !col.auto);
       if (c < 0) c = 0;
-      // 並べ替えがなければ追加した行は末尾（rowid 順）。並べ替え中は末尾に来るとは限らない
-      this.moveTo(this.rowCount - 1, c);
+      this.moveTo(at ?? this.rowCount - 1, c);
     } catch (err) {
       // 既定値だけでは制約（外部キー・CHECK など）を満たせない。下書きの行を開いて値を入れてもらう
       this.hooks.onError?.(err);
