@@ -2725,9 +2725,8 @@ async function openDetail({ focus = true } = {}) {
       labelColumn: sheetLabel().col,
       sheetName: state.key?.slice(2) ?? '',
       deleteRow: state.key?.[0] === 't' || state.source?.ops?.delete ? async () => {
-        g.moveTo(g.cur.r, g.rowCol);
-        // 消したらカードを閉じて一覧に戻る（次の行を出すと、続けて消したと気づきにくい）
-        if (await deleteSelectedRows()) toggleDetail(false);
+        // カードの行を消す。消したらカードを閉じて一覧に戻る（次の行を出すと、続けて消したと気づきにくい）
+        if (await deleteRows([state.detail.row])) toggleDetail(false);
       } : null,
       onClose: () => toggleDetail(false),
       // シートの行を移る前に、参照先のページの未保存も確かめる。移ったら参照先は閉じる
@@ -2892,7 +2891,7 @@ async function openRelatedList(from, rel, value) {
 
 /** 参照先・Related の行を削除し、そのページを閉じる */
 async function deleteRefRow(page) {
-  const row = page.grid.rowAt(page.grid.cur.r);
+  const row = page.form.row;
   if (!row) return;
   try {
     await page.source.deleteRows([row]);
@@ -2906,8 +2905,12 @@ async function deleteRefRow(page) {
 /** 書き込んだあと：参照先・Related の表を読み直し、開いているページの Related を描き直す */
 async function refreshPages() {
   // シートの表も読み直す（Related の Add・削除はシートの表そのものの行のこともある）
-  await state.grid?.reload();
-  state.gallery?.render();
+  // カードの行を見分け方で追う：並びが変わったら新しい位置を選んで見せる。絞り込みで一覧から外れたら選択を外す（カードはその行を出し続ける）
+  const g = state.grid, row = state.detail?.row;
+  const moved = await g?.reload({ keep: row && g.source.identOf?.(row) });
+  if (moved) g.ensureVisible();
+  await state.gallery?.render();
+  if (moved) state.gallery?.reveal();
   for (const page of state.refs || []) { await page.grid.reload(); page.gallery?.render(); }
   for (const page of detailPages()) page.form?.refreshRelated();
 }
@@ -2976,10 +2979,7 @@ function relCell(row, c) {
 async function renderRelated(form, box, i) {
   box._cleanup?.();
   const token = (box._token = (box._token || 0) + 1);
-  const g = form.grid, r = form.r, model = g.source.model;
-  // 読み直した直後は行がまだ読み込まれていないことがあるので、読んでから
-  const row = g.rowAt(r) ?? (await g.rowsBetween(r, r))?.[0];
-  if (box._token !== token) return;
+  const g = form.grid, row = form.row, model = g.source.model;
   if (!row || !model) { box.replaceChildren(); return; }
   let rels;
   try { rels = await relationsTo(model.name); } catch { rels = []; }
@@ -4645,11 +4645,16 @@ async function deleteSelectedRows() {
   const { r0, r1 } = g.range();
   const last = Math.min(r1, g.rowCount - 1);
   if (last < r0) return;
-  const rows = await g.rowsBetween(r0, last);
+  return deleteRows((await g.rowsBetween(r0, last)).filter(Boolean));
+}
+
+/** 行を削除して表を読み直し、選んでいた位置の行を選ぶ（何も選んでいなければ選ばないまま） */
+async function deleteRows(rows) {
+  const g = state.grid, { r0 } = g.range();
   try {
-    await state.source.deleteRows(rows.filter(Boolean));
+    await state.source.deleteRows(rows);
     await g.reload();
-    g.moveTo(r0, g.cur.c);
+    if (!g.none) g.moveTo(r0, g.cur.c);
     toast(tr('{0} 行を削除しました（{1}Z で元に戻せます）', [rows.length, MOD]));
     return true;
   } catch (e) { toast(friendlyError(e.message), 'error'); return false; }
@@ -4663,6 +4668,7 @@ function blobActions(r, c, ctx = sheetCtx()) {
   const v = d ? d.shownValue(c) : g.rowAt(r)?.values[c];
   return {
     v,
+    editable: d ? d.canEdit(c) : g.canEdit(r, c),
     load: d ? async () => { const f = await pickFile(''); if (f) d.stage(c, new Uint8Array(await f.arrayBuffer())); } : () => loadFileInto(r, c, g),
     download: () => { const k = sniff(v); download(v, `${ctx.source.columns[c].name}.${k.ext}`, k.mime); },
     clear: d ? () => d.stage(c, null) : () => g.write([{ r, c, value: null }]),
@@ -4695,7 +4701,7 @@ function viewBlob(r, c, ctx = sheetCtx()) {
   const v = a.v;
   if (!(v instanceof Uint8Array)) return;
   const k = sniff(v);
-  const editable = g.canEdit(r, c);
+  const editable = a.editable;
   const meta = el('span.muted', `${v.length ? k.label : 'BLOB'} · ${fmtBytes(v.length)}`);
   let url;
   const body = el('div.blob-view-body');

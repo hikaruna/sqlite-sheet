@@ -1,6 +1,7 @@
 // カード：シートの1行を1枚のカードにして、列を縦に並べて見る・直す（右側のパネルに入れる）
-// 表（Grid）を裏で使う。行の読み込み・書き込み・元に戻す・保護・下書きの行は Grid のものをそのまま使い、
-// カードは grid.cur.r の行を見せるだけ。表・カードの一覧で選んだ行がそのまま出る
+// 表（Grid）を裏で使う。行の読み込み・書き込み・元に戻す・保護・下書きの行は Grid のものをそのまま使う。
+// カードは出している行（row）を自分で持つ。表・カードの一覧で選んだ行を受け取り、一覧の何行目かには頼らない。
+// 一覧で何も選んでいないとき（保存した行が絞り込みで一覧から外れたとき）は、持っている行を見分け方で読み直して出し続ける
 // 既にある行は、まず読むだけ（show）で見せ、「編集」で入力欄（edit）にする。新しい行ははじめから edit
 // 直した値はカードの中だけで持ち（edits）、「保存」でまとめて1回で書く。保存せずに離れるときは聞く
 import { t as tr } from './i18n.js';
@@ -31,6 +32,9 @@ export class FormView {
     this.grid = grid;
     this.hooks = hooks;
     this.urls = [];
+    this.row = null;   // 出している行（新しい行の下書きは null）
+    this.r = -1;       // その行が一覧の何行目か（一覧に出ていなければ -1、新しい行は grid.newRowIndex）
+    this.isNew = false;
     this.built = null; // 今の欄を作った行 { r, id }
     this.fields = [];  // 列ごとの { input, box, note }
     this.mode = 'show';  // 'show'（読むだけ）か 'edit'（入力欄）。modeId の行についての状態
@@ -46,15 +50,16 @@ export class FormView {
     this.root.remove();
   }
 
-  /** Related のカードを描き直す（show のときだけ） */
-  refreshRelated() {
+  /** Related のカードを描き直す（show のときだけ）。出す行を決めている途中なら、決まってから */
+  async refreshRelated() {
+    await this.rendering;
     if (this.relatedBox && this.mode === 'show' && !this.isNew) this.hooks.renderRelated(this, this.relatedBox);
   }
 
-  get r() { return this.grid.cur.r; }
-  get isNew() { return this.r === this.grid.newRowIndex; }
-
   get dirtyAny() { return this.edits.size > 0; }
+
+  /** 出している行のセルを書き換えられるか */
+  canEdit(c) { return this.row ? this.grid.canEditRow(this.row, c) : this.grid.canEdit(this.r, c); }
 
   /** カードに見せる値：保存していない値があればそれ */
   shownValue(c) {
@@ -68,24 +73,43 @@ export class FormView {
   /** 表示中の行の値。新しい行は下書き（フォームの文字列）、それ以外は読み込んだ値 */
   valueAt(c) {
     if (this.isNew) return this.grid.draft?.values[c];
-    return this.grid.rowAt(this.r)?.values[c];
+    return this.row?.values[c];
   }
 
-  /** 表の選択が変わった・書き込みが終わったときに呼ぶ。同じ行なら値だけ入れ替え、入力中の欄は触らない */
-  async render() {
-    const g = this.grid;
-    // 行が1つもなく追加もできないとき
-    if (!g.rowCount && !g.canInsert) { this.built = null; this.root.replaceChildren(el('div.form-empty.muted', tr('行がありません'))); return; }
-    // 行がなければ新しい行の下書きを開く
-    if (!g.rowCount && !this.isNew) { g.cur = { r: g.newRowIndex, c: 0 }; g.ext = { ...g.cur }; }
-    if (this.isNew) g.openDraft();
-    else if (!g.rowAt(this.r)) {
-      const r = this.r;
-      await g.rowsBetween(r, r);
-      if (this.r !== r || this.grid !== g) return; // 読み込む間に移った
+  /** 表の選択が変わった・書き込みが終わったときに呼ぶ。出す行を決めて描く */
+  render() {
+    return (this.rendering = this.pick().then((ok) => ok && this.draw()));
+  }
+
+  /**
+   * 出す行を決める。一覧で選んでいる行（行がなければ新しい行の下書き）。
+   * 何も選んでいなければ、持っている行を読み直す（絞り込みで一覧から外れた行も出し続ける）。決まったら true
+   */
+  async pick() {
+    const g = this.grid, token = (this.pickToken = (this.pickToken || 0) + 1);
+    if (g.none && this.row) {
+      const row = await g.refetchRow(this.row);
+      if (token !== this.pickToken) return false;
+      if (row) { this.row = row; this.r = -1; this.isNew = false; return true; }
     }
-    const row = this.isNew ? null : g.rowAt(this.r);
-    const id = this.isNew ? 'new' : JSON.stringify(row?.key ?? null);
+    // 行が1つもなければ新しい行の下書きを開く。追加もできなければ、出す行はない
+    if (!g.rowCount) {
+      if (!g.canInsert) { this.row = null; this.r = -1; this.isNew = false; return true; }
+      g.cur = { r: g.newRowIndex, c: 0 }; g.ext = { ...g.cur };
+    }
+    const r = g.cur.r;
+    this.isNew = r === g.newRowIndex;
+    if (this.isNew) { g.openDraft(); this.row = null; this.r = r; return true; }
+    const row = g.rowAt(r) ?? (await g.rowsBetween(r, r))?.[0];
+    if (token !== this.pickToken) return false; // 読み込む間に移った
+    this.row = row ?? null; this.r = r;
+    return true;
+  }
+
+  /** 決めた行を描く。同じ行なら値だけ入れ替え、入力中の欄は触らない */
+  draw() {
+    if (!this.row && !this.isNew) { this.built = null; this.root.replaceChildren(el('div.form-empty.muted', tr('行がありません'))); return; }
+    const id = this.isNew ? 'new' : JSON.stringify(this.row.key ?? null);
     // 別の行を開いたら show から（新しい行は edit）
     if (this.modeId !== id) {
       const moved = this.modeId != null;
@@ -106,14 +130,15 @@ export class FormView {
     this.fields = g.cols.map((col, c) => (show ? this.showField(col, c) : this.field(col, c)));
     this.fields.forEach((f, c) => this.wireField(f.box, c));
     const total = g.rowCount;
-    const canEdit = g.cols.some((col, c) => g.canEdit(this.r, c));
+    const canEdit = g.cols.some((col, c) => this.canEdit(c));
+    const listed = this.r >= 0; // 一覧に出ている行か（‹ › は一覧の中で前後へ動く）
     const expanded = !!this.hooks.expanded?.();
     // タイトル：行ラベル（広げた表示では「テーブル名 > 行ラベル」）
     this.titleEl = el('span.form-title');
     const close = el('button.btn.sm.form-close', { title: tr('閉じる（Esc）'), 'aria-label': tr('閉じる'), on: { click: () => this.hooks.onClose?.() } },
       el('span.fc-pc', '✕'), el('span.fc-sp', icon('back')));
     // ‹ › は show だけ（スマホの show では出さない）
-    const steps = show && this.hooks.steps !== false ? [
+    const steps = show && listed && this.hooks.steps !== false ? [
       el('span.form-sep'),
       el('button.btn.sm.form-step', { title: tr('前の行（Alt+←）'), disabled: this.r <= 0, on: { click: () => this.go(this.r - 1) } }, '‹'),
       el('button.btn.sm.form-step', { title: tr('次の行（Alt+→）'), disabled: this.r >= total - 1, on: { click: () => this.go(this.r + 1) } }, '›'),
@@ -145,7 +170,8 @@ export class FormView {
     // show では、この行を外部キーで指している行（Related）を列の後ろに並べる
     this.relatedBox?._cleanup?.();
     this.relatedBox = show && this.hooks.renderRelated ? el('div.form-related') : null;
-    const body = el('div.form-body', el('div.form-fields', this.fields.map((f) => f.box)), this.relatedBox);
+    const held = listed || this.isNew ? null : el('div.form-held', tr('絞り込みで一覧に出ていない行です'));
+    const body = el('div.form-body', el('div.form-fields', held, this.fields.map((f) => f.box)), this.relatedBox);
     this.root.replaceChildren(el('div.form-card', { class: show ? 'form-show' : '' }, nav, body), ...(fab ? [fab] : []));
     this.refreshRelated();
     this.refresh();
@@ -158,7 +184,7 @@ export class FormView {
   /** 行ラベル（シートのラベル列の値。外部キーなら参照先の名前）。新しい行は「新しい行」 */
   rowLabel() {
     if (this.isNew) return tr('新しい行');
-    const g = this.grid, row = g.rowAt(this.r);
+    const g = this.grid, row = this.row;
     const c = g.cols.findIndex((col) => col.name === this.hooks.labelColumn);
     if (c < 0 || !row) return '';
     const v = row.labels?.[c] ?? row.values[c];
@@ -180,7 +206,8 @@ export class FormView {
 
   /** 欄を選んだら知らせる。名前の右クリック・長押しで列メニュー（iPhone は長押しで contextmenu が来ないので自分で測る） */
   wireField(box, c) {
-    if (!this.isNew) {
+    // 一覧に出ていない行は、表の選択を移せない
+    if (!this.isNew && this.r >= 0) {
       box.addEventListener('focusin', () => this.hooks.onFieldSelect?.(this.r, c));
       box.addEventListener('pointerdown', () => this.hooks.onFieldSelect?.(this.r, c));
     }
@@ -212,7 +239,7 @@ export class FormView {
 
   /** show の値を入れる（表のセルと同じ見せ方：NULL は薄く、空文字は何も出さない、外部キーは参照先の名前） */
   fillShow() {
-    const g = this.grid, row = g.rowAt(this.r);
+    const g = this.grid, row = this.row;
     this.fields.forEach((f, c) => {
       const v = row?.values[c];
       f.value.classList.toggle('is-null', v == null);
@@ -245,7 +272,7 @@ export class FormView {
     if (mode === 'show' && !(await this.confirmLeave())) return;
     this.mode = mode;
     this.built = null;
-    await this.render();
+    this.draw();
     this.focus(c);
   }
 
@@ -259,7 +286,7 @@ export class FormView {
   /** 列1つの欄（名前・型の印・入力欄・補足） */
   field(col, c) {
     const g = this.grid;
-    const editable = this.isNew ? g.canInsert && !col.readonly : g.canEdit(this.r, c);
+    const editable = this.isNew ? g.canInsert && !col.readonly : this.canEdit(c);
     const badges = el('span.form-badges', (col.badges || []).map((b) => el('span.gh-badge', { class: b.cls || '', title: b.title || '' }, b.icon ? icon(b.icon) : b.text)));
     const label = el('label.form-label', el('span.form-name', col.label ?? col.name), badges);
     const note = el('div.form-note');
@@ -306,8 +333,7 @@ export class FormView {
   refresh() {
     this.updateTitle();
     if (this.mode === 'show') { this.releaseUrls(); this.fillShow(); return; }
-    const g = this.grid;
-    const row = this.isNew ? null : g.rowAt(this.r);
+    const g = this.grid, row = this.row;
     this.fields.forEach((f, c) => {
       const col = g.cols[c];
       const v = this.valueAt(c);
@@ -418,23 +444,24 @@ export class FormView {
   async save() {
     if (this.isNew) return this.saveNew();
     if (!this.dirtyAny) return true;
-    const g = this.grid, r = this.r, cells = [];
+    const g = this.grid, cells = [];
     for (const [c, e] of this.edits) {
       const v = this.valueAt(c);
-      if ('value' in e) { if (e.value !== v) cells.push({ r, c, value: e.value }); continue; }
+      if ('value' in e) { if (e.value !== v) cells.push({ c, value: e.value }); continue; }
       // 打った文字は表のセルと同じ決まりで値にする
       const value = g.textToValue(c, e.text, { start: this.shownText(c), isNull: v === null, touched: e.touched });
-      if (value !== undefined) cells.push({ r, c, value });
+      if (value !== undefined) cells.push({ c, value });
     }
     if (!cells.length) { this.discard(); return true; }
     const edits = this.edits;
-    const ok = await g.write(cells, { reopen: false, group: false });
-    if (this.edits !== edits) return ok; // 書いている間に作り直した
-    if (!ok) {
+    const row = await g.writeRow(this.row, cells);
+    if (this.edits !== edits) return !!row; // 書いている間に作り直した
+    if (!row) {
       for (const e of edits.values()) e.failed = true;
       this.refresh();
       return false;
     }
+    this.row = row;
     this.discard(); // 書いた値で入れ直す
     await this.setMode('show');
     this.hooks.onChanged?.();
@@ -565,7 +592,7 @@ export class FormView {
       return;
     }
     // Alt+← / Alt+→ で前後の行へ（show だけ）
-    if (!e.altKey || modKey(e) || this.mode !== 'show') return;
+    if (!e.altKey || modKey(e) || this.mode !== 'show' || this.r < 0) return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); this.go(this.r - 1); }
     if (e.key === 'ArrowRight') { e.preventDefault(); this.go(this.r + 1); }
   }
