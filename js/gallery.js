@@ -207,10 +207,24 @@ export class GalleryView {
     return label != null ? String(label) : String(v);
   }
 
-  async open(r) {
+  /**
+   * 行 r へ移る前に未保存の確認をする。移る先の行の今の位置（保存で並びが変わったらキーで探し直す）を返し、移らないなら null。
+   * 押した行が一覧から外れたときも null（今のカードのまま）。
+   */
+  async confirmMove(r) {
     const g = this.grid;
     // 何も選んでいないとき（カードが一覧に出ていない行を出しているとき）は、同じ位置の行でも移る
-    if ((r !== g.cur.r || g.none) && this.hooks.beforeMove && !(await this.hooks.beforeMove())) return;
+    if ((r === g.cur.r && !g.none) || !this.hooks.beforeMove) return r;
+    const key = r === g.newRowIndex ? null : g.rowAt(r)?.key ?? null;
+    if (!(await this.hooks.beforeMove())) return null;
+    if (key == null) return r;
+    return g.rowOfKey(key);
+  }
+
+  async open(r) {
+    const g = this.grid;
+    r = await this.confirmMove(r);
+    if (r == null) return;
     if (r === g.newRowIndex) g.openDraft();
     g.moveTo(r, g.rowCol);
     this.hooks.onOpen?.(r);
@@ -235,8 +249,8 @@ export class GalleryView {
     const move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
     if (move) {
       e.preventDefault();
-      const r = Math.max(0, Math.min(max, g.cur.r + move));
-      if ((r !== g.cur.r || g.none) && this.hooks.beforeMove && !(await this.hooks.beforeMove())) return;
+      const r = await this.confirmMove(Math.max(0, Math.min(max, g.cur.r + move)));
+      if (r == null) return;
       g.moveTo(r, g.rowCol);
       this.reveal(r);
     } else if (e.key === 'Enter') { e.preventDefault(); this.open(g.cur.r); }
