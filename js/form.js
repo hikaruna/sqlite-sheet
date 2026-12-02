@@ -328,8 +328,8 @@ export class FormView {
       box.append(f.img);
       const row = el('div.form-input-row', input);
       if (col.fk && editable) row.append(el('button.btn.sm', { title: tr('参照先から選ぶ'), on: { click: (e) => this.hooks.fkPick?.(this.r, c, e.currentTarget) } }, tr('選ぶ ▾')));
-      // ∅：NULL・空文字・既定値（新しい行）／元の値（既にある行）を選ぶ
-      if (editable && !col.auto) row.append(el('button.btn.sm.form-null', { title: tr('NULL・空文字にする'), on: { click: (e) => this.nullMenu(c, e.currentTarget) } }, '∅'));
+      // ∅：NULL・空文字・既定値（新しい行）／元の値（既にある行）を選ぶ。Tab では飛ばして次の欄へ（#50）
+      if (editable && !col.auto) row.append(el('button.btn.sm.form-null', { tabIndex: -1, title: tr('NULL・空文字にする'), on: { click: (e) => this.nullMenu(c, e.currentTarget) } }, '∅'));
       box.append(row);
     }
     box.append(note);
