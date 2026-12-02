@@ -96,67 +96,36 @@ const REDIRECT = 'redirect-url'; // 404.html が元の URL を預ける sessionS
 const parseUrl = () => project.parseLink(location, BASE);
 
 // ---------- # 以降：選択を渡すリンク（「🔗 リンクをコピー」で作る。選んだだけでは URL は変えない） ----------
-// #data=…&sort=列:desc&filter=["列","op","値"]&range=B3:D7
-// sort・filter は並べ替え・絞り込み（いくつでも、前ほど優先）。無ければ付けない。
+// #db_embed=…&range=B3:D7
+// 並べ替え・絞り込み・グループ・見せ方はシートの設定（端末と sheets[]）で、# には書かない。以前のリンクの sort・filter・group などは黙って捨てる。
 // range は選択範囲。両端を「:」でつなぐ（片方だけなら1つ）。書き方は2通りで、両端は同じ書き方にする：
 //   位置で（A1 形式）：列は A, B…（表示の位置）、行は表示上の行番号（1 から）。セル B3・列 B・行 3・すべて all
-//   名前で（テーブル）：R[主キーの値の JSON 配列]C[列名の JSON 文字列]。セル R[42]C["price"]・行 R[42]・列 C["price"]
-//     複合主キーは R[4,"F-010"]、主キーがなければ rowid。大カッコは必須（A1 形式とは [ の有無で分かれる）
+//   名前で（テーブル・キーのあるビュー）：R[キーの値の JSON 配列]C[列名の JSON 文字列]。セル R[42]C["price"]・行 R[42]・列 C["price"]
+//     複合主キーは R[4,"F-010"]、主キーがなければ rowid、ビューはビューのキーの列の順。大カッコは必須（A1 形式とは [ の有無で分かれる）
 function hashParams() {
   const h = location.hash;
   return new URLSearchParams(!h || h.startsWith('#/') ? '' : h.slice(1));
 }
 
-/** # から並べ替え・絞り込み・グループ・選択を読む。?sheet= が無ければ当てない（どのシートに当てるか決まらないので） */
+/** # から選択（range）を読む。?sheet= が無ければ当てない（どのシートに当てるか決まらないので） */
 function readHashView() {
   const p = hashParams();
-  if (project.hasViewHash(p) && !new URLSearchParams(location.search).has('sheet')) {
-    toast(tr('リンクの並べ替え・絞り込み・グループ・選択は、開くシート（sheet）が書かれていないので当てませんでした'), 'info', 6000);
-    return { sorts: [], filters: [], sel: null, raw: [] };
+  if (p.has('range') && !new URLSearchParams(location.search).has('sheet')) {
+    toast(tr('リンクの選択は、開くシート（sheet）が書かれていないので当てませんでした'), 'info', 6000);
+    return { sel: null, raw: [] };
   }
-  const sorts = p.getAll('sort').map((v) => {
-    const i = v.lastIndexOf(':'), dir = v.slice(i + 1);
-    return i > 0 && (dir === 'asc' || dir === 'desc') ? { col: v.slice(0, i), dir } : { col: v, dir: 'asc' };
-  }).filter((x) => x.col);
-  const filters = p.getAll('filter').map((v) => {
-    try {
-      const [col, op, value] = JSON.parse(v);
-      return typeof col === 'string' && FILTER_OPS.some((o) => o.id === op) ? { col, op, value: value == null ? '' : String(value) } : null;
-    } catch { return null; }
-  }).filter(Boolean);
   const sel = p.get('range') ? { range: p.get('range') } : null;
-  // グループは group があるときだけ当てる（無ければシートに保存してあるまま）
-  const json = (k) => { try { return JSON.parse(p.get(k)); } catch { return undefined; } };
-  // agg=none は「行の集計を出す」を外した形（URL では関数と対象は覚えない）
-  const agg = p.get('agg');
-  const group = p.has('group') ? project.groupToView(project.cleanGroup({ by: p.getAll('group'), agg: agg === 'none' ? undefined : agg ?? undefined, show: agg === 'none' ? false : undefined, sort: p.get('aggsort') ?? undefined, filter: json('aggfilter'), order: p.has('grouporder') ? p.getAll('grouporder') : undefined })) : null;
-  // 開いたあと、並べ替え・絞り込み・グループ・選択を変えるまでは URL に残す
-  const raw = [...p.entries()].filter(([k]) => k !== 'data' && k !== 'db_embed');
-  return { sorts, filters, sel, group, raw };
+  // 開いたあと、選択を変えるまでは URL に残す
+  return { sel, raw: sel ? [['range', sel.range]] : [] };
 }
 
 /** # に書く値（読みやすさのため [ ] " , : @ はそのまま） */
 const hashEnc = (v) => encodeURIComponent(v).replace(/%(5B|5D|22|2C|3A|40)/g, (m) => decodeURIComponent(m));
 const hashParam = ([k, v]) => k + '=' + hashEnc(v);
 
-/** 開いたリンクの #（並べ替え・絞り込み・グループ・選択）。そのシートで何か変えるまでは URL に残す */
+/** 開いたリンクの #（選択）。そのシートで選択を変えるまでは URL に残す */
 function viewHashParams() {
   return state.urlView && state.urlView.key === state.key ? state.urlView.raw : [];
-}
-
-/** 今のシートの並べ替え・絞り込み・グループ → [[キー, 値]]（リンクを作るとき用） */
-function viewParams(key = state.key) {
-  const v = state.views.get(key), out = [];
-  if (!v) return out;
-  for (const x of v.sorts) out.push(['sort', `${x.col}:${x.dir}`]);
-  for (const f of v.filters) out.push(['filter', JSON.stringify([f.col, f.op, f.value ?? ''])]);
-  for (const g of v.groups || []) out.push(['group', `${g.col}:${g.dir}`]);
-  if (v.groups?.length && v.aggOff) out.push(['agg', 'none']);
-  else if (v.groups?.length && v.agg?.col) out.push(['agg', `${v.agg.fn}:${v.agg.col}`]);
-  if (showsAgg(v) && v.aggSort) out.push(['aggsort', v.aggSort]);
-  if (showsAgg(v) && v.aggFilter) out.push(['aggfilter', JSON.stringify([v.aggFilter.op, v.aggFilter.value ?? ''])]);
-  if (v.groups?.length) for (const n of v.groupOrder || []) out.push(['grouporder', n]);
-  return out;
 }
 
 function hashOf(embed, params = []) {
@@ -171,11 +140,19 @@ function colLetter(c) {
 }
 const colOfLetter = (s) => [...s].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
 
-/** 行の見分け方（テーブルだけ）：主キーの値、主キーがなければ rowid。URL に書けない値（BLOB 等）なら null */
+/** 今のシートがビューで、キーがあればその列名（無ければ null）。リンクの range で行を指すのに使う */
+function viewKeyCols() {
+  const s = state.source;
+  return s instanceof ViewSource && s.keyCols?.length ? s.keyCols : null;
+}
+
+/** 行の見分け方：テーブルは主キーの値（無ければ rowid）、ビューはビューのキーの値。キーが無い・URL に書けない値（BLOB 等）なら null */
 function rowKeyValues(row) {
-  const m = state.model && state.source?.model;
-  if (!m || !row) return null;
-  const vals = m.pk.length ? m.pk.map((p) => row.values[m.columns.findIndex((c) => c.name === p)]) : [row.key?._rowid_];
+  if (!row) return null;
+  const m = state.model && state.source?.model, vk = !m && viewKeyCols();
+  if (!m && !vk) return null;
+  const vals = vk ? vk.map((k) => row.values[state.source.columns.findIndex((c) => !c.agg && c.name === k)])
+    : m.pk.length ? m.pk.map((p) => row.values[m.columns.findIndex((c) => c.name === p)]) : [row.key?._rowid_];
   return vals.every((x) => x === null || typeof x === 'string' || (typeof x === 'number' && Number.isFinite(x))) ? vals : null;
 }
 
@@ -192,10 +169,10 @@ function rangeParam() {
   return two(colLetter(cur.c) + (cur.r + 1), colLetter(ext.c) + (ext.r + 1));
 }
 
-/** 今の選択 → 名前で指す range（テーブルだけ。キーが URL に書けない行・新しい行なら null） */
+/** 今の選択 → 名前で指す range（テーブルと、キーのあるビューだけ。キーが URL に書けない行・新しい行なら null） */
 function namedRange() {
   const g = state.grid;
-  if (!state.model || !g || g.none || !g.cols.length) return null;
+  if ((!state.model && !viewKeyCols()) || !g || g.none || !g.cols.length) return null;
   if (g.colSelect && g.rowSelect) return 'all';
   const { cur, ext } = g;
   const ref = (p) => {
@@ -272,12 +249,13 @@ function parseRef(s) {
 
 /** キーの値 → 今の並び順・絞り込みでの表示位置（見つからなければ null） */
 async function rowIndexOfKey(vals) {
-  const s = state.source, m = state.model;
-  if (!m) return null;
-  const cols = m.pk.length ? m.pk : ['_rowid_'];
+  const s = state.source, m = state.model, vk = !m && viewKeyCols();
+  if (!m && !vk) return null;
+  const cols = vk || (m.pk.length ? m.pk : ['_rowid_']);
   if (vals.length !== cols.length) return null;
   const w = s.from();
-  const sel = cols.map((c, i) => `${s.t}.${c === '_rowid_' ? '_rowid_' : q(c)} AS __k${i}`).join(', ');
+  // テーブルは表の名前で修飾する（JOIN したラベル列と混ざらないように）。ビューは包んだ SELECT の列をそのまま
+  const sel = cols.map((c, i) => `${vk ? q(c) : `${s.t}.${c === '_rowid_' ? '_rowid_' : q(c)}`} AS __k${i}`).join(', ');
   const r = await db.query(`SELECT __n FROM (SELECT row_number() OVER (${s.orderBy().trim()}) AS __n, ${sel}${w.sql}) WHERE ${cols.map((_, i) => `__k${i} IS ?`).join(' AND ')} LIMIT 1`, [...w.bind, ...vals]);
   return r.rows.length ? Number(r.rows[0][0]) - 1 : null;
 }
@@ -292,7 +270,7 @@ async function applySelection(sel) {
   let [a, b = a] = refs;
   if (a.named !== b.named) return false; // 両端は同じ書き方
   if (a.named) {
-    if ((a.row || b.row) && !state.model) return false; // キーで指せるのはテーブルだけ
+    if ((a.row || b.row) && !state.model && !viewKeyCols()) return false; // キーで指せるのはテーブルと、キーのあるビューだけ
     const colIdx = (n) => (n == null ? null : g.cols.findIndex((c) => c.name === n));
     a = { ...a, c: colIdx(a.c) }; b = { ...b, c: colIdx(b.c) };
   }
@@ -408,7 +386,7 @@ function restoreUrl() {
 }
 
 async function route() {
-  // # の並べ替え・絞り込み・グループ・選択は、このあと開くシートに当てる（URL が正）
+  // # の選択は、このあと開くシートに当てる（URL が正）
   state.pendingHash = readHashView();
   try { return await routeInner(); } finally { state.pendingHash = null; }
 }
@@ -1608,7 +1586,7 @@ function refersOtherDb(sql) {
 
 /**
  * 「🔗 共有…」と、右クリックの「🔗 リンクを作る…」（withSelection：今の選択も入れる）。
- * DB の渡し方・選択の指し方・並べ替えと絞り込みを選ぶと、下のリンクがすぐ変わる。
+ * DB の渡し方・選択の指し方を選ぶと、下のリンクがすぐ変わる。並べ替え・絞り込み・見せ方・グループはシートの設定として sheets[] に入る。
  * DB は「含めない」（端末の DB を名前で開く）・元のファイルの URL（?db= で開いたとき）・置いたファイルの URL・#db_embed= に埋め込む・
  * 置いたプロジェクトのファイルの URL（?project=）
  */
@@ -1633,9 +1611,6 @@ async function shareDialog({ withSelection = false } = {}) {
   const selBox = el('div.share-mode');
   const queryBox = el('div.share-queries');
   const sheetSel = el('select.share-sheet', { on: { change: () => update() } });
-  const viewCheck = el('input', { type: 'checkbox', checked: true, on: { change: () => update() } });
-  const viewBox = el('label.share-check', viewCheck, el('span', tr('並べ替え・絞り込み・グループを含める')));
-  const viewNote = el('small.muted');
   const out = el('textarea.share-url.mono', { readOnly: true, rows: 4, 'aria-label': tr('共有リンク'), on: { focus: (e) => e.target.select() } });
   const info = el('div.share-info');
   const warn = el('div.share-warn');
@@ -1686,9 +1661,9 @@ async function shareDialog({ withSelection = false } = {}) {
     const pick = (v) => { selMode = v; update(); };
     selBox.append(el('div.share-label', tr('選択範囲の指し方')),
       radio('share-sel', 'pos', selMode, pick, tr('位置で'), tr('列は A, B…、行は表示上の何行目か。どのシートでも使えます。データが変わるとずれます'), { disabled: !posRange }),
-      radio('share-sel', 'key', selMode, pick, tr('列名・主キーで'), keyRange
-        ? tr('列の並びやデータが変わっても同じ所を指します。リンクに主キーの値が入ります')
-        : tr('テーブルで、主キーの値をリンクに書ける行だけ使えます'), { disabled: !keyRange }));
+      radio('share-sel', 'key', selMode, pick, tr('列名・キーで'), keyRange
+        ? tr('列の並びやデータが変わっても同じ所を指します。リンクにキーの値が入ります')
+        : tr('テーブルか、キーのあるビューで、キーの値をリンクに書ける行だけ使えます'), { disabled: !keyRange }));
   }
 
   function renderSheets() {
@@ -1715,12 +1690,6 @@ async function shareDialog({ withSelection = false } = {}) {
     renderSheets();
     const key = withSelection ? state.key : sheetSel.value || null;
     const sel = selMode === 'pos' ? posRange : selMode === 'key' ? keyRange : null;
-    // 位置で指すなら、並べ替え・絞り込み・グループは必ず入れる（無いと別の行になる）
-    const view = key ? viewParams(key) : [];
-    viewBox.hidden = !view.length;
-    viewCheck.disabled = !!sel && selMode === 'pos';
-    if (viewCheck.disabled) viewCheck.checked = true;
-    viewNote.textContent = view.length && viewCheck.disabled ? tr('位置で指すときは必ず含めます') : '';
     lead.textContent = mode === 'none'
       ? tr('このリンクに DB は入りません。開いた端末にある同じ名前の DB で、同じシートを開きます')
       : mode === 'project'
@@ -1729,10 +1698,10 @@ async function shareDialog({ withSelection = false } = {}) {
         ? tr('このリンクを開くと、相手のブラウザで同じファイルとシートが開きます。相手の変更はこちらには届きません')
         : tr('このリンクを開くと、相手のブラウザで今のデータとシートが開きます（保存するまで相手の端末には残りません）。相手の変更はこちらには届きません');
     const qs = mode === 'none' || mode === 'project' ? [] : state.queries.filter((x) => picked.has(x.name));
-    // シートの並びと、含めるクエリシート（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
+    // シートの並びと、含めるクエリシート、並べ替え・絞り込み・見せ方・グループ（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
     const sheets = mode === 'none' || mode === 'project' ? []
       : project.collectSheets(state.dbName, allKeys().filter((k) => k[0] !== 'q' || picked.has(k.slice(2))), state.queries)
-        .map(({ type, name: n, sql }) => (sql == null ? { type, name: n } : { type, name: n, sql }));
+        .map(({ type, name: n, sql, sort, filter, mode: m, group }) => Object.fromEntries(Object.entries({ type, name: n, sql, sort, filter, mode: m, group }).filter(([, v]) => v != null)));
     if (mode === 'embed' && !embedded) {
       info.textContent = tr('データを圧縮しています…');
       copyBtn.disabled = true;
@@ -1744,7 +1713,7 @@ async function shareDialog({ withSelection = false } = {}) {
     const src = mode === 'link' ? state.manual.url : mode === 'custom' ? customSrc() : null;
     const proj = mode === 'project' ? customSrc(projInput) : null;
     const noSrc = (mode === 'custom' && !src) || (mode === 'project' && !proj);
-    const hash = [...(viewCheck.checked ? view : []), ...(sel ? [['range', sel]] : [])];
+    const hash = sel ? [['range', sel]] : [];
     const params = proj ? [['project', proj]] : [...(src ? [['db', src]] : []), ...project.sheetsToParams(sheets)];
     url = noSrc ? '' : location.origin + linkUrl({
       wanted: name, params, key, hash, embed: mode === 'embed' ? embedded.data : null,
@@ -1776,7 +1745,7 @@ async function shareDialog({ withSelection = false } = {}) {
 
   const m = modal([
     el('h2', withSelection ? tr('🔗 選択範囲へのリンク') : tr('🔗 「{0}」を共有', [name])),
-    lead, modeBox, selBox, el('div.share-view', viewBox, viewNote), queryBox,
+    lead, modeBox, selBox, queryBox,
     el('label.share-label', tr('はじめに開くシート'), sheetSel),
     out, info, warn,
     el('div.modal-actions', shareBtn || '', copyBtn, el('button.btn', { on: { click: () => m.close() } }, tr('閉じる'))),
@@ -1809,13 +1778,13 @@ function urlKind(v) {
   try { u = new URL(v, location.href); } catch { return null; }
   if (!/^https?:$/.test(u.protocol)) return null;
   // このアプリの URL：公開版・検証用など別のオリジンのものでも、パスと引数をこちらで開く。
-  // ?db=・?project=・?sheet=・sheets[…]・queryN=、# の db_embed・data・range・sort・filter のどれかがあるか、同じオリジンで拡張子のないパスならアプリの URL。
+  // ?db=・?project=・?sheet=・sheets[…]・queryN=、# の db_embed・data・range のどれかがあるか、同じオリジンで拡張子のないパスならアプリの URL。
   // DB の入っていないリンク（/<DB 名>?sheet=…#range=…）は、この端末の同じ名前の DB を開く
   const hp = new URLSearchParams(u.hash.startsWith('#/') ? '' : u.hash.slice(1));
   const last = u.pathname.split('/').pop();
   const isApp = ['db', 'project', 'sheet'].some((k) => u.searchParams.has(k))
     || [...u.searchParams.keys()].some((k) => /^query\d+$|^sheets\[/.test(k))
-    || ['db_embed', 'data', 'range', 'sort', 'filter'].some((k) => hp.has(k))
+    || ['db_embed', 'data', 'range'].some((k) => hp.has(k))
     || (u.origin === location.origin && u.pathname.startsWith(BASE) && !last.includes('.'));
   return { u, kind: isApp ? 'app' : /\.sqlitesheet$/i.test(u.pathname) ? 'project' : 'db' };
 }
@@ -2466,10 +2435,13 @@ function moveSheetState(fromKey, toKey) {
   if (fromKey === toKey) return;
   const view = state.views.get(fromKey);
   if (view) { state.views.set(toKey, view); state.views.delete(fromKey); }
-  // 端末に保存したグループも新しい名前へ（無ければ古い名前のものを読んで移す）
+  // 端末に保存した並べ替え・絞り込み・見せ方・グループも新しい名前へ（無ければ古い名前のものを読んで移す）
   const g = view ? project.viewToGroup(view) : project.readGroup(state.dbName, fromKey);
+  const sv = view ? project.viewToSheetView(view) : project.readSheetView(state.dbName, fromKey);
   project.writeGroup(state.dbName, fromKey, null);
   project.writeGroup(state.dbName, toKey, g);
+  project.writeSheetView(state.dbName, fromKey, null);
+  project.writeSheetView(state.dbName, toKey, sv);
   // ビューのキーの設定も新しい名前へ
   if (fromKey[0] === 'v') { const vk = project.readViewKey(state.dbName, fromKey); project.writeViewKey(state.dbName, fromKey, null); project.writeViewKey(state.dbName, toKey, vk); }
   renameInOrder(fromKey, toKey);
@@ -2496,7 +2468,7 @@ async function renameSchema({ fromTable, toTable, cols }) {
     view.sorts.forEach((s) => { s.col = ren(s.col); });
     view.filters.forEach((f) => { f.col = ren(f.col); });
     mapGroupCols(view, ren);
-    saveGroup(toKey);
+    saveView(toKey);
   }
   try {
     const wk = (t) => `w:${state.dbName}/${t}`;
@@ -2550,14 +2522,21 @@ async function duplicateTable(name, anchor) {
 // ======================================================================
 // シート表示
 // ======================================================================
-/** シートの並べ替え・絞り込み・グループ。グループはシートの設定として端末に保存してあるものから始める */
+/** シートの並べ替え・絞り込み・見せ方・グループ。シートの設定として端末に保存してあるものから始める */
 function viewOf(key) {
-  if (!state.views.has(key)) state.views.set(key, { sorts: [], filters: [], ...project.groupToView(project.readGroup(state.dbName, key)) });
+  if (!state.views.has(key)) {
+    state.views.set(key, { ...project.sheetViewToView(project.readSheetView(state.dbName, key)), ...project.groupToView(project.readGroup(state.dbName, key)) });
+  }
   return state.views.get(key);
 }
 
-/** グループをシートの設定として端末に保存する（並べ替え・絞り込みと違って、開き直しても残す） */
-function saveGroup(key) { if (key && state.views.has(key)) project.writeGroup(state.dbName, key, project.viewToGroup(state.views.get(key))); }
+/** 並べ替え・絞り込み・見せ方・グループをシートの設定として端末に保存する（開き直しても残す） */
+function saveView(key) {
+  if (!key || !state.views.has(key)) return;
+  const v = state.views.get(key);
+  project.writeSheetView(state.dbName, key, project.viewToSheetView(v));
+  project.writeGroup(state.dbName, key, project.viewToGroup(v));
+}
 
 /** グループのキーと行の集計の列を付け替える。to(列名) は新しい列名か、無くなった列なら null */
 function mapGroupCols(v, to) {
@@ -2599,11 +2578,9 @@ async function showSheet(key, { keepView = true } = {}) {
   }
   state.order = keys;
   state.key = key;
-  // URL から来たときは、# の並べ替え・絞り込み・グループをこのシートに当てる
+  // URL から来たときは、# の選択をこのシートに当てる（並べ替え・絞り込み・グループはシートの設定のまま）
   const fromUrl = state.pendingHash;
   state.pendingHash = null;
-  // リンクの # が何か指していれば当てる。何も無い URL（タブの切り替え・戻る）なら今の並べ替えのまま
-  if (fromUrl?.raw.length && key) Object.assign(viewOf(key), { sorts: fromUrl.sorts, filters: fromUrl.filters, ...fromUrl.group });
   state.urlView = fromUrl?.raw.length && key ? { key, raw: fromUrl.raw } : null;
   state.rangeReady = false; // 当て終えるまで、選択の変化で # を外さない
   setUrl();
@@ -2683,12 +2660,16 @@ async function showSheet(key, { keepView = true } = {}) {
 }
 
 // ---------- フォーム（1行を1枚のカードで見る） ----------
+/** 選んでいる範囲が1つの行に収まっているか（セル1つ・同じ行の範囲・行1つ。列やすべての選択、新しい行は除く） */
+function oneRowSelected(g) {
+  return !!g && !g.none && !g.colSelect && g.cur.r === g.ext.r && g.cur.r >= 0 && g.cur.r < g.rowCount;
+}
+
 function openGallery() {
-  // PC のはじめ：並べた表示で、1行目をカード（show）で開く
-  if (!phone.matches) {
-    state.expanded = false;
-    if (state.grid.rowCount) { state.grid.moveTo(0, state.grid.rowCol); state.detailOpen = true; }
-  }
+  // 選んでいる範囲（リンクの range・表で選んでいた所）が1行に収まっていれば、その行のカードを開く。そうでなければカードの一覧
+  const one = oneRowSelected(state.grid);
+  state.detailOpen = one;
+  if (!phone.matches) state.expanded = !one;
   state.gallery = new GalleryView($('grid-host'), state.grid, {
     labelColumn: sheetLabel().col,
     beforeMove: detailCanLeave,
@@ -3129,7 +3110,7 @@ async function expandList() {
   state.gallery?.focus();
 }
 
-/** シートを離れるとき：カードの一覧とカードを片付ける（詳細パネルを開いているかは覚えておく） */
+/** シートを離れるとき：カードの一覧とカードを片付ける（次にカードを開くとき、選んでいる範囲から個別か一覧かを決め直す） */
 function closeViews() {
   document.body.classList.remove('view-expanded');
   if (state.refs) dropRefs(0);
@@ -3163,6 +3144,7 @@ async function setMode(mode) {
   if (!state.key || !state.grid) return;
   if (mode === 'table' && !(await detailCanLeave())) return;
   viewOf(state.key).mode = mode;
+  saveView(state.key);
   if (mode === 'gallery' && !state.gallery) { openGallery(); if (state.detailOpen) await openDetail({ focus: false }); }
   if (mode === 'table' && state.gallery) {
     // カードはカードの一覧の一部なので、表に戻すと閉じる
@@ -3396,7 +3378,7 @@ function pushViewUndo(key, before, after) {
     if (!v) return;
     VIEW_UNDO_KEYS.forEach((k, i) => { v[k] = JSON.parse(JSON.stringify(vals[i])); });
     viewSnaps.set(key, viewSnap(v));
-    if (state.key === key) await reloadSheet({ record: false }); else saveGroup(key);
+    if (state.key === key) await reloadSheet({ record: false }); else saveView(key);
   };
   undo.push({ label: tr('「{0}」の{1}の変更', [key.slice(2), what]), sheet: key, undoFn: () => apply(b), redoFn: () => apply(a) });
 }
@@ -3409,7 +3391,7 @@ async function reloadSheet({ record = true } = {}) {
     if (record && before != null && before !== after) pushViewUndo(state.key, before, after);
     viewSnaps.set(state.key, after);
   }
-  saveGroup(state.key);
+  saveView(state.key);
   const sel = state.grid ? { ...state.grid.cur } : null;
   const scroll = state.grid?.scroll.scrollTop;
   await showSheet(state.key);
@@ -3562,7 +3544,8 @@ function queryEditor(kind, name, error) {
         state.queries.find((x) => x.name === name).sql = sql;
         saveQueries();
       }
-      state.views.delete(state.key); // 並べ替え・絞り込みは外す（グループは保存してあるものから。無い列は開くときに外す）
+      // 並べ替え・絞り込みは外す（見せ方・グループは残す。無い列は開くときに外す）
+      { const v = viewOf(state.key); v.sorts = []; v.filters = []; saveView(state.key); }
       // スマホでは設計パネルが画面を覆うので、閉じて結果を見せる
       if (phone.matches) state.panelOpen = false;
       await refreshObjects();
@@ -3730,7 +3713,7 @@ function gridHooks(kind) {
     // 結合したグループのセルを書き換えた（絞り込みで隠れた行も変わるので、何行変えたかを知らせる）
     onGroupRenamed: (n) => toast(tr('{0} 行を変更しました', [n])),
     // 集計の列の幅を変えたら、グループの設定として保存する
-    onGroupChange: () => saveGroup(state.key),
+    onGroupChange: () => saveView(state.key),
     // 1セルの入力を確定できなかった。スマホは数式バーで直す（引き受けたら true。PC はこれまで通りグリッドに任せる）
     onEditError: showEditError,
     // 新しい行を保存できなかった。スマホは ✓ を ✕ に変えて、下書きを取り消せるようにする
@@ -4898,7 +4881,7 @@ function updatePanel(focusCol) {
       v.sorts = v.sorts.filter((s) => valid.has(s.col));
       v.filters = v.filters.filter((f) => valid.has(f.col));
       mapGroupCols(v, (c) => (valid.has(c) ? c : null));
-      saveGroup(key);
+      saveView(key);
       await showSheet(key);
     },
   });

@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, format?, labelColumn?, group? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, format?, labelColumn?, sort?, filter?, mode?, group?, viewKey? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS } from './grid.js';
@@ -13,7 +13,9 @@ export const PICKER_TYPES = [{ description: tr('SQLiteシートのプロジェ�
 const TYPES = { table: 't', view: 'v', query: 'q' };
 const TYPE_OF = { t: 'table', v: 'view', q: 'query' };
 /** URL だけのキー（ファイルに書いてあれば無視して知らせる） */
-const URL_ONLY = ['db_name', 'project', 'sheet', 'sort', 'filter', 'range', 'group', 'agg', 'aggsort', 'aggfilter', 'grouporder'];
+const URL_ONLY = ['db_name', 'project', 'sheet', 'range'];
+/** 絞り込みの演算子（sources.js の FILTER_OPS と同じ。sources.js は DB を読み込むので、ここでは名前だけ持つ） */
+const FILTER_OP_IDS = ['eq', 'ne', 'contains', 'starts', 'gt', 'ge', 'lt', 'le', 'null', 'notnull', 'empty'];
 
 // ======================================================================
 // ブラケット記法
@@ -48,7 +50,7 @@ export function parseKey(k) {
 /** 値をそのまま（文字列で）書く所か。それ以外は JSON で書く */
 function isStringPath(path) {
   if (path.length === 1) return ['format', 'db', 'db_embed', 'project'].includes(path[0]);
-  return path.length === 3 && path[0] === 'sheets' && typeof path[1] === 'number' && ['type', 'name', 'sql', 'labelColumn'].includes(path[2]);
+  return path.length === 3 && path[0] === 'sheets' && typeof path[1] === 'number' && ['type', 'name', 'sql', 'labelColumn', 'mode'].includes(path[2]);
 }
 
 /**
@@ -108,7 +110,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'format', 'labelColumn', 'group']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'group']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -158,6 +160,8 @@ export function cleanSheets(list) {
       if (Object.keys(f).length) x.format = f;
     }
     if (typeof s.labelColumn === 'string' && s.labelColumn) x.labelColumn = s.labelColumn;
+    const sv = cleanSheetView(s);
+    if (sv) Object.assign(x, sv);
     const g = cleanGroup(s.group);
     if (g) x.group = g;
     const vk = s.type === 'view' ? cleanViewKey(s.viewKey) : null;
@@ -241,7 +245,7 @@ export function parseLink(u, base) {
 
   const ways = ['db', 'embed', 'project'].filter((k) => out[k]);
   if (ways.length > 1) return fail(tr('URL には db・db_embed・project のどれか1つしか書けません'));
-  if (out.project && (sheets != null || v.format != null || v.version != null)) return fail(tr('project と一緒に書けるのは db_name・sheet・#（sort・filter・range・group・agg・aggsort・aggfilter・grouporder）だけです'));
+  if (out.project && (sheets != null || v.format != null || v.version != null)) return fail(tr('project と一緒に書けるのは db_name・sheet・#（range）だけです'));
   if (!ways.length && sheets != null) return fail(tr('端末の DB を開く URL には sheets を書けません'));
   if (sheets != null) {
     const c = cleanSheets(sheets);
@@ -253,9 +257,51 @@ export function parseLink(u, base) {
   return out;
 }
 
-/** # に sort・filter・range・group・agg があるか */
-export function hasViewHash(h) {
-  return ['sort', 'filter', 'range', 'group', 'agg', 'aggsort', 'aggfilter', 'grouporder'].some((k) => h.has(k));
+// ======================================================================
+// 並べ替え・絞り込み・見せ方：シートの sort: ['列名:asc' | '列名:desc', …]（前ほど優先）・filter: [[列名, 演算子, 値], …]・mode: 'table' | 'gallery'。
+// グループと同じく、シートの設定として端末（view:<DB>/<シート>）とプロジェクトに持つ。URL の # には書かない
+// ======================================================================
+
+/** シートの sort・filter・mode を検査する（どれも無ければ null） */
+export function cleanSheetView(s) {
+  if (!s || typeof s !== 'object') return null;
+  const out = {};
+  if (Array.isArray(s.sort)) {
+    const seen = new Set();
+    const sort = s.sort.map(parseGroupKey).filter((x) => x && !seen.has(x.col) && seen.add(x.col)).map((x) => `${x.col}:${x.dir}`);
+    if (sort.length) out.sort = sort;
+  }
+  if (Array.isArray(s.filter)) {
+    const filter = s.filter.filter((f) => Array.isArray(f) && typeof f[0] === 'string' && f[0] && FILTER_OP_IDS.includes(f[1]))
+      .map(([col, op, value]) => [col, op, value == null ? '' : String(value)]);
+    if (filter.length) out.filter = filter;
+  }
+  if (s.mode === 'gallery') out.mode = 'gallery';
+  return Object.keys(out).length ? out : null;
+}
+
+/** シートの sort・filter・mode → ビューの { sorts, filters, mode } */
+export function sheetViewToView(sv) {
+  return {
+    sorts: (sv?.sort || []).map(parseGroupKey).filter(Boolean),
+    filters: (sv?.filter || []).map(([col, op, value]) => ({ col, op, value })),
+    mode: sv?.mode === 'gallery' ? 'gallery' : undefined,
+  };
+}
+
+/** ビュー → シートの sort・filter・mode（どれも無ければ null） */
+export function viewToSheetView(v) {
+  return cleanSheetView({
+    sort: (v.sorts || []).map((x) => `${x.col}:${x.dir}`),
+    filter: (v.filters || []).map((f) => [f.col, f.op, f.value ?? '']),
+    mode: v.mode,
+  });
+}
+
+/** 端末に保存したシートの並べ替え・絞り込み・見せ方（view:<DB>/<シート>） */
+export const readSheetView = (dbKey, key) => cleanSheetView(readJson('view:' + sheetKey(dbKey, key), null));
+export function writeSheetView(dbKey, key, sv) {
+  try { if (sv) localStorage.setItem('view:' + sheetKey(dbKey, key), JSON.stringify(sv)); else localStorage.removeItem('view:' + sheetKey(dbKey, key)); } catch { /* 見た目の設定なので無視 */ }
 }
 
 // ======================================================================
@@ -403,6 +449,8 @@ export function collectSheets(dbKey, keys, queries) {
     }
     if (Object.keys(f).length) s.format = f;
     try { const lc = localStorage.getItem('label:' + sk); if (lc) s.labelColumn = lc; } catch { /* 無視 */ }
+    const sv = readSheetView(dbKey, key);
+    if (sv) Object.assign(s, sv);
     const g = readGroup(dbKey, key);
     if (g) s.group = g;
     const vk = key[0] === 'v' ? cleanViewKey(readJson('viewkey:' + sk, null)) : null;
@@ -427,6 +475,8 @@ export async function applySheets(dbKey, sheets, pkOf) {
     if (s.labelColumn) try { localStorage.setItem('label:' + sk, s.labelColumn); } catch { /* 無視 */ }
     // グループも列名だけ（無い列は開くときに外す）
     if (s.group) writeGroup(dbKey, key, s.group);
+    const sv = cleanSheetView(s);
+    if (sv) writeSheetView(dbKey, key, sv);
     if (s.viewKey) writeViewKey(dbKey, key, s.viewKey);
     if (!s.widths && !s.heights && !s.format) continue;
     const pk = s.type === 'table' ? await pkOf(s.name) : null;

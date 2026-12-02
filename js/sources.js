@@ -652,6 +652,9 @@ export class QuerySource {
     const has = (c) => r.columns.includes(c);
     if (this.view.groups) this.view.groups = this.view.groups.filter((g) => has(g.col));
     if (this.view.agg?.col && !has(this.view.agg.col)) this.view.agg = { fn: 'count', col: null };
+    // 保存してある並べ替え・絞り込みも、無い列のものは外す
+    this.view.sorts = (this.view.sorts || []).filter((x) => has(x.col));
+    this.view.filters = (this.view.filters || []).filter((f) => has(f.col));
     this.columns = r.columns.map((name) => ({
       name, badges: [],
       sort: sortInfo(fullSorts(this.view), name),
