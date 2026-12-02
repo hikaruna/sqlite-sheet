@@ -478,12 +478,13 @@ export class TableSource {
 
   /**
    * セルの変更と行の追加を、1つのトランザクション（SAVEPOINT）・1つの元に戻す操作として書く。
-   * changes: [{row, col, value, rowObj}]、rows: 追加する行の値の配列。更新した行の新しい姿（{row, rowObj}）を返す
+   * changes: [{row, col, value, rowObj}]、rows: 追加する行の値の配列。
+   * 更新した行の新しい姿（updated: [{row, rowObj}]）と、追加した行のキー（inserted: rows と同じ順）を返す
    */
-  async write(changes, rows) {
+  async apply(changes, rows) {
     const u = this.updatePlan(changes), i = this.insertPlan(rows);
     const stmts = [...u.stmts, ...i.stmts];
-    if (!stmts.length) return [];
+    if (!stmts.length) return { updated: [], inserted: [] };
     let r;
     try { r = await db.batchTracked(stmts); } catch (e) { throw this.exprFailure(e, [...u.parts, ...i.parts], !changes.length); }
     const out = [];
@@ -499,17 +500,22 @@ export class TableSource {
         if (fresh) out.push({ row: p.row, rowObj: fresh });
       }
     }
-    const n = r.results.slice(u.stmts.length).filter((x) => x.rows[0]).length;
+    // INSERT の RETURNING で返ったキー
+    const inserted = r.results.slice(u.stmts.length).map((x) => x.rows[0] && Object.fromEntries(this.keyCols().map((c, j) => [c, x.rows[0][j]])));
+    const n = inserted.filter(Boolean).length;
     const what = [
       changes.length && (changes.length > 1 ? tr('{0} セルの変更', [changes.length]) : tr('セルの変更')),
       n && (n > 1 ? tr('{0} 行の追加', [n]) : tr('行の追加')),
     ].filter(Boolean).join(tr('・'));
     pushChanges(tr('「{0}」の{1}', [this.model.name, what]), 't:' + this.model.name, r);
-    return out;
+    return { updated: out, inserted };
   }
 
+  /** apply と同じ。更新した行の新しい姿を返す */
+  async write(changes, rows) { return (await this.apply(changes, rows)).updated; }
   update(changes) { return this.write(changes, []); }
-  async insert(rows) { await this.write([], rows); }
+  /** 行を追加し、追加した行のキーを返す */
+  async insert(rows) { return (await this.apply([], rows)).inserted; }
 
   /**
    * グループのキーの値をまとめて書き換える。キーの組み合わせが keys（[[列名, 値]]）で、絞り込みにも合う（見えている）行の
