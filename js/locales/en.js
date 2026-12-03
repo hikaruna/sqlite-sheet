@@ -918,6 +918,7 @@ export default {
   "表示する": "Visible",
   "列の表示と集計": "Columns & summary",
   "この列を隠す": "Hide column",
+  "設定": "Config",
   "この列でグループ化": "Group by this column",
   "グループから外す": "Remove from grouping",
   "集計行…": "Summary row…",
