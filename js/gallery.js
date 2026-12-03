@@ -4,7 +4,7 @@
 import { t as tr } from './i18n.js';
 import { el, fmtBytes, icon } from './ui.js';
 import { sniff } from './blob.js';
-import { NULL_LABEL } from './grid.js';
+import { NULL_LABEL, cellText } from './grid.js';
 
 const THUMB = 64;    // サムネイルの一辺
 const SUB = 2;       // 題名の下に出す列の数
@@ -163,8 +163,8 @@ export class GalleryView {
     if (!row) return card;
     if (thumb >= 0) card.append(el('div.g-thumb', this.thumb(row, r, thumb, used)));
     card.append(el('div.g-body',
-      el('div.g-title', title >= 0 ? this.text(row, title) : ''),
-      sub.map((c) => el('div.g-sub', el('span.g-key', g.cols[c].name), el('span.g-val', this.text(row, c))))));
+      el('div.g-title', title >= 0 ? cellText(row, title) : ''),
+      sub.map((c) => el('div.g-sub', el('span.g-key', g.cols[c].name), el('span.g-val', cellText(row, c))))));
     // 外部キー（値のある最初の列）の参照先を開く「›」。カード自体がボタンなので、中は span で受ける
     const ref = this.hooks.onRef ? g.cols.findIndex((col, c) => col.fk && row.values[c] != null) : -1;
     if (ref >= 0) {
@@ -197,15 +197,6 @@ export class GalleryView {
     // 「画像で表示」にしている URL（外の URL は許可されているときだけ。判断は Grid に任せる）
     const src = v == null ? null : g.imageSrc(v, r, row, c);
     return src ? el('img', { src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }) : el('span.muted', v == null ? '' : String(v));
-  }
-
-  /** セルの文字（外部キーは参照先の名前、BLOB は種類と大きさ） */
-  text(row, c) {
-    const v = row.values[c];
-    if (v == null) return el('span.g-null', NULL_LABEL);
-    if (v instanceof Uint8Array) return `${sniff(v).label} ${fmtBytes(v.length)}`;
-    const label = row.labels?.[c];
-    return label != null ? String(label) : String(v);
   }
 
   /**

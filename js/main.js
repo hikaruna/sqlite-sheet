@@ -3,7 +3,7 @@ import { t as tr, lang, LANGS, setLang, locale } from './i18n.js';
 import { db, q } from './db-client.js';
 import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
-import { Grid, CELL_FORMATS, NULL_LABEL, summaryKinds } from './grid.js';
+import { Grid, CELL_FORMATS, NULL_LABEL, summaryKinds, cellText } from './grid.js';
 import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
@@ -2979,15 +2979,6 @@ const relTitle = (rel) => (rel.dup ? tr('{0}（{1}）', [rel.table, rel.col]) : 
 /** カード・欄の見出し：同じ表から複数の関係があるときだけ、表の名前の横にどの列で指しているかを薄く添える */
 const relTitleEl = (rel) => (rel.dup ? [rel.table, el('span.rel-via', rel.col)] : [rel.table]);
 
-/** セルの文字（カードの一覧と同じ：外部キーは参照先の名前、BLOB は種類と大きさ、NULL は薄く） */
-function relCell(row, c) {
-  const v = row.values[c];
-  if (v == null) return el('span.g-null', NULL_LABEL);
-  if (v instanceof Uint8Array) return `${sniff(v).label} ${fmtBytes(v.length)}`;
-  const label = row.labels?.[c];
-  return label != null ? String(label) : String(v);
-}
-
 /** カード form（ページ i）の Related のカードを box に描く */
 async function renderRelated(form, box, i) {
   box._cleanup?.();
@@ -3016,7 +3007,7 @@ async function renderRelated(form, box, i) {
       if (rows[0]) {
         // 相手の行のラベル（ラベル列が無ければキー）
         const lc = rg.cols.findIndex((x) => x.name === page.labelColumn);
-        cell.append(lc >= 0 ? relCell(rows[0], lc) : String(rows[0].key ?? ''),
+        cell.append(lc >= 0 ? cellText(rows[0], lc) : String(rows[0].key ?? ''),
           el('button.form-ref', { title: tr('開く'), 'aria-label': tr('開く'), on: { click: () => openRelatedRow(i, rel, value, 0) } }, icon('ref')));
       } else {
         cell.append(el('span.muted', tr('なし')),
@@ -3029,7 +3020,7 @@ async function renderRelated(form, box, i) {
     const shown = rg.cols.map((col, cc) => cc).filter((cc) => rg.cols[cc].name !== rel.col);
     const table = el('table.rel-table',
       el('thead', el('tr', shown.map((cc) => el('th', rg.cols[cc].name)))),
-      el('tbody', rows.map((r, k) => el('tr', { on: { click: () => openRelatedRow(i, rel, value, k) } }, shown.map((cc) => el('td', relCell(r, cc)))))));
+      el('tbody', rows.map((r, k) => el('tr', { on: { click: () => openRelatedRow(i, rel, value, k) } }, shown.map((cc) => el('td', cellText(r, cc)))))));
     cards.push(el('section.rel-card',
       el('div.rel-head', el('span.rel-title', ...relTitleEl(rel)), el('span.rel-count', String(n))),
       n ? el('div.rel-scroll', table) : el('div.rel-empty.muted', tr('まだありません')),
