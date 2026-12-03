@@ -8,7 +8,7 @@ import { t as tr } from './i18n.js';
 import { el, fmtBytes, modKey, isMac, icon, choiceDialog, menu } from './ui.js';
 import { sniff } from './blob.js';
 import { formText } from './sources.js';
-import { NULL_LABEL } from './grid.js';
+import { NULL_LABEL, cellText } from './grid.js';
 
 // 新しい行の下書きで、NULL・空文字をはっきり入れるときの式（何も入れなければ DEFAULT）。欄にもこの式のまま出る
 const DRAFT_NULL = '=NULL';
@@ -267,8 +267,7 @@ export class FormView {
         f.value.replaceChildren(el('div.form-url-img', el('img', { src, alt: '' }), info));
         return;
       }
-      const label = row?.labels?.[c];
-      f.value.textContent = label != null ? String(label) : String(v);
+      f.value.replaceChildren(cellText(row, c));
       // 外部キー：参照先の行の show を開く「›」
       const fk = g.cols[c].fk;
       if (fk && this.hooks.onRef) f.value.append(el('button.form-ref', { title: tr('参照先を開く（{0}）', [fk.table]), 'aria-label': tr('参照先を開く（{0}）', [fk.table]), on: { click: () => this.hooks.onRef(fk, v) } }, icon('ref')));
