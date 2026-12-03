@@ -3165,16 +3165,17 @@ async function setMode(mode) {
 // ---------- ビューのバー（シートの上：表示の切り替え・並べ替え・絞り込み・設計） ----------
 // 選択やモードに関係なく出すので、スマホのカードの一覧からも表に戻れ、設計も開ける
 function viewBar() {
-  const btn = (id, ic, title, onClick, ...extra) => el(`button#${id}.tb-btn`, { title, 'aria-label': title, disabled: true, on: { click: (e) => onClick(e.currentTarget) } }, icon(ic), ...extra);
+  // label：PC で横に出す短い名前（スマホではアイコンだけ。CSS の .vb-label）
+  const btn = (id, ic, title, label, onClick, ...extra) => el(`button#${id}.tb-btn`, { title, 'aria-label': title, disabled: true, on: { click: (e) => onClick(e.currentTarget) } }, icon(ic), el(`span#${id}-label.vb-label`, label), ...extra);
   const count = (id) => el(`span#${id}-n.tb-count`, { hidden: true });
   return el('div#viewbar.viewbar',
     // PC では中身ごとツールバーに移す（placeBars）
     el('span#vb-view.vb-view',
-      btn('vb-mode', 'table', tr('表・カードの切り替え'), modeMenu, el('span.vb-caret', '▾')),
-      btn('vb-sort', 'sort', tr('並べ替え'), viewSortMenu, count('vb-sort')),
-      btn('vb-filter', 'filter', tr('絞り込み'), filterMenu, count('vb-filter')),
-      btn('vb-group', 'group', tr('グループ'), groupMenu),
-      btn('vb-cols', 'columns', tr('列の表示と集計'), columnsMenu)),
+      btn('vb-mode', 'table', tr('表・カードの切り替え'), tr('表'), modeMenu, el('span.vb-caret', '▾')),
+      btn('vb-sort', 'sort', tr('並べ替え'), tr('並べ替え'), viewSortMenu, count('vb-sort')),
+      btn('vb-filter', 'filter', tr('絞り込み'), tr('絞り込み'), filterMenu, count('vb-filter')),
+      btn('vb-group', 'group', tr('グループ'), tr('グループ'), groupMenu),
+      btn('vb-cols', 'columns', tr('列の表示と集計'), tr('設定'), columnsMenu)),
     el('span.grow'),
     el('button#panel-btn.tb-btn', { title: tr('設計'), 'aria-label': tr('設計'), on: { click: () => togglePanel() } }, icon('design')));
 }
@@ -3213,6 +3214,7 @@ function updateModeBtns() {
   const mode = $('vb-mode');
   mode.disabled = !has;
   mode.firstChild.replaceWith(icon(state.gallery ? 'gallery' : 'table'));
+  $('vb-mode-label').textContent = state.gallery ? tr('カード') : tr('表');
   for (const id of ['vb-sort', 'vb-filter', 'vb-group', 'vb-cols']) $(id).disabled = !cols;
   const v = state.key ? viewOf(state.key) : { sorts: [], filters: [] };
   // 集計の値での並べ替え・絞り込みも数える（グループにしているときだけ効く）

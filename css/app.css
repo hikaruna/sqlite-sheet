@@ -244,6 +244,11 @@ body.at-home .toolbar, body.at-home .fxbar { display: none; }
 .viewbar { flex: none; display: flex; align-items: center; gap: 4px; height: 38px; padding: 0 8px; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
 .vb-view { display: contents; }
 .vb-caret { font-size: 10px; margin-left: -3px; }
+/* ビューのボタンの名前は PC（ツールバーに入れたとき）だけ。スマホの帯はアイコンだけ */
+.vb-label { font-size: 12.5px; }
+body:not(.bars-merged) .vb-label { display: none; }
+/* PC でもツールバーに入りきらない幅ではアイコンだけに戻す */
+@media (max-width: 860px) { .vb-label { display: none; } }
 /* PC では数式バーをシートの中（表の真上）に置く */
 .sheet > .fxbar { flex: none; border-top: 1px solid var(--line); }
 body.at-home .viewbar { display: none; }
