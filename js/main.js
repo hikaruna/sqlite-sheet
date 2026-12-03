@@ -597,8 +597,10 @@ function onGlobalKey(e) {
   if (modKey(e) && e.key === '`') { e.preventDefault(); if (state.dbName) toggleConsole(); return; }
   if (modKey(e) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); return; }
   const inField = e.target.closest?.('input, textarea, select, [contenteditable]') && !e.target.classList.contains('grid-sink');
-  if (!inField && modKey(e) && e.key.toLowerCase() === 'z' && !e.target.classList?.contains('grid-sink')) {
-    e.preventDefault(); e.shiftKey ? doRedo() : doUndo();
+  // 元に戻す（Z）・やり直す（Shift+Z、Y）。表のセルではグリッドが受ける
+  const k = e.key.toLowerCase();
+  if (!inField && modKey(e) && (k === 'z' || k === 'y') && !e.target.classList?.contains('grid-sink')) {
+    e.preventDefault(); k === 'y' || e.shiftKey ? doRedo() : doUndo();
   }
 }
 
