@@ -1199,6 +1199,11 @@ body.in-gallery .fxbar, body.in-gallery .sym-row { display: none !important; }
 .g-key { flex: none; max-width: 40%; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; }
 .g-val { overflow: hidden; text-overflow: ellipsis; }
 .g-null { color: var(--text-3); font-style: italic; }
+/* カード・関連の表の外部キー：1行に入りきらないときは表と同じく値とラベルがそれぞれ「…」で縮む */
+:is(.g-title, .g-val, .rel-table td) > .fk-text { display: flex; align-items: baseline; }
+:is(.g-title, .g-val, .rel-table td) > .fk-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.g-title, .g-val, .rel-table td) > .fk-text > .fk-val { min-width: 2em; }
+.g-title .fk-label { font-weight: normal; }
 .g-band { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 8px; padding: 0 16px; overflow: hidden; white-space: nowrap;
   background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 14px; }
 .g-band-val { overflow: hidden; text-overflow: ellipsis; }
