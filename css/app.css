@@ -296,10 +296,15 @@ body.at-home .viewbar { display: none; }
 .dirty-dot { color: var(--warn); font-size: 10px; }
 
 /* ---------- グリッド ---------- */
+/*
+ * 表は4つの入れ物：左上の角・見出しの行（と集計行）・左に固定した欄（行番号と行の集計の列）・データ。
+ * 重なり順は入れ物ごとにここで1回だけ決める（角 ＞ 見出しの行 ＞ 範囲などのつまみ ＞ 左の欄 ＞ データ）。
+ * 入れ物は重なりのまとまり（isolation）を作るので、中の部品の z-index はその入れ物の中でしか効かない
+ */
 /* 端まで来たときに表が跳ね返らない（iOS のバウンド・Android の引っ張り表示をやめる） */
 .grid-scroll { position: absolute; inset: 0; overflow: auto; outline: none; overscroll-behavior: none; }
 .grid-header {
-  position: sticky; top: 0; z-index: 5; display: flex; height: 34px; /* 本体の結合セル（3）・グループの区切り線と入力欄（4）より上 */
+  position: sticky; top: 0; z-index: 5; isolation: isolate; display: flex; height: 34px; /* 幅のつまみが下の集計行に重なるので、集計行より上 */
   background: var(--surface-2); border-bottom: 1px solid var(--line-strong);
 }
 .gh-corner {
@@ -324,7 +329,7 @@ body.at-home .viewbar { display: none; }
 .gh-cell:hover { background: var(--surface-3); }
 /* 集計行：見出しのすぐ下に固定する（top は見出しの高さに合わせて grid.js が上書きする）。見た目は行の集計の列（.gc.frozen）に合わせる。高さは grid.js の SH と同じ */
 .grid-sum {
-  position: sticky; top: 34px; z-index: 5; display: flex; height: 30px;
+  position: sticky; top: 34px; z-index: 4; isolation: isolate; display: flex; height: 30px;
   background: var(--surface-2); border-bottom: 1px solid var(--line-strong); color: var(--text-2);
 }
 .gs-corner { position: sticky; left: 0; z-index: 2; flex: none; height: 100%; background: var(--surface-2); border-right: 1px solid var(--line-strong); }
@@ -372,9 +377,15 @@ body.at-home .viewbar { display: none; }
 .gh-add:hover { color: var(--accent); background: var(--surface-3); }
 
 .grid-inner { position: relative; }
+/* 左の欄：横にスクロールしても左に残る。行は grid.js がデータの行と同じ位置・高さで置く */
+.grid-left { position: sticky; left: 0; z-index: 2; isolation: isolate; height: 100%; }
+.grid-body { position: absolute; inset: 0; z-index: 1; isolation: isolate; }
+/* 範囲・列・行を広げるつまみ（タッチ端末）。左の欄の列を選んでもつかめるよう左の欄より上。つまみの外は下へ通す */
+.grid-over { position: absolute; inset: 0; z-index: 3; isolation: isolate; pointer-events: none; }
+.grid-over > * { pointer-events: auto; }
 .gr { position: absolute; left: 0; display: flex; height: 28px; line-height: 27px; }
 .gr-head {
-  position: sticky; left: 0; z-index: 2; flex: none; height: 100%; /* 結合したセル（z-index: 1）より上。横にスクロールしても隠れない */
+  position: relative; flex: none; height: 100%;
   display: flex; align-items: center; justify-content: flex-end; padding-right: 8px;
   background: var(--surface-2); border-right: 1px solid var(--line-strong); border-bottom: 1px solid var(--line);
   color: var(--text-3); font: 11px var(--mono); cursor: pointer; user-select: none;
@@ -388,11 +399,10 @@ body.at-home .viewbar { display: none; }
 .gc.g-top { z-index: 1; }
 /* 選択の色は半透明なので、下に隠れた行のセルの色と重ならないよう、不透明な地の上に乗せる */
 .gr .gc.g-top.sel { background: linear-gradient(var(--sel), var(--sel)) var(--surface); }
-/* 行の集計の列は行番号の右に固定する（横にスクロールしても残る）。結合した先頭のセルは、下の行の同じ列のセルより上 */
-.gc.frozen, .gh-cell.frozen { position: sticky; z-index: 2; border-right: 1px solid var(--line-strong); }
-.gc.frozen { background: var(--surface-2); color: var(--text-2); font-weight: normal; }
-.gc.frozen.g-top { z-index: 3; }
-.gh-cell.frozen { background: var(--surface-2); }
+/* 行の集計の列は行番号の右に固定する（データの行は左の欄の中、見出しは sticky）。結合した先頭のセルは、下の行の同じ列のセルより上 */
+.gc.frozen, .gh-cell.frozen { border-right: 1px solid var(--line-strong); background: var(--surface-2); }
+.gh-cell.frozen { position: sticky; z-index: 2; }
+.gc.frozen { color: var(--text-2); font-weight: normal; }
 .gr .gc.frozen.sel { background: linear-gradient(var(--sel), var(--sel)) var(--surface-2); }
 .gr.g-start::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--text-3); z-index: 4; pointer-events: none; }
 .gr.new .gr-head { color: var(--accent); font-size: 13px; }
@@ -447,9 +457,7 @@ body.at-home .viewbar { display: none; }
 .gc.num.has-label:not(.wrap) .fk-label { float: none; order: -1; margin: 0 6px 0 0; }
 .gr.new .gc { background: transparent; }
 .gr.new .placeholder { color: var(--text-3); font-size: 12px; }
-/* 押せるのは「＋」だけ（行は「＋」を左に残すために表の幅いっぱいにしている） */
-.gr.row-adder { display: flex; pointer-events: none; }
-.gr.row-adder .gr-head { pointer-events: auto; cursor: pointer; }
+/* 左の欄の「＋」だけの行（データの行はない） */
 .gr.row-adder .gr-head { color: var(--text-3); font-size: 16px; background: none; }
 .gr.row-adder:hover .gr-head { color: var(--accent); background: var(--surface-3); }
 .gr.row-adder.cur .gr-head { color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
@@ -970,7 +978,8 @@ body.dropping::after {
   body:not(.at-home) #app { touch-action: pan-x pan-y; }
   /* シート画面では、横に引ききってもブラウザの「戻る・進む」にしない（Android Chrome） */
   html:has(body:not(.at-home)), body:not(.at-home) { overscroll-behavior-x: none; }
-  .grid-body, .gh-cell, .tabs, .form-label { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  /* 表は行の入れ物（左の欄とデータ）だけ。入力欄（.grid-sink）に受け継がせると iPhone で入力できなくなる */
+  .grid-rows, .gh-cell, .tabs, .form-label { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   /* キーボードが出たら、見える範囲に収める */
   #app { height: var(--vvh, 100%); transform: translateY(var(--vvtop, 0px)); }
   /* iPhone は 16px 未満の入力欄をタップすると画面を拡大して戻さないので、入力欄の文字は 16px にする */
