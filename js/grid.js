@@ -31,13 +31,13 @@ const loadZoom = () => { try { const v = Number(localStorage.getItem('grid-zoom'
 
 export const NULL_LABEL = 'NULL';
 
-/** カードや関連の表に出すセルの中身（NULL は薄く、BLOB は種類と大きさ、外部キーは参照先の名前） */
+/** カードや関連の表に出すセルの中身（NULL は薄く、BLOB は種類と大きさ、外部キーは表と同じく値に参照先の名前を添える） */
 export function cellText(row, c) {
   const v = row.values[c];
   if (v == null) return el('span.g-null', NULL_LABEL);
   if (v instanceof Uint8Array) return `${sniff(v).label} ${fmtBytes(v.length)}`;
   const label = row.labels?.[c];
-  return label != null ? String(label) : String(v);
+  return label != null ? el('span.fk-text', el('span.fk-val', String(v)), el('span.fk-label', String(label))) : String(v);
 }
 
 /** 集計行の集計の種類（シートの設定の summary の値）。num は数の列だけで選べる */

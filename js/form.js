@@ -246,7 +246,7 @@ export class FormView {
     return { box, value, note: el('div') };
   }
 
-  /** show の値を入れる（表のセルと同じ見せ方：NULL は薄く、空文字は何も出さない、外部キーは参照先の名前） */
+  /** show の値を入れる（表のセルと同じ見せ方：NULL は薄く、空文字は何も出さない、外部キーは値に参照先の名前を添える） */
   fillShow() {
     const g = this.grid, row = this.row;
     this.fields.forEach((f, c) => {
