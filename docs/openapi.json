@@ -143,6 +143,8 @@
           "sql": { "type": "string", "description": "クエリシートの SQL。`type` が `query` のときだけ書き、そのときは必須" },
           "widths": { "type": "object", "additionalProperties": { "type": "number", "exclusiveMinimum": 0 }, "description": "列の幅。`{ 列名: 幅(px) }`", "example": { "名前": 180 } },
           "heights": { "type": "array", "items": { "$ref": "#/components/schemas/RowHeight" }, "description": "行の高さ" },
+          "headHeight": { "type": "number", "exclusiveMinimum": 0, "description": "列の見出しの行の高さ(px)。省けば既定の高さ", "example": 60 },
+          "headWrap": { "type": "array", "items": { "type": "string" }, "description": "見出しを折り返す列の名前。見出しの高さに入りきらない分は切る。無い列は無視する", "example": ["説明"] },
           "format": { "$ref": "#/components/schemas/CellFormats" },
           "sort": { "type": "array", "items": { "type": "string", "pattern": "^.+:(asc|desc)$" }, "description": "並べ替え。`列名:asc` か `列名:desc`。前ほど優先。無い列は開くときに無視する", "example": ["日付:desc"] },
           "filter": { "type": "array", "items": { "$ref": "#/components/schemas/Filter" }, "description": "絞り込み。すべて満たす行に絞る。無い列は開くときに無視する" },

@@ -2480,6 +2480,15 @@ async function renameSchema({ fromTable, toTable, cols }) {
       localStorage.removeItem(wk(fromTable));
       localStorage.setItem(wk(toTable), JSON.stringify(widths));
     }
+    // 見出しの高さと、見出しを折り返す列も新しい名前へ
+    const hk = (t) => `hh:${state.dbName}/${t}`, hwk = (t) => `hw:${state.dbName}/${t}`;
+    const hh = localStorage.getItem(hk(fromTable));
+    if (hh != null) { localStorage.removeItem(hk(fromTable)); localStorage.setItem(hk(toTable), hh); }
+    const hw = JSON.parse(localStorage.getItem(hwk(fromTable)) || 'null');
+    if (hw) {
+      localStorage.removeItem(hwk(fromTable));
+      localStorage.setItem(hwk(toTable), JSON.stringify(hw.map((c) => cols.find(([a]) => a === c)?.[1] ?? c)));
+    }
   } catch { /* 見た目の設定なので失敗しても続ける */ }
   await refreshObjects();
   if (wasOpen) await showSheet(toKey, { keepView: true });
@@ -3800,6 +3809,24 @@ function gridHooks(kind) {
       const sheet = state.key;
       undo.push({ label: tr('「{0}」の列幅の変更', [sheet.slice(2)]), sheet, col: changes[0].name, undoFn: () => apply((x) => x.before), redoFn: () => apply((x) => x.after) });
     },
+    // 見出しの高さも元に戻せる。before / after: 高さ（null は既定）
+    onHeadHeight: (key, before, after) => {
+      const apply = (h) => {
+        if (state.grid?.source.widthKey === key) { state.grid.setHeadHeight(h); return; }
+        try { if (h == null) localStorage.removeItem('hh:' + key); else localStorage.setItem('hh:' + key, String(h)); } catch { /* 無視 */ }
+      };
+      const sheet = state.key;
+      undo.push({ label: tr('「{0}」の見出しの高さの変更', [sheet.slice(2)]), sheet, undoFn: () => apply(before), redoFn: () => apply(after) });
+    },
+    // 見出しの折り返しも元に戻せる。before / after: 折り返す列の名前の配列
+    onHeadWrap: (key, before, after) => {
+      const apply = (names) => {
+        if (state.grid?.source.widthKey === key) { state.grid.setHeadWrap(names); return; }
+        try { if (names.length) localStorage.setItem('hw:' + key, JSON.stringify(names)); else localStorage.removeItem('hw:' + key); } catch { /* 無視 */ }
+      };
+      const sheet = state.key;
+      undo.push({ label: tr('「{0}」の見出しの折り返し', [sheet.slice(2)]), sheet, undoFn: () => apply(before), redoFn: () => apply(after) });
+    },
     // セルごとの書式も元に戻せる。before / after: 既定と違うセルのキーの配列
     onFormat: (name, key, before, after) => {
       updateFormatButtons(); refreshFormatViews();
@@ -4215,7 +4242,7 @@ function headerMenu(c, anchor) {
       { label: tr('{0} 列を隠す', [cols.length]), icon: '◌', disabled: !canHide(names), action: () => hideColumns(names) },
       '-',
       ...formatItems(),
-      '-', sizeItem('col', cols, anchor),
+      '-', sizeItem('col', cols, anchor), headWrapItem(names),
       ...cellSection('col'),
     ];
     if (isTable) items.push('-',
@@ -4239,7 +4266,7 @@ function headerMenu(c, anchor) {
     sheetLabel().set === col.name
       ? { label: tr('ラベル列を自動に戻す'), icon: icon('label'), action: () => chooseLabel(null) }
       : { label: tr('ラベル列にする'), icon: icon('label'), action: () => chooseLabel(col.name) },
-    '-', sizeItem('col', [c], anchor),
+    '-', sizeItem('col', [c], anchor), headWrapItem([col.name]),
     ...cellSection('col'),
   ];
   if (isTable) {
@@ -4311,6 +4338,12 @@ function aggFilterPopover(anchor) {
  * 「列の幅を変更…」「行の高さを変更…」。選ぶと同じ場所にサブメニュー（数値で指定・データに合わせる）を出す。
  * kind が 'col' なら targets は列の番号の並び、'row' なら [基準の行]（行ごと選んでいればその範囲が対象）
  */
+/** 列メニューの「見出しを折り返す」：names の列の見出しの折り返しを切り替える（すべて折り返していれば外す） */
+function headWrapItem(names) {
+  const g = state.grid, on = names.length > 0 && names.every((n) => g.isHeadWrap(n));
+  return { label: tr('見出しを折り返す'), icon: on ? '✓' : '', disabled: !names.length, action: () => g.toggleHeadWrap(names, !on) };
+}
+
 function sizeItem(kind, targets, anchor) {
   const g = state.grid, col = kind === 'col';
   const at = anchor instanceof Element ? anchor : (anchor?.x != null ? anchor : $('sheet-head'));

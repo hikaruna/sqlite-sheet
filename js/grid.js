@@ -10,7 +10,8 @@ import { toClipboard, fromHtml, parseTsv, fit, BLOB_LIMIT } from './clipboard.js
 export const TOUCH = matchMedia('(hover: none) and (pointer: coarse)').matches;
 const RH = TOUCH ? 34 : 28; // 行の高さ
 const LONG_PRESS = 500;
-const HH = 34;          // 見出しの高さ
+const HH = 34;          // 見出しの既定の高さ（変えた高さは localStorage の 'hh:' に持つ）
+const MAX_HH = 300;     // 見出しの高さの上限
 const SH = 30;          // 集計行の高さ
 const RHW = 56;         // 行番号の幅
 const AGG_W = 80;       // 行の集計の列の既定の幅（変えた幅はグループの設定の aggWidth に持つ）
@@ -71,6 +72,8 @@ export class Grid {
     this.editing = null;   // { mode: 'enter'|'edit', r, c, start（開いたときのフォームの文字列） }
     this.draft = null;     // 新しい行の下書き { values: [列ごとの文字列|null|undefined(未入力)], errors: {c: msg} }
     this.widths = this.loadWidths();
+    this.headHeight = this.loadHeadHeight(); // 見出しの高さ（変えていなければ null で既定の HH）
+    this.headWrap = this.loadHeadWrap();     // 見出しを折り返す列の名前の Set
     this.heights = this.loadHeights(); // 保存してある行の高さ {行の見分け方(JSON): 高さ}
     this.manualHeights = new Map(); // 自分で決めた高さ {何行目: 高さ}
     this.autoHeights = new Map();   // 折り返した文字に合わせた自動の高さ {何行目: 高さ}（保存しない）
@@ -119,7 +122,9 @@ export class Grid {
     });
   }
   /** 見出し（と集計行）の高さ */
-  get headH() { return HH + (this.sumEl ? SH : 0); }
+  get headH() { return this.hh + (this.sumEl ? SH : 0); }
+  /** 見出しの行だけの高さ */
+  get hh() { return this.headHeight ?? HH; }
 
   openDraft() {
     if (this.draft) return;
@@ -899,19 +904,98 @@ export class Grid {
   }
   totalW() { return this.colX(this.cols.length) + (this.hooks.onAddColumn ? 48 : 0); }
 
+  // ---------- 見出しの高さと折り返し ----------
+  // 見出しは1行なので、高さは表（ビュー）ごとに1つ。折り返しは列ごと（列名で覚える）
+  loadHeadHeight() {
+    const h = Number(localStorage.getItem('hh:' + this.source.widthKey));
+    return Number.isFinite(h) && h > 0 ? h : null;
+  }
+  loadHeadWrap() {
+    try { return new Set(JSON.parse(localStorage.getItem('hw:' + this.source.widthKey) || '[]')); } catch { return new Set(); }
+  }
+  /** 見出しの高さを h にする（null で既定に戻す）。元に戻す・やり直すからも呼ぶ */
+  setHeadHeight(h) {
+    this.headHeight = h == null || h === HH ? null : h;
+    try {
+      if (this.headHeight == null) localStorage.removeItem('hh:' + this.source.widthKey);
+      else localStorage.setItem('hh:' + this.source.widthKey, String(this.headHeight));
+    } catch { /* 無視 */ }
+    this.renderHeader(); this.render(); this.placeSink();
+  }
+  /** 見出しの高さを変えて知らせる（元に戻すに積むため） */
+  commitHeadHeight(h) {
+    const before = this.headHeight;
+    this.setHeadHeight(h == null ? null : Math.min(MAX_HH, Math.max(MIN_H, Math.round(h))));
+    if (before !== this.headHeight) this.hooks.onHeadHeight?.(this.source.widthKey, before, this.headHeight);
+  }
+  /** 見出しを折り返す列を names にする。元に戻す・やり直すからも呼ぶ */
+  setHeadWrap(names) {
+    this.headWrap = new Set(names);
+    try {
+      if (names.length) localStorage.setItem('hw:' + this.source.widthKey, JSON.stringify([...names]));
+      else localStorage.removeItem('hw:' + this.source.widthKey);
+    } catch { /* 無視 */ }
+    this.renderHeader();
+  }
+  isHeadWrap(name) { return this.headWrap.has(name); }
+  /** 列 names の見出しの折り返しを on にする・外す。変わったら知らせる */
+  toggleHeadWrap(names, on) {
+    const before = [...this.headWrap], next = new Set(before);
+    for (const n of names) { if (on) next.add(n); else next.delete(n); }
+    const after = [...next];
+    if (after.length === before.length && after.every((n) => this.headWrap.has(n))) return;
+    this.setHeadWrap(after);
+    this.hooks.onHeadWrap?.(this.source.widthKey, before, after);
+  }
+  /** 見出しの高さを、見出しの文字が全部見える高さに合わせる（境目のダブルクリック） */
+  autoFitHead() {
+    const names = [...this.header.querySelectorAll('.gh-name')];
+    const need = Math.max(HH, ...names.map((x) => Math.ceil(x.scrollHeight) + 8));
+    this.commitHeadHeight(Math.min(MAX_HH, need));
+  }
+  /** 見出しの下の境目のドラッグで高さを変える */
+  startHeadResize(e) {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const now = Date.now(), last = this.lastHeadDown;
+    this.lastHeadDown = now;
+    // ダブルクリックは押した間隔で判定する（1回目の後に見出しが描き直されると dblclick が届かないことがある）
+    if (last && now - last < 450) { this.lastHeadDown = null; this.autoFitHead(); return; }
+    const startY = e.clientY, start = this.headHeight, base = this.hh;
+    let h = base, moved = false;
+    const onMove = (ev) => {
+      moved = true;
+      h = Math.min(MAX_HH, Math.max(MIN_H, Math.round(base + (ev.clientY - startY) / this.z)));
+      this.headHeight = h; this.renderHeader(); this.render();
+    };
+    const up = () => {
+      removeEventListener('pointermove', onMove); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      this.headHeight = start;
+      if (!moved || h === base) { if (moved) { this.renderHeader(); this.render(); } return; }
+      this.commitHeadHeight(h);
+    };
+    addEventListener('pointermove', onMove); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  }
+
   // ---------- 見出し ----------
   renderHeader() {
     const h = this.header;
     h.replaceChildren();
     h.style.width = this.totalW() + 'px';
+    h.style.height = this.hh + 'px';
+    if (this.sumEl) this.sumEl.style.top = this.hh + 'px';
     this.inner.style.width = this.totalW() + 'px';
-    h.append(el('div.gh-corner', { style: { width: RHW + 'px' }, title: tr('すべて選択'), on: { mousedown: (e) => { e.preventDefault(); this.selectAll(); } } }));
+    h.append(el('div.gh-corner', { style: { width: RHW + 'px' }, title: tr('すべて選択'), on: { mousedown: (e) => { e.preventDefault(); this.selectAll(); } } },
+      // 見出しの下の境目（ドラッグで高さを変える・ダブルクリックで見出しの文字に合わせる）
+      el('div.gh-hresize', { title: tr('ドラッグで見出しの高さを変更・ダブルクリックで中身に合わせる'), on: {
+        pointerdown: (e) => this.startHeadResize(e), mousedown: (e) => e.stopPropagation(), dblclick: (e) => { e.preventDefault(); e.stopPropagation(); },
+      } })));
     this.cols.forEach((col, c) => {
       if (this.isHidden(c)) return;
       const cell = el('div.gh-cell', {
         dataset: { c },
         style: { width: this.colW(c) + 'px', ...(this.isFrozen(c) ? { left: RHW + 'px' } : {}) },
-        class: [col.readonly ? 'ro' : '', this.isFrozen(c) ? 'frozen' : '', this.flash?.cols.has(c) && Date.now() < this.flash.until ? 'flash' : ''].join(' ').trim(),
+        class: [col.readonly ? 'ro' : '', this.isFrozen(c) ? 'frozen' : '', !col.agg && this.headWrap.has(col.name) ? 'wrap' : '', this.flash?.cols.has(c) && Date.now() < this.flash.until ? 'flash' : ''].join(' ').trim(),
         title: col.agg ? col.label : col.title || '',
         on: {
           pointerdown: (e) => {

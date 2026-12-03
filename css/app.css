@@ -299,7 +299,7 @@ body.at-home .viewbar { display: none; }
 /* 端まで来たときに表が跳ね返らない（iOS のバウンド・Android の引っ張り表示をやめる） */
 .grid-scroll { position: absolute; inset: 0; overflow: auto; outline: none; overscroll-behavior: none; }
 .grid-header {
-  position: sticky; top: 0; z-index: 3; display: flex; height: 34px;
+  position: sticky; top: 0; z-index: 5; display: flex; height: 34px; /* 本体の結合セル（3）・グループの区切り線と入力欄（4）より上 */
   background: var(--surface-2); border-bottom: 1px solid var(--line-strong);
 }
 .gh-corner {
@@ -322,9 +322,9 @@ body.at-home .viewbar { display: none; }
 .gh-more:empty { display: none; }
 .gh-more > * { flex: none; margin-left: 4px; }
 .gh-cell:hover { background: var(--surface-3); }
-/* 集計行：見出しのすぐ下に固定する。見た目は行の集計の列（.gc.frozen）に合わせる。高さは grid.js の SH と同じ */
+/* 集計行：見出しのすぐ下に固定する（top は見出しの高さに合わせて grid.js が上書きする）。見た目は行の集計の列（.gc.frozen）に合わせる。高さは grid.js の SH と同じ */
 .grid-sum {
-  position: sticky; top: 34px; z-index: 3; display: flex; height: 30px;
+  position: sticky; top: 34px; z-index: 5; display: flex; height: 30px;
   background: var(--surface-2); border-bottom: 1px solid var(--line-strong); color: var(--text-2);
 }
 .gs-corner { position: sticky; left: 0; z-index: 2; flex: none; height: 100%; background: var(--surface-2); border-right: 1px solid var(--line-strong); }
@@ -335,6 +335,8 @@ body.at-home .viewbar { display: none; }
 .gs-cell.num { text-align: right; }
 .gs-cell.frozen { position: sticky; z-index: 2; background: var(--surface-2); border-right: 1px solid var(--line-strong); }
 .gh-name { text-overflow: ellipsis; white-space: nowrap; }
+/* 見出しの折り返し（列ごとの書式）：上下中央に置き、見出しの高さに入りきらない分は切る */
+.gh-cell.wrap .gh-name { white-space: normal; overflow-wrap: anywhere; line-height: 1.3; max-height: 100%; padding: 2px 0; }
 .gh-spacer { flex: 1; }
 .gh-badge {
   flex: none; font-size: 10px; font-weight: 600; line-height: 16px; padding: 0 4px; border-radius: 4px;
@@ -360,6 +362,8 @@ body.at-home .viewbar { display: none; }
 .gh-resize { position: absolute; right: -3px; top: 0; bottom: 0; width: 7px; cursor: col-resize; z-index: 1; }
 .gh-resize:hover { background: var(--accent-line); }
 /* 行番号の欄の下の境目：ドラッグで行の高さを変える（下の行に隠れないよう行の内側に置く） */
+.gh-hresize { position: absolute; left: 0; right: 0; bottom: -3px; height: 7px; cursor: row-resize; z-index: 1; touch-action: none; }
+.gh-hresize:hover { background: var(--accent-line); }
 .gr-resize { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; cursor: row-resize; z-index: 1; }
 .gr-resize:hover { background: var(--accent-line); }
 .gh-add {

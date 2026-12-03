@@ -454,6 +454,10 @@ export function collectSheets(dbKey, keys, queries) {
     if (w && typeof w === 'object' && Object.keys(w).length) s.widths = w;
     const h = Object.entries(readJson('h:' + sk, {}) || {}).map(([id, px]) => [toRowKey(id), px]).filter(([rk]) => rk !== undefined);
     if (h.length) s.heights = h;
+    const hh = Number(localStorage.getItem('hh:' + sk));
+    if (Number.isFinite(hh) && hh > 0) s.headHeight = hh;
+    const hw = readJson('hw:' + sk, []);
+    if (Array.isArray(hw) && hw.length) s.headWrap = hw;
     const f = {};
     for (const [name, def] of Object.entries(CELL_FORMATS)) {
       const cells = (readJson(def.store + sk, []) || []).map((c) => {
@@ -492,6 +496,9 @@ export async function applySheets(dbKey, sheets, pkOf) {
     const sv = cleanSheetView(s);
     if (sv) writeSheetView(dbKey, key, sv);
     if (s.viewKey) writeViewKey(dbKey, key, s.viewKey);
+    // 見出しの高さと折り返し（折り返しは列名だけ。無い列は使わないだけ）
+    if (typeof s.headHeight === 'number' && s.headHeight > 0) try { localStorage.setItem('hh:' + sk, String(Math.round(s.headHeight))); } catch { /* 無視 */ }
+    if (Array.isArray(s.headWrap)) { const hw = s.headWrap.filter((x) => typeof x === 'string'); if (hw.length) writeJson('hw:' + sk, hw); }
     if (!s.widths && !s.heights && !s.format) continue;
     const pk = s.type === 'table' ? await pkOf(s.name) : null;
     if (s.type === 'table' && !pk) continue; // 無いテーブル
