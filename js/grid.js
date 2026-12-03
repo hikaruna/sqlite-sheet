@@ -266,7 +266,14 @@ export class Grid {
     this.header = el('div.grid-header');
     // 集計行：集計を選んだ列があるときだけ、見出しのすぐ下に固定して出す
     this.sumEl = this.summarySpecs().length ? el('div.grid-sum') : null;
-    this.body = el('div.grid-body');
+    // 表の本体は「左に固定した欄（行番号・行の集計の列）」と「データ」の2つの入れ物に分ける。
+    // 重なり順は入れ物ごとに CSS で1回だけ決め、中の部品の z-index は入れ物の中でしか効かない（#55）
+    this.leftRows = el('div.grid-rows');
+    this.left = el('div.grid-left', this.leftRows);
+    this.dataRows = el('div.grid-rows');
+    this.body = el('div.grid-body', this.dataRows);
+    // 範囲・列・行を広げるつまみは、左の欄より上の入れ物に置く（左の欄の列を選んでもつかめるように）
+    this.over = el('div.grid-over');
     this.sink = el('textarea.grid-sink', { spellcheck: false, autocomplete: 'off', rows: 1, 'aria-label': tr('セル入力') });
     // タッチ端末：選んでいるだけのときはキーボードを出さない（編集を始めたら出す）
     if (TOUCH) this.sink.inputMode = 'none';
@@ -280,7 +287,10 @@ export class Grid {
     this.heightKnob = TOUCH ? el('div.gh-knob.gr-knob', { hidden: true, title: tr('ドラッグで高さを変更・ダブルクリックで中身に合わせる'), on: {
       pointerdown: (e) => { this.lastTouch = Date.now(); this.startRowResize(e, this.range().r1, 'pointer'); },
     } }) : null;
-    this.inner.append(this.body, this.sink, this.handle, ...this.colHandles, ...this.rowHandles, ...(this.heightKnob ? [this.heightKnob] : []));
+    this.body.append(this.sink);
+    this.over.append(this.handle, ...this.colHandles, ...this.rowHandles);
+    if (this.heightKnob) this.left.append(this.heightKnob);
+    this.inner.append(this.left, this.body, this.over);
     this.scroll.append(this.header, ...(this.sumEl ? [this.sumEl] : []), this.inner);
     // 長い表を一気に移動するつまみ（指で操作しているときだけ。電話帳の右端のつまみのようなもの）
     this.fastThumb = el('div.fs-thumb', { on: { pointerdown: (e) => this.startFastScroll(e) } });
@@ -309,9 +319,11 @@ export class Grid {
       if (this.aggN && (this.cur.c === 0 || this.ext.c === 0)) this.placeSink();
     }, { passive: true });
     new ResizeObserver(() => this.render()).observe(this.scroll);
-    this.body.addEventListener('mousedown', (e) => this.onMouseDown(e));
-    this.body.addEventListener('pointerdown', (e) => this.onTouchDown(e));
-    this.body.addEventListener('contextmenu', (e) => this.onContextMenu(e));
+    for (const pane of [this.left, this.body]) {
+      pane.addEventListener('mousedown', (e) => this.onMouseDown(e));
+      pane.addEventListener('pointerdown', (e) => this.onTouchDown(e));
+      pane.addEventListener('contextmenu', (e) => this.onContextMenu(e));
+    }
     this.sink.addEventListener('keydown', (e) => this.onKey(e));
     this.sink.addEventListener('input', () => this.onSinkInput());
     this.sink.addEventListener('compositionstart', () => { if (!this.editing) this.beginEdit('enter', ''); });
@@ -611,7 +623,7 @@ export class Grid {
       });
     }
     probe.append(...cells);
-    this.body.append(probe);
+    (this.isFrozen(c) ? this.left : this.body).append(probe); // その列が描かれる入れ物で測る
     const w = Math.max(MIN_W, ...cells.map((x) => x.offsetWidth));
     probe.remove();
     return Math.ceil(w) + 2;
@@ -897,11 +909,10 @@ export class Grid {
   }
 
   colW(c) { if (this.isHidden(c)) return 0; const col = this.cols[c]; return this.widths[col.name] ?? (col.agg ? AGG_W : col.width ?? (col.width = autoWidth(col))); }
-  /** 列の左端。左に固定した集計の列は、横のスクロールに付いていく位置 */
-  colX(c) {
-    if (this.isFrozen(c)) return RHW + this.scroll.scrollLeft / this.z;
-    let x = RHW; for (let i = 0; i < c; i++) x += this.colW(i); return x;
-  }
+  /** 列の左端（表の中の位置） */
+  colX(c) { let x = RHW; for (let i = 0; i < c; i++) x += this.colW(i); return x; }
+  /** 列が見えている左端（表の中の位置）。左に固定した集計の列は横のスクロールに付いていく。入力欄・つまみを置くのに使う */
+  shownX(c) { return this.isFrozen(c) ? RHW + this.scroll.scrollLeft / this.z : this.colX(c); }
   totalW() { return this.colX(this.cols.length) + (this.hooks.onAddColumn ? 48 : 0); }
 
   // ---------- 見出しの高さと折り返し ----------
@@ -1234,11 +1245,12 @@ export class Grid {
   render() {
     // つまんでいる間は描き直さない。指の下のセルを作り直すと、iPhone はその指の続きの操作を届けなくなる
     if (this.pinching) return;
-    const { first, last } = this.rowRange(), ctx = this.rowCtx();
-    const frag = document.createDocumentFragment();
+    const { first, last } = this.rowRange();
     this.blobUsed = new Set();
-    for (let r = first; r <= last; r++) frag.append(this.rowEl(r, ctx));
-    this.body.replaceChildren(frag);
+    this.left.style.width = this.leadW + 'px';
+    const [fl, fd] = this.rowsFrag([[first, last]]);
+    this.leftRows.replaceChildren(fl);
+    this.dataRows.replaceChildren(fd);
     this.shown = { first, last };
     this.loadImages();
     this.host.classList.toggle('no-sel', this.none);
@@ -1257,49 +1269,58 @@ export class Grid {
     const { first, last } = this.rowRange(), s = this.shown;
     if (!s || first > s.last || last < s.first) return this.render(); // 重なりがなければ全部描く
     if (first !== s.first || last !== s.last) {
-      for (const rowEl of this.body.querySelectorAll(':scope > .gr[data-r]')) {
+      for (const rowEl of this.rowEls()) {
         const r = +rowEl.dataset.r;
         if (r < first || r > last) rowEl.remove();
       }
-      const ctx = this.rowCtx(), frag = document.createDocumentFragment();
-      for (let r = first; r < s.first; r++) frag.append(this.rowEl(r, ctx));
-      for (let r = s.last + 1; r <= last; r++) frag.append(this.rowEl(r, ctx));
-      this.body.append(frag);
+      const [fl, fd] = this.rowsFrag([[first, s.first - 1], [s.last + 1, last]]);
+      this.leftRows.append(fl);
+      this.dataRows.append(fd);
       this.shown = { first, last };
       this.loadImages();
     }
     this.placeSink(); // 編集中の入力欄は、横の位置で幅が変わる
   }
 
-  /** 1 行分の要素 */
-  rowEl(r, { r0, r1, c0, c1, widths }) {
+  /** 描いている行の要素（左の欄とデータの両方） */
+  rowEls() { return [...this.leftRows.children, ...this.dataRows.children]; }
+
+  /** ranges（[最初の行, 最後の行] の並び）の行を作り、[左の欄の行, データの行] の2つのフラグメントで返す */
+  rowsFrag(ranges) {
+    const ctx = this.rowCtx(), fl = document.createDocumentFragment(), fd = document.createDocumentFragment();
+    for (const [a, b] of ranges) for (let r = a; r <= b; r++) this.rowEl(r, ctx, fl, fd);
+    return [fl, fd];
+  }
+
+  /** 1 行分の要素を作り、左の欄の行を fl に、データの行を fd に足す（行を足す「＋」だけの行は左の欄だけ） */
+  rowEl(r, { r0, r1, c0, c1, widths }, fl, fd) {
     const isNew = r === this.newRowIndex;
     if (isNew && !this.draft) {
       // 下書きを開いていないときは、行番号欄の「＋」だけ（列追加の「＋」と対になる見た目）
       const here = this.cur.r === r;
-      // 行は表の幅いっぱいにする（行番号の欄と同じく、横にスクロールしても「＋」が左に残るように）
-      return el('div.gr.row-adder', { class: here ? 'cur' : '', style: { top: this.rowY(r) + 'px', width: this.totalW() + 'px' }, dataset: { r } },
-        el('div.gr-head', { style: { width: RHW + 'px' }, title: tr('行を追加（最後の行で ↓ でも開きます）') }, tr('＋')));
+      fl.append(el('div.gr.row-adder', { class: here ? 'cur' : '', style: { top: this.rowY(r) + 'px' }, dataset: { r } },
+        el('div.gr-head', { style: { width: RHW + 'px' }, title: tr('行を追加（最後の行で ↓ でも開きます）') }, tr('＋'))));
+      return;
     }
     const row = isNew ? null : this.rowAt(r);
     const rowSel = r >= r0 && r <= (this.mergedEnd() ?? r1); // 結合したセルを選んでいれば、その行すべて
     const draft = isNew ? this.draft : null;
     const h = this.rowH(r);
     const gStart = this.groupN > 0 && !isNew && this.isGroupStart(r, row);
-    const rowEl = el('div.gr', {
-      class: [isNew ? 'new draft' : (row && this.source.isPendingRow?.(row) ? 'pending' : ''), h > RH ? 'tall' : '', gStart && r > 0 ? 'g-start' : ''].join(' ').trim(),
-      // 行の高さを変えても文字が縦の真ん中に来るよう、行の line-height をセルが受け継ぐ
-      style: { top: this.rowY(r) + 'px', width: this.totalW() + 'px', ...(h !== RH ? { height: h + 'px', lineHeight: (h - 1) + 'px' } : {}) },
-      dataset: { r },
-    });
-    rowEl.append(el('div.gr-head', {
+    const cls = [isNew ? 'new draft' : (row && this.source.isPendingRow?.(row) ? 'pending' : ''), h > RH ? 'tall' : '', gStart && r > 0 ? 'g-start' : ''].join(' ').trim();
+    // 行の高さを変えても文字が縦の真ん中に来るよう、行の line-height をセルが受け継ぐ。左の欄とデータで位置と高さを揃える
+    const style = { top: this.rowY(r) + 'px', ...(h !== RH ? { height: h + 'px', lineHeight: (h - 1) + 'px' } : {}) };
+    const leftEl = el('div.gr', { class: cls, style, dataset: { r } });
+    // データの行は左の欄の幅だけ右から始める（列の位置 colX と同じ）
+    const rowEl = el('div.gr', { class: cls, style: { ...style, left: this.leadW + 'px', width: (this.totalW() - this.leadW) + 'px' }, dataset: { r } });
+    leftEl.append(el('div.gr-head', {
       class: rowSel ? 'hl' : '',
       style: { width: RHW + 'px' },
       title: isNew ? tr('新しい行（行を離れると保存・Esc で取り消し）') : '',
     }, isNew ? '✎' : String(r + 1), isNew ? null : this.rowResizer(r)));
     for (let c = 0; c < this.cols.length; c++) {
       if (this.isHidden(c)) continue;
-      const cell = el('div.gc', { style: { width: widths[c] + 'px', ...(this.isFrozen(c) ? { left: RHW + 'px' } : {}) }, dataset: { c } });
+      const cell = el('div.gc', { style: { width: widths[c] + 'px' }, dataset: { c } });
       const col = this.cols[c];
       if (this.isFrozen(c)) cell.classList.add('frozen');
       if (col.align === 'right') cell.classList.add('num');
@@ -1338,9 +1359,10 @@ export class Grid {
           on: { mousedown: (e) => { e.preventDefault(); e.stopPropagation(); this.hooks.onFkPick(r, c, e.currentTarget); } },
         }, '▾'));
       }
-      rowEl.append(cell);
+      (this.isFrozen(c) ? leftEl : rowEl).append(cell);
     }
-    return rowEl;
+    fl.append(leftEl);
+    fd.append(rowEl);
   }
 
   /**
@@ -1353,7 +1375,7 @@ export class Grid {
     if (!this.body.isConnected) return; // 別のシートに移って捨てられた表
     const loaded = this.imgLoaded ??= new Set(), now = performance.now();
     let wait = Infinity;
-    for (const img of this.body.querySelectorAll(':scope > .gr[data-r] img[data-url]:not([src])')) {
+    for (const img of this.dataRows.querySelectorAll(':scope > .gr[data-r] img[data-url]:not([src])')) {
       const url = img.dataset.url, left = +(img.dataset.born ??= now) + IMG_DWELL - now;
       if (left > 0 && !loaded.has(url)) { wait = Math.min(wait, left); continue; }
       img.src = url;
@@ -1423,7 +1445,7 @@ export class Grid {
   placeSink() {
     const { r, c } = this.cur;
     if (!this.cols.length) return;
-    const x = this.colX(c), y = this.rowY(r), rh = this.rowH(r);
+    const x = this.shownX(c), y = this.rowY(r), rh = this.rowH(r);
     const cw = this.colW(c);
     let w = cw, left = x, num = false;
     if (this.editing) {
@@ -1467,11 +1489,11 @@ export class Grid {
     const knobH = show && this.rowSelect, knobW = show && this.colSelect;
     if (this.heightKnob) {
       this.heightKnob.hidden = !knobH;
-      if (knobH) Object.assign(this.heightKnob.style, { left: (this.scroll.scrollLeft / this.z + RHW) + 'px', top: this.rowY(r1 + 1) + 'px' });
+      if (knobH) Object.assign(this.heightKnob.style, { left: RHW + 'px', top: this.rowY(r1 + 1) + 'px' }); // 左の欄の中に置く
     }
     if (this.widthKnob) {
       this.widthKnob.hidden = !knobW;
-      if (knobW) this.widthKnob.style.left = (this.colX(c1) + this.colW(c1)) + 'px';
+      if (knobW) this.widthKnob.style.left = (this.shownX(c1) + this.colW(c1)) + 'px';
     }
     if (rowHead) {
       const sl = this.scroll.scrollLeft / this.z, vw = this.scroll.clientWidth / this.z, right = this.colX(this.cols.length);
@@ -1489,11 +1511,11 @@ export class Grid {
       const y0 = Math.min(st, this.rowY(this.rowCount)), y1 = Math.min(st + vh - this.headH, this.rowY(this.rowCount));
       const top = ((y0 + y1) / 2) + 'px';
       const [l, r] = this.colHandles;
-      Object.assign(l.style, { left: this.colX(c0) + 'px', top });
-      Object.assign(r.style, { left: (this.colX(c1) + this.colW(c1)) + 'px', top });
+      Object.assign(l.style, { left: this.shownX(c0) + 'px', top });
+      Object.assign(r.style, { left: (this.shownX(c1) + this.colW(c1)) + 'px', top });
     }
     if (!show || head) return;
-    Object.assign(this.handle.style, { left: (this.colX(c1) + this.colW(c1)) + 'px', top: this.rowY(r1 + 1) + 'px' });
+    Object.assign(this.handle.style, { left: (this.shownX(c1) + this.colW(c1)) + 'px', top: this.rowY(r1 + 1) + 'px' });
   }
 
   /** 入力欄のフォントで測った、いちばん長い行の幅 */
@@ -1632,7 +1654,7 @@ export class Grid {
       // ドラッグで範囲選択
       const move = (ev) => {
         const target = document.elementFromPoint(ev.clientX, ev.clientY);
-        const h = target && this.body.contains(target) ? this.cellFromEvent({ target }) : null;
+        const h = target && this.inner.contains(target) ? this.cellFromEvent({ target }) : null;
         if (h && !h.head && (h.r !== this.ext.r || h.c !== this.ext.c)) this.moveTo(h.r, h.c, true);
       };
       const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
@@ -1738,7 +1760,7 @@ export class Grid {
     this.lastTouch = Date.now();
     const move = (ev) => {
       const target = document.elementFromPoint(ev.clientX, ev.clientY);
-      const h = target && this.body.contains(target) ? this.cellFromEvent({ target }) : null;
+      const h = target && this.inner.contains(target) ? this.cellFromEvent({ target }) : null;
       if (h && !h.head && h.r !== this.newRowIndex && (h.r !== this.ext.r || h.c !== this.ext.c)) this.moveTo(h.r, h.c, true);
     };
     const up = () => {
@@ -1788,10 +1810,11 @@ export class Grid {
   }
 
   onContextMenu(e) {
-    e.preventDefault();
-    if (this.touchRecent()) return; // タッチの長押しは onTouchDown で扱う
+    // セルと行番号の上だけ表のメニュー。それ以外（編集中の入力欄など）はブラウザのメニュー
     const hit = this.cellFromEvent(e);
     if (!hit) return;
+    e.preventDefault();
+    if (this.touchRecent()) return; // タッチの長押しは onTouchDown で扱う
     // 範囲の外なら選択を移してからメニュー（長押しと同じ。メニューの中身は選び方で変わるので）
     if (this.editing) this.commitEdit({ move: null });
     const { r0, r1, c0, c1 } = this.range();
@@ -2164,8 +2187,8 @@ export class Grid {
   }
 
   markDrop(hit) {
-    this.body.querySelector('.gc.drop')?.classList.remove('drop');
-    if (hit) this.body.querySelector(`.gr[data-r="${hit.r}"] .gc[data-c="${hit.c}"]`)?.classList.add('drop');
+    this.inner.querySelector('.gc.drop')?.classList.remove('drop');
+    if (hit) this.inner.querySelector(`.gr[data-r="${hit.r}"] .gc[data-c="${hit.c}"]`)?.classList.add('drop');
   }
 
   /**
@@ -2274,7 +2297,7 @@ export class Grid {
     const pageRows = Math.max(1, Math.floor(this.scroll.clientHeight / this.z / RH) - 2);
     if (k === 'ArrowDown' && e.altKey && this.cols[c]?.fk && this.hooks.onFkPick) {
       e.preventDefault();
-      const cellEl = this.body.querySelector(`.gr[data-r="${r}"] .gc[data-c="${c}"]`);
+      const cellEl = this.inner.querySelector(`.gr[data-r="${r}"] .gc[data-c="${c}"]`);
       return this.hooks.onFkPick(r, c, cellEl || this.sink);
     }
     if (mod && k === '-' && this.hooks.onDeleteRows) { e.preventDefault(); return this.hooks.onDeleteRows(); }
