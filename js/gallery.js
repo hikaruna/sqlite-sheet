@@ -12,7 +12,7 @@ const SAMPLE = 50;   // サムネイルの列を決めるために見る行の�
 const BAND = 36;     // グループの帯の高さ
 
 export class GalleryView {
-  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし） } */
+  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし） } */
   constructor(host, grid, hooks = {}) {
     this.host = host;
     this.grid = grid;
@@ -21,15 +21,17 @@ export class GalleryView {
     this.layout = null;
     this.inner = el('div.gallery-inner');
     this.list = el('div.g-list', { tabIndex: 0, on: { scroll: () => this.render(), keydown: (e) => this.onKey(e) } }, this.inner);
-    const add = () => this.open(grid.newRowIndex);
+    // 追加：hooks.onAdd(押したボタン) があればそれ（null なら出さない）、無ければ新しい行のカードを開く
+    const add = 'onAdd' in hooks ? hooks.onAdd : grid.canInsert && (() => this.open(grid.newRowIndex));
+    const btn = { label: tr('＋ 追加'), title: tr('行を追加'), icon: '＋', ...hooks.addButton };
     this.countEl = el('span.g-count.muted');
     this.root = el('div.gallery',
       el('div.g-head', this.countEl, el('span.grow'),
-        grid.canInsert ? el('button.btn.sm.primary.g-add', { on: { click: add } }, tr('＋ 追加')) : null,
+        add ? el('button.btn.sm.primary.g-add', { on: { click: (e) => add(e.currentTarget) } }, btn.label) : null,
         // PC：リストを最大にする（並べた表示のときだけ出す）
         hooks.onExpand ? el('button.btn.sm.g-expand', { title: tr('リストを最大にする'), 'aria-label': tr('リストを最大にする'), on: { click: () => hooks.onExpand() } }, '⤢') : null),
       this.list,
-      grid.canInsert ? el('button.g-fab', { title: tr('行を追加'), 'aria-label': tr('行を追加'), on: { click: add } }, '＋') : null);
+      add ? el('button.g-fab', { title: btn.title, 'aria-label': btn.title, on: { click: (e) => add(e.currentTarget) } }, btn.icon) : null);
     host.append(this.root);
     // カードの中に埋め込むリスト（Related の Expand）は、シートの見た目を変えない
     if (!hooks.embedded) {

@@ -12,7 +12,7 @@ import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILT
 import { txMarks } from './txmarks.js';
 import { DesignPanel } from './design-panel.js';
 import { SqlConsole } from './console.js';
-import { undo, tableSummary } from './undo.js';
+import { undo, tableSummary, pushChanges } from './undo.js';
 import { triggerDialog } from './triggers.js';
 import * as store from './store.js';
 import { APP_VERSION } from './version.js';
@@ -2798,6 +2798,14 @@ async function filteredGrid(page, table, col, value, onSelect) {
   return hiddenGrid(page, source, onSelect, await labelColumnOf(db, state.dbName, table));
 }
 
+/** Related の行の表：rel.table を rel.col = value で絞り込む。中間テーブル越し（rel.via）なら、その先の表を中間テーブルで絞り込む */
+async function relatedGrid(page, rel, value, onSelect) {
+  const v = rel.via;
+  if (!v) return filteredGrid(page, rel.table, rel.col, value, onSelect);
+  const source = await tableSourceFor(v.table, { sorts: [], filters: [], via: { table: rel.table, col: rel.col, toCol: v.col, refCol: v.refCol, value } });
+  return hiddenGrid(page, source, onSelect, await labelColumnOf(db, state.dbName, v.table));
+}
+
 /** ページを重ねる（from より後ろのページは閉じる）。build(page) でページの中身を作る */
 async function pushPage(from, page, build) {
   if (!state.detail) return false;
@@ -2844,11 +2852,11 @@ async function openRef(from, fk, value) {
   });
 }
 
-/** Related の行（rel.table の rel.col = value の r 行目）の show を、ページ from の次に開く */
+/** Related の行（relatedGrid の r 行目）の show を、ページ from の次に開く */
 async function openRelatedRow(from, rel, value, r) {
-  const page = { table: rel.table };
+  const page = { table: relTable(rel) };
   await pushPage(from, page, async () => {
-    await filteredGrid(page, rel.table, rel.col, value, () => page.form?.render());
+    await relatedGrid(page, rel, value, () => page.form?.render());
     if (r >= page.grid.rowCount) return false;
     rowPageForm(page, r);
     return true;
@@ -2870,11 +2878,11 @@ async function openRelatedAdd(from, rel, value) {
   });
 }
 
-/** Related の「Expand」：rel.table の rel.col = value の行を全部、縦のリストで見せる */
+/** Related の「Expand」：relatedGrid の行を全部、縦のリストで見せる */
 async function openRelatedList(from, rel, value) {
-  const page = { table: rel.table, label: () => relTitle(rel) };
+  const page = { table: relTable(rel), label: () => relTitle(rel) };
   await pushPage(from, page, async () => {
-    await filteredGrid(page, rel.table, rel.col, value, () => page.gallery?.render());
+    await relatedGrid(page, rel, value, () => page.gallery?.render());
     page.titleEl = el('span.form-title');
     const close = el('button.btn.sm.form-close', { title: tr('閉じる'), 'aria-label': tr('閉じる'), on: { click: () => closePage(pageIndex(page)) } },
       el('span.fc-pc', '✕'), el('span.fc-sp', icon('back')));
@@ -2884,8 +2892,10 @@ async function openRelatedList(from, rel, value) {
     page.gallery = new GalleryView(listHost, page.grid, {
       embedded: true,
       labelColumn: page.labelColumn,
-      hideColumn: rel.col, // 自分を指している外部キーの列は出さない
-      onOpen: (r) => (r === page.grid.newRowIndex ? openRelatedAdd(pageIndex(page), rel, value) : openRelatedRow(pageIndex(page), rel, value, r)),
+      hideColumn: rel.via ? null : rel.col, // 自分を指している外部キーの列は出さない
+      onAdd: await relAddAction(pageIndex(page), rel, value, page.grid),
+      addButton: rel.via ? { label: tr('編集'), title: tr('編集'), icon: '✎' } : undefined,
+      onOpen: (r) => openRelatedRow(pageIndex(page), rel, value, r),
     });
     page.updateTitle = () => {
       const i = pageIndex(page);
@@ -2895,6 +2905,71 @@ async function openRelatedList(from, rel, value) {
       } else page.titleEl.textContent = relTitle(rel);
     };
     return true;
+  });
+}
+
+/** Related の「Add」の動き（できなければ null）：中間テーブル越しなら関連づける相手を選び、ほかは新しい行を作る */
+async function relAddAction(from, rel, value, grid) {
+  if (rel.via) { const j = await junctionSource(rel); return j.editable ? (anchor) => linkPicker(anchor, rel, value, j) : null; }
+  return grid.canInsert ? () => openRelatedAdd(from, rel, value) : null;
+}
+
+/** 中間テーブル rel.table の Source（書けるか・相手のラベルの式を見る） */
+const junctionSource = (rel) => tableSourceFor(rel.table, { sorts: [], filters: [] });
+
+/**
+ * 中間テーブル rel.table の行（rel.col = value）を、相手のキー → 関連づけるか（want）のとおりに足す・消す。
+ * 足すのは1つの INSERT、消すのは1つの DELETE にまとめ、1回の操作として元に戻せる（元に戻してもカードの表に留まる）
+ */
+async function saveLinks(rel, value, want) {
+  const t = q(rel.table), a = q(rel.col), c = q(rel.via.col);
+  const adds = [...want].filter(([, on]) => on).map(([b]) => b), dels = [...want].filter(([, on]) => !on).map(([b]) => b);
+  const stmts = [
+    adds.length && { sql: `INSERT INTO ${t} (${a}, ${c}) VALUES ${adds.map(() => '(?, ?)').join(', ')}`, bind: adds.flatMap((b) => [value, b]) },
+    dels.length && { sql: `DELETE FROM ${t} WHERE ${a} = ? AND ${c} IN (${dels.map(() => '?').join(', ')})`, bind: [value, ...dels] },
+  ].filter(Boolean);
+  if (!stmts.length) return false;
+  pushChanges(tr('「{0}」の{1}', [rel.table, tr('関連の変更')]), state.key, await db.batchTracked(stmts));
+  return true;
+}
+
+/** 閉じたチェックリストの書き込み（終わるまで、次に開いたチェックリストは読まずに待つ） */
+let linkSaving = null;
+
+/**
+ * 中間テーブル越しの Related の「編集」：相手（rel.via.table の行）のチェックリスト。
+ * 関連づいている相手に ✓ が付き、押すたびに付け外しする。書き込むのは閉じたとき（saveLinks。Esc なら書かない）。
+ * j は中間テーブルの Source（相手のラベルの式を引く）
+ */
+function linkPicker(anchor, rel, value, j) {
+  const v = rel.via, ref = `__l0.${q(v.refCol)}`;
+  const labelX = j.labelCols.get(v.col);
+  const linked = `EXISTS (SELECT 1 FROM ${q(rel.table)} WHERE ${q(rel.col)} = ?2 AND ${q(v.col)} = ${ref})`;
+  const want = new Map(); // 相手のキー → 関連づけるか（今の DB と違うものだけ）
+  searchPopover(anchor, {
+    title: tr('{0} を関連づける', [v.table]),
+    placeholder: tr('{0} を検索', [v.table]),
+    load: async (s) => {
+      await linkSaving; // 前に閉じたチェックリストの書き込みが済んでから読む
+      const where = s ? ` WHERE CAST(${ref} AS TEXT) LIKE ?1${labelX ? ` OR (${labelX}) LIKE ?1` : ''}` : '';
+      // 関連づいている相手を先に並べる（100 件で切っても、外したい相手が見える）
+      const res = await db.query(`SELECT ${ref}, ${labelX ?? 'NULL'}, ${linked} FROM ${q(v.table)} AS __l0${where} ORDER BY 3 DESC, 1 LIMIT 100`, [`%${s}%`, value]);
+      return res.rows.map(([b, label, on]) => ({ vals: [b], label, linked: !!on, done: want.get(b) ?? !!on }));
+    },
+    choose: (it) => {
+      it.done = !it.done;
+      if (it.done === it.linked) want.delete(it.vals[0]); else want.set(it.vals[0], it.done);
+    },
+    // Esc で閉じたら取り消し、それ以外（外を押す・別のポップオーバーを開く）で閉じたら確定
+    onClose: ({ cancel }) => {
+      if (cancel) return;
+      linkSaving = (async () => {
+        try {
+          if (await saveLinks(rel, value, want)) toast(tr('関連を変更しました（{0}Z で元に戻せます）', [MOD]));
+          await refreshPages();
+        } catch (e) { toast(friendlyError(e.message), 'error'); }
+      })();
+    },
   });
 }
 
@@ -2938,7 +3013,10 @@ async function refreshDetailAfterUndo() {
 }
 
 // ---------- Related：この行を外部キーで指している行 ----------
-/** 表 table を外部キー（1列）で指している関係の一覧：[{ table, col, refCol, dup }]（DB を開いている間はキャッシュ） */
+/**
+ * 表 table を外部キー（1列）で指している関係の一覧：[{ table, col, refCol, one, via, dup }]（DB を開いている間はキャッシュ）。
+ * table が純粋な中間テーブルなら、via にその先の表 { table, col, refCol } を入れる（junctionVia）
+ */
 async function relationsTo(table) {
   state.relCache ??= new Map();
   if (state.relCache.has(table)) return state.relCache.get(table);
@@ -2953,11 +3031,33 @@ async function relationsTo(table) {
     const { t, from, to } = parts[0];
     // 参照先の列を書いていなければ主キー
     const refCol = to ?? (pk ??= (await readTable(table)).pk[0]);
-    if (refCol) rels.push({ table: t, col: from, refCol, one: await isUniqueCol(t, from) });
+    if (!refCol) continue;
+    const one = await isUniqueCol(t, from);
+    rels.push({ table: t, col: from, refCol, one, via: one ? null : await junctionVia(t, from) });
   }
   for (const r of rels) r.dup = rels.filter((x) => x.table === r.table).length > 1;
   state.relCache.set(table, rels);
   return rels;
+}
+
+/**
+ * 表 t が純粋な多対多の中間テーブル（1列の外部キーがちょうど2本で、ほかの列は1列だけの主キーのほかに無い）なら、
+ * col でない方の外部キーの行き先 { table, col（t の列）, refCol（行き先の列） }。そうでなければ null
+ */
+async function junctionVia(t, col) {
+  try {
+    const fks = (await db.query('SELECT id, "from", "table", "to" FROM pragma_foreign_key_list(?)', [t])).rows;
+    if (fks.length !== 2 || fks[0][0] === fks[1][0]) return null; // 複合外部キーは扱わない
+    const other = fks.find((f) => f[1] !== col);
+    if (!other) return null;
+    const cols = (await db.query('SELECT name, pk FROM pragma_table_xinfo(?)', [t])).rows;
+    const rest = cols.map((c) => c[0]).filter((name) => name !== col && name !== other[1]);
+    const pk = cols.filter((c) => c[1]).map((c) => c[0]);
+    // ほかに許すのは1列だけの主キー（id）。並び順・役割のような列があれば、中間テーブルそのものを出す
+    if (rest.length && !(rest.length === 1 && pk.length === 1 && pk[0] === rest[0])) return null;
+    const refCol = other[3] ?? (await readTable(other[2])).pk[0];
+    return refCol ? { table: other[2], col: other[1], refCol } : null;
+  } catch { return null; }
 }
 
 /**
@@ -2977,9 +3077,19 @@ async function isUniqueCol(t, col) {
   return false;
 }
 
-const relTitle = (rel) => (rel.dup ? tr('{0}（{1}）', [rel.table, rel.col]) : rel.table);
-/** カード・欄の見出し：同じ表から複数の関係があるときだけ、表の名前の横にどの列で指しているかを薄く添える */
-const relTitleEl = (rel) => (rel.dup ? [rel.table, el('span.rel-via', rel.col)] : [rel.table]);
+/** Related に出す行の表（中間テーブル越しなら、その先の表） */
+const relTable = (rel) => rel.via?.table ?? rel.table;
+/**
+ * 見出しに添える言葉：中間テーブル越しなら経由した表、同じ表から複数の関係があるときはどの列で指しているか。
+ * 同じ表どうしをつなぐ中間テーブル（親子など）は、並べる相手の側の列を添える（「親子.子」なら子が並ぶ）
+ */
+const relNote = (rel) => {
+  const by = rel.dup ? (rel.via ? `${rel.table}.${rel.via.col}` : rel.col) : null;
+  return rel.via ? tr('{0} 経由', [by ?? rel.table]) : by;
+};
+const relTitle = (rel) => (relNote(rel) ? tr('{0}（{1}）', [relTable(rel), relNote(rel)]) : relTable(rel));
+/** カード・欄の見出し：表の名前の横に relNote を薄く添える */
+const relTitleEl = (rel) => (relNote(rel) ? [relTable(rel), el('span.rel-via', relNote(rel))] : [relTable(rel)]);
 
 /** カード form（ページ i）の Related のカードを box に描く */
 async function renderRelated(form, box, i) {
@@ -2997,7 +3107,8 @@ async function renderRelated(form, box, i) {
     const value = c >= 0 ? row.values[c] : null;
     if (value == null) continue;
     const page = {};
-    try { await filteredGrid(page, rel.table, rel.col, value); } catch { continue; }
+    let add;
+    try { await relatedGrid(page, rel, value); add = await relAddAction(i, rel, value, page.grid); } catch { page.gridHost?.remove(); continue; }
     if (box._token !== token) { page.gridHost.remove(); return; }
     hosts.push(page.gridHost);
     const rg = page.grid, n = rg.rowCount;
@@ -3013,13 +3124,13 @@ async function renderRelated(form, box, i) {
           el('button.form-ref', { title: tr('開く'), 'aria-label': tr('開く'), on: { click: () => openRelatedRow(i, rel, value, 0) } }, icon('ref')));
       } else {
         cell.append(el('span.muted', tr('なし')),
-          rg.canInsert ? el('button.btn.sm.link.form-add-one', { on: { click: () => openRelatedAdd(i, rel, value) } }, tr('＋ 追加')) : null);
+          add ? el('button.btn.sm.link.form-add-one', { on: { click: (e) => add(e.currentTarget) } }, tr('＋ 追加')) : null);
       }
       ones.push(el('div.form-field.rel-one', el('div.form-label', el('span.form-name', ...relTitleEl(rel))), cell));
       continue;
     }
     // 自分を指している外部キーの列は、どの行も今の行なので出さない
-    const shown = rg.cols.map((col, cc) => cc).filter((cc) => rg.cols[cc].name !== rel.col);
+    const shown = rg.cols.map((col, cc) => cc).filter((cc) => rel.via || rg.cols[cc].name !== rel.col);
     const table = el('table.rel-table',
       el('thead', el('tr', shown.map((cc) => el('th', rg.cols[cc].name)))),
       el('tbody', rows.map((r, k) => el('tr', { on: { click: () => openRelatedRow(i, rel, value, k) } }, shown.map((cc) => el('td', cellText(r, cc)))))));
@@ -3029,7 +3140,10 @@ async function renderRelated(form, box, i) {
       el('div.rel-actions',
         // AppSheet にならい、PC は Expand、スマホは View
         n > 0 ? el('button.btn.sm.link.rel-expand', { on: { click: () => openRelatedList(i, rel, value) } }, el('span.re-pc', tr('Expand')), el('span.re-sp', tr('View'))) : null,
-        rg.canInsert ? el('button.btn.sm.link', { on: { click: () => openRelatedAdd(i, rel, value) } }, tr('Add')) : null)));
+        // 中間テーブル越しは足すことも外すこともできるので「編集」
+        add ? el('button.btn.sm.link', { on: { click: (e) => add(e.currentTarget) } }, rel.via ? tr('編集') : tr('Add')) : null,
+        // 中間テーブル越しなら、中間テーブルそのものの行へもたどれるように
+        rel.via ? el('button.btn.sm.link.rel-junction', { title: tr('中間テーブルの行を見る'), on: { click: () => openRelatedList(i, { ...rel, via: null }, value) } }, rel.table) : null)));
   }
   if (box._token !== token) return;
   // 自分の列と分けて「関連」の段にまとめる：has one の欄が先、has many のカードが後
@@ -4499,9 +4613,6 @@ function fkPicker(r, c, anchor, ctx = sheetCtx()) {
   const labelName = fk.cols?.[0] ?? col.name;
   const labelX = ctx.source.labelCols.get(labelName);
   const labelC = ctx.source.columns.findIndex((x) => x.name === labelName);
-  const input = el('input.input', { placeholder: tr('{0} を検索', [fk.table]), autofocus: true });
-  const list = el('div.fk-list');
-  let items = [], active = 0;
   const choose = async (vals, label) => {
     closePopover();
     const g = ctx.grid;
@@ -4512,31 +4623,52 @@ function fkPicker(r, c, anchor, ctx = sheetCtx()) {
     else await g.write(changes, { reopen: !ctx.detail });
     ctx.detail ? ctx.detail.focus(c) : g.focus();
   };
+  searchPopover(anchor, {
+    title: pairs.length === 1 ? `→ ${fk.table}.${fk.refCol}` : `→ ${fk.table}(${pairs.map(([, rc]) => rc).join(', ')})`,
+    placeholder: tr('{0} を検索', [fk.table]),
+    load: async (s) => {
+      const conds = [...refSel.map((x) => `CAST(${x} AS TEXT) LIKE ?1`), ...(labelX ? [`(${labelX}) LIKE ?1`] : [])];
+      const where = s ? ` WHERE ${conds.join(' OR ')}` : '';
+      const res = await db.query(`SELECT ${refSel.join(', ')}, ${labelX ?? 'NULL'} FROM ${q(fk.table)} AS __l0${where} ORDER BY ${refSel.map((_, i) => i + 1).join(', ')} LIMIT 100`, s ? [`%${s}%`] : undefined);
+      return res.rows.map((row) => ({ vals: row.slice(0, -1), label: row.at(-1) }));
+    },
+    choose: ({ vals, label }) => choose(vals, label),
+    footer: col.readonly ? null : el('button.btn.sm.link', { on: { click: () => choose(pairs.map(() => null)) } }, tr('NULL にする')),
+    onClose: () => (ctx.detail ? ctx.detail.focus(c) : ctx.grid?.focus()),
+  });
+}
+
+/**
+ * 検索して選ぶポップオーバー（外部キーの値・関連づける相手）。
+ * load(s) は文字 s に合う候補 [{ vals, label, done }] を返す。done を持つ候補はチェックリストにし、✓ を付ける（付け外しは choose が done を変える）
+ */
+function searchPopover(anchor, { title, placeholder, load, choose, footer = null, onClose }) {
+  const input = el('input.input', { placeholder, autofocus: true });
+  const list = el('div.fk-list');
+  let items = [], active = 0, seq = 0;
+  const pick = (it) => { if (it) { choose(it); renderList(); } };
   const renderList = () => {
-    list.replaceChildren(...items.map(([vals, label], i) => el('button.fk-item', {
+    list.replaceChildren(...items.map((it, i) => el('button.fk-item', {
       class: i === active ? 'on' : '',
-      on: { mousedown: (e) => { e.preventDefault(); choose(vals, label); } },
-    }, el('span.fk-v', vals.map(String).join(' · ')), label != null ? el('span.fk-l', String(label)) : null)),
+      on: { mousedown: (e) => { e.preventDefault(); pick(it); } },
+    }, 'done' in it ? el('span.fk-check', it.done ? '✓' : '') : null,
+    el('span.fk-v', it.vals.map(String).join(' · ')), it.label != null ? el('span.fk-l', String(it.label)) : null)),
     !items.length ? el('div.muted.pad', tr('該当なし')) : '');
   };
   const search = async () => {
-    const s = input.value.trim();
-    const conds = [...refSel.map((x) => `CAST(${x} AS TEXT) LIKE ?1`), ...(labelX ? [`(${labelX}) LIKE ?1`] : [])];
-    const where = s ? ` WHERE ${conds.join(' OR ')}` : '';
+    const n = ++seq; // 打つのが速いと前の検索が後から返ってくるので、最後の検索の結果だけを出す
     try {
-      const res = await db.query(`SELECT ${refSel.join(', ')}, ${labelX ?? 'NULL'} FROM ${q(fk.table)} AS __l0${where} ORDER BY ${refSel.map((_, i) => i + 1).join(', ')} LIMIT 100`, s ? [`%${s}%`] : undefined);
-      items = res.rows.map((row) => [row.slice(0, -1), row.at(-1)]); active = 0; renderList();
-    } catch (e) { list.replaceChildren(el('div.field-error', friendlyError(e.message))); }
+      const found = await load(input.value.trim());
+      if (n === seq) { items = found; active = 0; renderList(); }
+    } catch (e) { if (n === seq) list.replaceChildren(el('div.field-error', friendlyError(e.message))); }
   };
   input.addEventListener('input', search);
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); renderList(); list.children[active]?.scrollIntoView({ block: 'nearest' }); }
     if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); renderList(); list.children[active]?.scrollIntoView({ block: 'nearest' }); }
-    if (isEnter(e)) { e.preventDefault(); if (items[active]) choose(...items[active]); }
+    if (isEnter(e)) { e.preventDefault(); pick(items[active]); }
   });
-  const title = pairs.length === 1 ? `→ ${fk.table}.${fk.refCol}` : `→ ${fk.table}(${pairs.map(([, rc]) => rc).join(', ')})`;
-  popover(anchor, el('div.fk-picker', el('div.ask-title', title), input, list,
-    col.readonly ? null : el('button.btn.sm.link', { on: { click: () => choose(pairs.map(() => null)) } }, tr('NULL にする'))), { onClose: () => (ctx.detail ? ctx.detail.focus(c) : ctx.grid?.focus()) });
+  popover(anchor, el('div.fk-picker', el('div.ask-title', title), input, list, footer), { onClose });
   search();
 }
 

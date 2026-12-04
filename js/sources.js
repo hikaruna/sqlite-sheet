@@ -273,7 +273,10 @@ function filterValue(f, type) {
 // ------------------------------------------------------------------------
 
 export class TableSource {
-  /** model: schema.readTable の結果、view: {sorts:[{col,dir}]（先頭が一番強い）, filters:[]} */
+  /**
+   * model: schema.readTable の結果、view: {sorts:[{col,dir}]（先頭が一番強い）, filters:[]}。
+   * view.via: {table, col, toCol, refCol, value} があれば、中間テーブル table で col = value の行の toCol が指す行（refCol）だけにする
+   */
   constructor(dbName, model, view, labelCols) {
     // グループにしているときは、その列を先頭にした写しで扱う（列の番号はこの並びで数える）
     // グループにしていれば、先頭に行の集計の列を置く（読み取り専用。値は SELECT のウィンドウ関数で出す）
@@ -349,7 +352,11 @@ export class TableSource {
   where() {
     const filters = this.view.filters.map((f) => filterValue(f, this.model.columns.find((c) => c.name === f.col)?.type));
     const col = (c) => (c === '_rowid_' ? `${this.t}._rowid_` : `${this.t}.${q(c)}`);
-    return whereClause(filters, col);
+    const w = whereClause(filters, col), v = this.view.via;
+    if (!v) return w;
+    // 中間テーブル越しの絞り込み：中間テーブル v.table で v.col = v.value の行が指している行だけ
+    const sql = `${col(v.refCol)} IN (SELECT ${q(v.toCol)} FROM ${q(v.table)} WHERE ${q(v.col)} = ?)`;
+    return { sql: `${w.sql ? `${w.sql} AND` : ' WHERE'} ${sql}`, bind: [...w.bind, v.value] };
   }
 
   /**
