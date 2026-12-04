@@ -37,7 +37,7 @@ export function toast(message, kind = 'info', ms = 3200) {
 
 // ---------- ポップオーバー（同時に1つ） ----------
 let current = null;
-/** 開いているポップオーバーを閉じる。how.cancel：Esc で閉じた（onClose(how) で受け取れる） */
+/** 開いているポップオーバーを閉じる。how.cancel：Esc で閉じた、how.target：外の押したところ（onClose(how) で受け取れる） */
 export function closePopover(how = {}) {
   if (current) { const c = current; current = null; c.node.remove(); c.onClose?.(how); }
 }
@@ -152,7 +152,7 @@ export function popover(anchor, content, { onClose, className = '', align = 'sta
 const modalOpen = () => !!document.querySelector('dialog.modal[open]');
 // pointerdown で閉じる：タッチではメニューを開いた後にブラウザが mousedown を出すので、mousedown だと開いた直後に閉じてしまう
 addEventListener('pointerdown', (e) => {
-  if (current && !current.node.contains(e.target) && !e.target.closest?.('dialog.modal')) closePopover();
+  if (current && !current.node.contains(e.target) && !e.target.closest?.('dialog.modal')) closePopover({ target: e.target });
 }, true);
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && current && !modalOpen()) { e.stopPropagation(); e.preventDefault(); closePopover({ cancel: true }); }
