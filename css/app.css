@@ -672,7 +672,7 @@ body.at-home .viewbar { display: none; }
   animation: pop .12s ease-out;
 }
 @keyframes pop { from { opacity: 0; transform: translateY(-3px); } }
-.menu { padding: 5px; display: grid; max-height: 70vh; overflow: auto; }
+.menu { padding: 5px; display: grid; grid-auto-rows: max-content; max-height: 70vh; overflow: auto; } /* 高さが足りないとき、行（見出しは overflow: hidden で最小が 0）が潰れて重ならないように */
 .menu-item {
   display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border: 0; border-radius: 6px;
   background: none; text-align: left; white-space: nowrap;
