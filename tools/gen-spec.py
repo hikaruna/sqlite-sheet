@@ -53,7 +53,9 @@ def type_of(s):
         if 'prefixItems' in s:
             return '[' + ', '.join(type_of(x) for x in s['prefixItems']) + ']'
         t = type_of(s.get('items'))
-        return f'（{t}）の配列' if ' ' in t else f'{t}の配列'
+        if ' ' in t: t = f'（{t}）'
+        n = s.get('minItems')
+        return f'{t}{n}つの配列' if n is not None and n == s.get('maxItems') else f'{t}の配列'
     if t == 'object' and isinstance(s.get('additionalProperties'), dict):
         return f'{{ 名前: {type_of(s["additionalProperties"])} }}'
     return {'string': '文字列', 'integer': '整数', 'number': '数値', 'boolean': '真偽値', 'object': 'オブジェクト', 'null': 'null'}.get(t, t or '')
