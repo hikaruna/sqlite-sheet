@@ -112,7 +112,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'summary', 'group', 'sheetHidden']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'summary', 'group', 'viewKey', 'sheetHidden']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }

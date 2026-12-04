@@ -1590,7 +1590,7 @@ function refersOtherDb(sql) {
 
 /**
  * 「🔗 共有…」と、右クリックの「🔗 リンクを作る…」（withSelection：今の選択も入れる）。
- * DB の渡し方・選択の指し方を選ぶと、下のリンクがすぐ変わる。並べ替え・絞り込み・見せ方・グループはシートの設定として sheets[] に入る。
+ * DB の渡し方・選択の指し方を選ぶと、下のリンクがすぐ変わる。並べ替え・絞り込み・見せ方・グループ・ビューのキー（手で選んだとき）はシートの設定として sheets[] に入る。
  * DB は「含めない」（端末の DB を名前で開く）・元のファイルの URL（?db= で開いたとき）・置いたファイルの URL・#db_embed= に埋め込む・
  * 置いたプロジェクトのファイルの URL（?project=）
  */
@@ -1702,10 +1702,10 @@ async function shareDialog({ withSelection = false } = {}) {
         ? tr('このリンクを開くと、相手のブラウザで同じファイルとシートが開きます。相手の変更はこちらには届きません')
         : tr('このリンクを開くと、相手のブラウザで今のデータとシートが開きます（保存するまで相手の端末には残りません）。相手の変更はこちらには届きません');
     const qs = mode === 'none' || mode === 'project' ? [] : state.queries.filter((x) => picked.has(x.name));
-    // シートの並びと非表示、含めるクエリシート、並べ替え・絞り込み・見せ方・グループ（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
+    // シートの並びと非表示、含めるクエリシート、並べ替え・絞り込み・見せ方・グループ・ビューのキー（自動なら無い）（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
     const sheets = mode === 'none' || mode === 'project' ? []
       : project.collectSheets(state.dbName, allKeys().filter((k) => k[0] !== 'q' || picked.has(k.slice(2))), state.queries)
-        .map(({ type, name: n, sql, sort, filter, mode: m, group, sheetHidden }) => Object.fromEntries(Object.entries({ type, name: n, sql, sort, filter, mode: m, group, sheetHidden }).filter(([, v]) => v != null)));
+        .map(({ type, name: n, sql, sort, filter, mode: m, group, viewKey, sheetHidden }) => Object.fromEntries(Object.entries({ type, name: n, sql, sort, filter, mode: m, group, viewKey, sheetHidden }).filter(([, v]) => v != null)));
     if (mode === 'embed' && !embedded) {
       info.textContent = tr('データを圧縮しています…');
       copyBtn.disabled = true;
