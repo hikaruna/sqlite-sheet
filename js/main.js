@@ -3553,7 +3553,8 @@ function groupMenu(anchor) {
 }
 
 /**
- * 列の表示と集計行：列ごとに、表に出すかと、集計行（見出しのすぐ下の行）に出す集計を選ぶ。選ぶたびに描き直す。
+ * 列の表示と集計行：列ごとに、表に出すかと、集計行（見出しのすぐ下の行）に出す集計を選ぶ。
+ * 選んでいる間は下書きだけを変え、閉じたときにまとめて反映する（Esc で閉じたら捨てる。関連づけのチェックリストと同じ）。
  * 見えている列を全部は隠せない。隠した列の集計は覚えておき、出し直すと戻る。
  * テーブルなら続けて、カードの「関連」に出す関連を選ぶ（シートの表は変わらないので、カードの Related だけ描き直す）
  */
@@ -3562,40 +3563,71 @@ async function columnsMenu(anchor) {
   let rels = [];
   if (key?.[0] === 't') try { rels = await relationsTo(key.slice(2)); } catch { /* 関連は出さない */ }
   if (state.key !== key) return;
-  const v = viewOf(key), hidden = v.hidden || [], summary = v.summary || {}, hiddenRels = v.hiddenRelations || [];
-  const reopen = () => columnsMenu($('vb-cols'));
-  const apply = () => reloadSheet().then(reopen);
-  const rows = dataCols().map((c) => {
-    const isHidden = hidden.includes(c.name);
-    const shown = el('input', { type: 'checkbox', checked: !isHidden, disabled: !isHidden && !canHide([c.name]), on: { change: () => {
-      if (shown.checked) { v.hidden = hidden.filter((n) => n !== c.name); apply(); } else hideColumns([c.name]).then(reopen);
+  const v = viewOf(key), cols = dataCols();
+  let hidden = v.hidden || [], summary = v.summary || {}, hiddenRels = v.hiddenRelations || [];
+  // 順番の違いだけでは変わったことにしない
+  const colsSnap = () => JSON.stringify([[...hidden].sort(), Object.entries(summary).sort()]);
+  const relsSnap = () => JSON.stringify(hiddenRels.map((r) => JSON.stringify(r)).sort());
+  const cols0 = colsSnap(), rels0 = relsSnap(), hidden0 = hidden;
+  const rows = cols.map((c) => {
+    const shown = el('input', { type: 'checkbox', on: { change: () => {
+      hidden = shown.checked ? hidden.filter((n) => n !== c.name) : [...hidden, c.name];
+      sync();
     } } });
-    const kind = el('select.input', { 'aria-label': tr('「{0}」の集計', [c.name]), disabled: isHidden, on: { change: () => {
+    const kind = el('select.input', { 'aria-label': tr('「{0}」の集計', [c.name]), on: { change: () => {
       const { [c.name]: _, ...rest } = summary;
-      v.summary = kind.value ? { ...rest, [c.name]: kind.value } : rest;
-      apply();
+      summary = kind.value ? { ...rest, [c.name]: kind.value } : rest;
+      sync();
     } } },
       el('option', { value: '' }, tr('なし')),
-      ...summaryKinds(c).map((k) => el('option', { value: k.id, selected: summary[c.name] === k.id }, tr(k.label))));
-    return el('div.cols-row', el('label.chk', shown, el('span.cols-name', c.name)), kind);
+      ...summaryKinds(c).map((k) => el('option', { value: k.id }, tr(k.label))));
+    return { c, shown, kind, node: el('div.cols-row', el('label.chk', shown, el('span.cols-name', c.name)), kind) };
   });
   const relRows = rels.map((rel) => {
-    const shown = el('input', { type: 'checkbox', checked: !isRelHidden(hiddenRels, rel), on: { change: () => {
-      v.hiddenRelations = shown.checked ? hiddenRels.filter((r) => !sameRel(r, rel)) : [...hiddenRels, [rel.table, rel.col]];
-      recordView();
+    const shown = el('input', { type: 'checkbox', on: { change: () => {
+      hiddenRels = shown.checked ? hiddenRels.filter((r) => !sameRel(r, rel)) : [...hiddenRels, [rel.table, rel.col]];
+      sync();
+    } } });
+    return { rel, shown, node: el('div.cols-row', el('label.chk', shown, el('span.cols-name', ...relTitleEl(rel)))) };
+  });
+  const reset = el('button.btn.danger-text', { type: 'button', on: { click: () => { hidden = []; summary = {}; hiddenRels = []; sync(); } } }, tr('既定に戻す'));
+  /** 下書きをメニューの見た目に写す */
+  function sync() {
+    const visible = cols.filter((c) => !hidden.includes(c.name)).length;
+    for (const { c, shown, kind } of rows) {
+      const isHidden = hidden.includes(c.name);
+      shown.checked = !isHidden;
+      shown.disabled = !isHidden && visible <= 1;
+      kind.value = summary[c.name] ?? '';
+      kind.disabled = isHidden;
+    }
+    for (const { rel, shown } of relRows) shown.checked = !isRelHidden(hiddenRels, rel);
+    reset.hidden = !hidden.length && !hiddenRels.length && !Object.keys(summary).length;
+  }
+  /**
+   * 閉じたとき：変わっていれば反映する（表の列が変わったときだけ読み込み直す）。
+   * 別のシートのタブを押して閉じたなら取り消す（反映の読み込みと、移った先の読み込みがぶつからないように）
+   */
+  function commit({ cancel, target }) {
+    const tabKey = target?.closest?.('.tab')?.dataset.key;
+    if (cancel || state.key !== key || (tabKey && tabKey !== key)) return;
+    const colsChanged = colsSnap() !== cols0, relsChanged = relsSnap() !== rels0;
+    if (!colsChanged && !relsChanged) return;
+    warnRequiredHidden(hidden.filter((n) => !hidden0.includes(n)));
+    Object.assign(v, { hidden, summary, hiddenRelations: hiddenRels });
+    if (colsChanged) reloadSheet(); else recordView();
+    if (relsChanged) {
       updateModeBtns();
       for (const page of detailPages()) page.form?.refreshRelated();
-      reopen();
-    } } });
-    return el('div.cols-row', el('label.chk', shown, el('span.cols-name', ...relTitleEl(rel))));
-  });
-  const reset = el('button.btn.danger-text', { type: 'button', hidden: !hidden.length && !hiddenRels.length && !Object.keys(summary).length, on: { click: () => { v.hidden = []; v.hiddenRelations = []; v.summary = {}; apply(); } } }, tr('既定に戻す'));
+    }
+  }
+  sync();
   popover(anchor, el('div.sort-pop.cols-pop', { tabindex: -1, autofocus: true },
     el('div.ask-title', tr('列の表示と集計')),
     el('div.cols-row.cols-head', el('span', tr('表示する')), el('span', tr('集計行'))),
-    el('div.cols-list.sheet-scroll', ...rows,
-      ...(relRows.length ? [el('div.menu-sep'), el('div.cols-row.cols-head', el('span', tr('関連（カードに表示）'))), ...relRows] : [])),
-    el('div.ask-actions', el('span.grow'), reset)));
+    el('div.cols-list.sheet-scroll', ...rows.map((r) => r.node),
+      ...(relRows.length ? [el('div.menu-sep'), el('div.cols-row.cols-head', el('span', tr('関連（カードに表示）'))), ...relRows.map((r) => r.node)] : [])),
+    el('div.ask-actions', el('span.grow'), reset)), { onClose: commit });
 }
 
 /** names の列を隠せるか（見えている列が1つも残らなくなるなら隠せない） */
@@ -3604,12 +3636,16 @@ function canHide(names) {
   return dataCols().some((c) => !hidden.includes(c.name) && !names.includes(c.name));
 }
 
+/** 必須の列（NOT NULL で既定値なし）を隠すと、行を足すときに見えない列で止まるので知らせる */
+function warnRequiredHidden(names) {
+  for (const c of dataCols()) if (c.required && names.includes(c.name)) toast(tr('「{0}」は行を足すときに値が要る列です。隠したままだと行を足せません', [c.name]));
+}
+
 /** names の列を隠す（列の表示と集計・列の見出しのメニューから） */
 async function hideColumns(names) {
   const v = viewOf(state.key);
   v.hidden = [...new Set([...(v.hidden || []), ...names])];
-  // 必須の列（NOT NULL で既定値なし）を隠すと、行を足すときに見えない列で止まるので知らせる
-  for (const c of dataCols()) if (names.includes(c.name) && c.required) toast(tr('「{0}」は行を足すときに値が要る列です。隠したままだと行を足せません', [c.name]));
+  warnRequiredHidden(names);
   await reloadSheet();
 }
 
