@@ -104,7 +104,7 @@
           },
           {
             "summary": "埋め込んだ DB を、並べ替えて開く",
-            "value": "/?sheet=支出#db_embed=7VdLbxs3EF5Jlh9xHk3S5tADwVOBAk…&sort=日付:desc"
+            "value": "/?sheets[0][type]=table&sheets[0][name]=支出&sheets[0][sort]=[\"日付:desc\"]&sheet=支出#db_embed=7VdLbxs3EF5Jlh9xHk3S5tADwVOBAk…"
           },
           {
             "summary": "端末の DB のシートを開く",
@@ -146,6 +146,7 @@
           "headHeight": { "type": "number", "exclusiveMinimum": 0, "description": "列の見出しの行の高さ(px)。省けば既定の高さ", "example": 60 },
           "headWrap": { "type": "array", "items": { "type": "string" }, "description": "見出しを折り返す列の名前。見出しの高さに入りきらない分は切る。無い列は無視する", "example": ["説明"] },
           "format": { "$ref": "#/components/schemas/CellFormats" },
+          "labelColumn": { "type": "string", "description": "ラベル列。外部キーで参照されたときに、この行の名前として出す列。テーブルのときだけ効く。省けば自動（主キーでない最初の文字の列）。無い列なら自動に戻る", "example": "名前" },
           "sort": { "type": "array", "items": { "type": "string", "pattern": "^.+:(asc|desc)$" }, "description": "並べ替え。`列名:asc` か `列名:desc`。前ほど優先。無い列は開くときに無視する", "example": ["日付:desc"] },
           "filter": { "type": "array", "items": { "$ref": "#/components/schemas/Filter" }, "description": "絞り込み。すべて満たす行に絞る。無い列は開くときに無視する" },
           "mode": { "type": "string", "enum": ["table", "gallery"], "description": "見せ方。`table`：表、`gallery`：カード。省けば表" },
@@ -227,7 +228,7 @@
   "x-sections": [
     {
       "title": "ブラケット記法",
-      "body": "URL のキーは、JSON でのたどり方をそのまま書いたものです。`sheets[1].widths.名前` は `sheets[1][widths][名前]` です。\n\n- 配列の要素は番号 `[n]`（0 以上の整数）で指します。**番号は並び順に使うだけ**なので、飛んでいてもかまいません（`sheets[0]`・`sheets[5]`・`sheets[10]` は、この順の3つの要素）。番号のない `[]` は使えません\n- オブジェクトのメンバーは名前 `[名前]` で指します。名前に `[` や `]` が入るときや、数字だけの名前は、JSON の文字列にして書きます：`sheets[0][widths][\"a[1]\"]=120`\n- 読むときは、`[` `]` がそのままでも `%5B` `%5D` にエンコードされていても受け付けます。アプリが作る URL では、そのまま書きます\n\n値の書き方：\n\n- **型が文字列のキー**（`type`・`name`・`sql`・`labelColumn`・`mode`・`db`・`db_embed`・`project`・`format`）の値は、そのまま書きます（URL のエンコードだけをします）\n- **それ以外**（数値・配列・オブジェクト）は JSON で書きます\n- 道筋はどの深さで止めてもかまいません。止めた所から下は、まとめて JSON で書きます。次の2行は同じ意味です\n\n```\nsheets[0][heights][0]=[[42],96]&sheets[0][heights][1]=[[43],60]\nsheets[0][heights]=[[[42],96],[[43],60]]\n```\n\n- 同じ所を2通りに書いたとき（`sheets[0][widths]=…` と `sheets[0][widths][名前]=…` の両方など）や、同じキーを2回書いたときはエラーにします\n- アプリの共有ダイアログが作る URL では、短くするために `format`・`version`、クエリシート以外の要素、`widths`・`heights`・`format`（書式）を省くことがあります。省かずに手で書いたものも、そのとおりに読みます"
+      "body": "URL のキーは、JSON でのたどり方をそのまま書いたものです。`sheets[1].widths.名前` は `sheets[1][widths][名前]` です。\n\n- 配列の要素は番号 `[n]`（0 以上の整数）で指します。**番号は並び順に使うだけ**なので、飛んでいてもかまいません（`sheets[0]`・`sheets[5]`・`sheets[10]` は、この順の3つの要素）。番号のない `[]` は使えません\n- オブジェクトのメンバーは名前 `[名前]` で指します。名前に `[` や `]` が入るときや、数字だけの名前は、JSON の文字列にして書きます：`sheets[0][widths][\"a[1]\"]=120`\n- 読むときは、`[` `]` がそのままでも `%5B` `%5D` にエンコードされていても受け付けます。アプリが作る URL では、そのまま書きます\n\n値の書き方：\n\n- **型が文字列のキー**（`type`・`name`・`sql`・`labelColumn`・`mode`・`db`・`db_embed`・`project`・`format`）の値は、そのまま書きます（URL のエンコードだけをします）\n- **それ以外**（数値・配列・オブジェクト）は JSON で書きます\n- 道筋はどの深さで止めてもかまいません。止めた所から下は、まとめて JSON で書きます。次の2行は同じ意味です\n\n```\nsheets[0][heights][0]=[[42],96]&sheets[0][heights][1]=[[43],60]\nsheets[0][heights]=[[[42],96],[[43],60]]\n```\n\n- 同じ所を2通りに書いたとき（`sheets[0][widths]=…` と `sheets[0][widths][名前]=…` の両方など）や、同じキーを2回書いたときはエラーにします\n- アプリの共有ダイアログが作る URL では、短くするために `format`・`version` と、見た目の細かい設定（`widths`・`heights`・`headHeight`・`headWrap`・`format`（書式）・`labelColumn`）を省きます。また、含めないことにしたクエリシートは入りません。省かずに手で書いたものも、そのとおりに読みます"
     },
     {
       "title": "一緒に書けるキー",

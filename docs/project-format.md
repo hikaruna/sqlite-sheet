@@ -124,7 +124,7 @@ URL は、ファイルの JSON を **ブラケット記法** で平たくした�
 **埋め込んだ DB を、並べ替えて開く**
 
 ```
-/?sheet=支出#db_embed=7VdLbxs3EF5Jlh9xHk3S5tADwVOBAk…&sort=日付:desc
+/?sheets[0][type]=table&sheets[0][name]=支出&sheets[0][sort]=["日付:desc"]&sheet=支出#db_embed=7VdLbxs3EF5Jlh9xHk3S5tADwVOBAk…
 ```
 
 **端末の DB のシートを開く**
@@ -160,7 +160,7 @@ sheets[0][heights]=[[[42],96],[[43],60]]
 ```
 
 - 同じ所を2通りに書いたとき（`sheets[0][widths]=…` と `sheets[0][widths][名前]=…` の両方など）や、同じキーを2回書いたときはエラーにします
-- アプリの共有ダイアログが作る URL では、短くするために `format`・`version`、クエリシート以外の要素、`widths`・`heights`・`format`（書式）を省くことがあります。省かずに手で書いたものも、そのとおりに読みます
+- アプリの共有ダイアログが作る URL では、短くするために `format`・`version` と、見た目の細かい設定（`widths`・`heights`・`headHeight`・`headWrap`・`format`（書式）・`labelColumn`）を省きます。また、含めないことにしたクエリシートは入りません。省かずに手で書いたものも、そのとおりに読みます
 
 ## 一緒に書けるキー
 
@@ -233,6 +233,7 @@ DB の指し方は、`db`・`db_embed`・`project` のどれか1つか、どれ�
 | `headHeight` | 数値 |  | 列の見出しの行の高さ(px)。省けば既定の高さ |
 | `headWrap` | 文字列の配列 |  | 見出しを折り返す列の名前。見出しの高さに入りきらない分は切る。無い列は無視する |
 | `format` | [CellFormats](#cellformats) |  | セルごとの書式。`{ 書式名: [セル, …] }`。書いたセルは、何もしないときと逆になる。書式は今後増えることがあり、知らない書式名は無視する |
+| `labelColumn` | 文字列 |  | ラベル列。外部キーで参照されたときに、この行の名前として出す列。テーブルのときだけ効く。省けば自動（主キーでない最初の文字の列）。無い列なら自動に戻る |
 | `sort` | 文字列の配列 |  | 並べ替え。`列名:asc` か `列名:desc`。前ほど優先。無い列は開くときに無視する |
 | `filter` | [Filter](#filter)の配列 |  | 絞り込み。すべて満たす行に絞る。無い列は開くときに無視する |
 | `mode` | `"table"` / `"gallery"` |  | 見せ方。`table`：表、`gallery`：カード。省けば表 |

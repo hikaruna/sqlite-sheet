@@ -327,7 +327,7 @@ export function writeSheetView(dbKey, key, sv) {
 // ======================================================================
 // グループ：{ by: ['列名:asc' | '列名:desc', …]（前ほど左の列）, agg?: 'count' | '関数:列名', sort?, filter?, width?, show?: false, order?: [キー名 | 'Σ', …] }。
 // agg を省けば行数（count(*)）。sort（'asc' | 'desc'）は集計の値でのグループの順、filter（[演算子, 値]）は集計の値で残すグループ、
-// width は集計の列の幅。URL の # では group=列名:asc（いくつでも）・agg=関数:列名・aggsort=desc・aggfilter=[">",300]（幅は書かない）
+// width は集計の列の幅。URL の # には書かない（以前の #group・#agg などは無視する）
 // ======================================================================
 const AGG_FNS = ['count', 'sum', 'avg', 'min', 'max'];
 /** 集計の値での絞り込みに使える演算子（sources.js の FILTER_OPS の id のうち、数に意味のあるもの） */
