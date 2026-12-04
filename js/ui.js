@@ -119,15 +119,17 @@ export function popover(anchor, content, { onClose, className = '', align = 'sta
   // 狭い画面：スマホのスプレッドシートと同じく、画面の下から出すシートにする
   if (narrow.matches) {
     node.classList.add('as-sheet');
-    // iPhone はスクロールしない所（見出し・検索欄）をなぞるとページごと動かすので、それを止める
+    // スクロールする所は .sheet-scroll の印で決める（css/app.css の .as-sheet の決まりと組）。印がなければ中身のいちばん外側
+    if (!node.querySelector('.sheet-scroll')) (node.childElementCount === 1 ? node.firstElementChild : node).classList.add('sheet-scroll');
+    // iPhone はスクロールしない所（見出し・検索欄）や収まっている一覧をなぞるとページごと動かすので、それを止める
     node.addEventListener('touchmove', (e) => {
-      // シート自身がスクロールすることもある（メニューが長いとき）ので、シートまで含めて調べる
-      for (let n = e.target; n; n = n === node ? null : n.parentElement) {
-        if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return;
-      }
+      const s = e.target.closest?.('.sheet-scroll');
+      if (s && node.contains(s) && s.scrollHeight > s.clientHeight) return;
       e.preventDefault();
     }, { passive: false });
-    node.querySelector('[autofocus], input, textarea, select')?.focus();
+    // 一覧から選ぶシートの検索欄（.pop-search）には入らない：ふだんは見えている中から選ぶので、キーボードで一覧を隠さない
+    const f = node.querySelector('[autofocus], input, textarea, select');
+    if (f && !f.classList.contains('pop-search')) f.focus();
     return node;
   }
   let x, y;

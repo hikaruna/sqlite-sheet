@@ -1,7 +1,7 @@
 // アプリ本体：DB・シートの管理、画面の組み立て
 import { t as tr, lang, LANGS, setLang, locale } from './i18n.js';
 import { db, q } from './db-client.js';
-import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, modKey, isMac, icon, appIcon, phone } from './ui.js';
+import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, narrow, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
 import { Grid, CELL_FORMATS, NULL_LABEL, summaryKinds, cellText } from './grid.js';
 import { FormView } from './form.js';
@@ -3523,7 +3523,7 @@ function columnsMenu(anchor) {
   popover(anchor, el('div.sort-pop.cols-pop', { tabindex: -1, autofocus: true },
     el('div.ask-title', tr('列の表示と集計')),
     el('div.cols-row.cols-head', el('span', tr('表示する')), el('span', tr('集計行'))),
-    el('div.cols-list', ...rows),
+    el('div.cols-list.sheet-scroll', ...rows),
     el('div.ask-actions', el('span.grow'), reset)));
 }
 
@@ -4077,11 +4077,11 @@ async function exprPicker(anchor) {
     [tr('定数・構文')]: EXPR_CONSTS.map(([v, h]) => ({ key: v, label: v.trim(), insert: v, sig: v.trim(), hint: h, caret: v.startsWith('CASE') ? -'  THEN  ELSE  END'.length + 1 : 0 })),
   };
   let tab = tr('関数'), active = 0, items = [];
-  const search = el('input.expr-search', { placeholder: tr('関数や列を検索'), spellcheck: false });
+  const search = el('input.expr-search.pop-search', { placeholder: tr('関数や列を検索'), spellcheck: false });
   const tabs = el('div.expr-tabs');
-  const list = el('div.expr-list');
+  const list = el('div.expr-list.sheet-scroll');
   // 右側：選んでいる項目の説明（スプレッドシートの関数ヘルプのカード）
-  const help = el('div.expr-help');
+  const help = el('div.expr-help.sheet-scroll');
   const note = el('div.expr-note', onNew ? tr('新しい行の式では列は使えません。') : tr('選ぶと数式バーに入ります。数式バーで Enter を押すと確定します。'));
   const insert = (it) => {
     picked = true;
@@ -4135,7 +4135,7 @@ async function exprPicker(anchor) {
       g.sinkFocusKeep = false;
     },
   });
-  search.focus();
+  if (!narrow.matches) search.focus(); // スマホは検索欄に入らない（popover() の .pop-search と同じ）
 }
 
 // 確定の Enter か。日本語入力の変換を確定する Enter は除く
@@ -4643,8 +4643,8 @@ function fkPicker(r, c, anchor, ctx = sheetCtx()) {
  * load(s) は文字 s に合う候補 [{ vals, label, done }] を返す。done を持つ候補はチェックリストにし、✓ を付ける（付け外しは choose が done を変える）
  */
 function searchPopover(anchor, { title, placeholder, load, choose, footer = null, onClose }) {
-  const input = el('input.input', { placeholder, autofocus: true });
-  const list = el('div.fk-list');
+  const input = el('input.input.pop-search', { placeholder, autofocus: true });
+  const list = el('div.fk-list.sheet-scroll');
   let items = [], active = 0, seq = 0;
   const pick = (it) => { if (it) { choose(it); renderList(); } };
   const renderList = () => {
@@ -4858,7 +4858,7 @@ function protSection(m) {
   return el('div',
     el('div.ask-title', tr('🔒 保護されたシートと範囲')),
     state.prots?.length ? null : el('div.prot-empty', tr('このシートには保護がありません。')),
-    el('div.prot-list', (state.prots || []).map((p) => el('div.prot-item', {
+    el('div.prot-list.sheet-scroll', (state.prots || []).map((p) => el('div.prot-item', {
       title: tr('クリックで範囲を選択'),
       on: { click: (e) => { if (!e.target.closest('button')) { closePopover(); selectProtection(p); } } },
     },
@@ -5207,7 +5207,8 @@ function palette() {
     // メモリで開いているときはブラウザの DB に触れない（ほかの DB を開くならホームから）
     ...(state.manual ? [] : state.dbs).filter((n) => n !== state.dbName).map((n) => ({ label: n, hint: tr('DB を開く'), icon: appIcon(), run: () => openDb(n) })),
   ].filter(Boolean);
-  searchList({ x: innerWidth / 2 - 260, y: 72 }, commands, tr('シートやコマンドを検索…'));
+  // コマンドは名前を打って呼び出すものなので、スマホでも開いてすぐ検索欄に入る
+  searchList({ x: innerWidth / 2 - 260, y: 72 }, commands, tr('シートやコマンドを検索…'), 0, { focusSearch: true });
 }
 
 /** すべてのシートの一覧（≡）。タブから隠したシートもここから開ける。種類の名前でも絞り込める */
@@ -5222,9 +5223,9 @@ function sheetList(anchor) {
 }
 
 /** 検索欄つきの一覧。all: [{label, hint, icon, run}]。↑↓ で選び、Enter かクリックで run */
-function searchList(anchor, all, placeholder, start = 0) {
-  const input = el('input.input.palette-input', { placeholder, autofocus: true });
-  const list = el('div.palette-list');
+function searchList(anchor, all, placeholder, start = 0, { focusSearch = false } = {}) {
+  const input = el('input.input.palette-input', { class: focusSearch ? '' : 'pop-search', placeholder, autofocus: true });
+  const list = el('div.palette-list.sheet-scroll');
   let items = all, active = start;
   const render = () => {
     list.replaceChildren(...items.map((c, i) => el('button.palette-item', {

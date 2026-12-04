@@ -217,13 +217,10 @@ body:not(.bars-merged) .tb-view-sep, body.bars-merged .viewbar { display: none; 
 .expr-note { padding: 7px 14px; color: var(--text-3); font-size: 11.5px; border-top: 1px solid var(--line); background: var(--surface-2); }
 @media (max-width: 760px) {
   .expr-pop.as-sheet { width: 100%; }
-  /* キーボードが出ても見える範囲に収め、一覧だけがスクロールする（シート全体はスクロールさせない） */
-  .popover.expr-pop.as-sheet { display: flex; flex-direction: column; overflow: hidden; max-height: min(75%, calc(var(--vvh, 100dvh) - 24px)); }
-  .expr-pop.as-sheet .expr-picker { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  .expr-pop.as-sheet .expr-picker > * { flex: none; }
-  .expr-pop.as-sheet .expr-picker > .expr-body { flex: 0 1 auto; min-height: 0; }
-  .expr-list { overscroll-behavior: contain; }
-  .expr-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; height: 50vh; }
+  /* 高さはシートの決まり（.popover.as-sheet）に任せ、一覧と説明がそれぞれスクロールする */
+  .popover.as-sheet .expr-body { height: auto; }
+  /* 説明は縮めずに見せ、縮むのは一覧のほう（長い説明だけは説明の中でスクロール） */
+  .popover.expr-pop.as-sheet .expr-help { flex: none; max-height: 30vh; }
   .expr-list { border-right: 0; }
   .expr-help { border-top: 1px solid var(--line); padding: 10px 14px; }
 }
@@ -1015,21 +1012,21 @@ body.dropping::after {
   /* メニュー・ポップオーバーは画面の下から出すシート */
   .popover.as-sheet {
     left: 0 !important; right: 0; top: auto !important; bottom: var(--kb, 0px);
-    width: 100%; min-width: 0; max-width: none; max-height: 75%; overflow: auto;
+    width: 100%; min-width: 0; max-width: none;
     border-radius: 14px 14px 0 0; border-width: 1px 0 0; padding-bottom: env(safe-area-inset-bottom);
     animation: sheet-up .16s ease-out;
   }
-  .popover.as-sheet .menu { max-height: none; }
   .popover.as-sheet .ask, .popover.as-sheet .filter-form, .popover.as-sheet .add-col,
   .popover.as-sheet .sort-pop,
   .popover.as-sheet .fk-picker, .popover.as-sheet .prot-panel { width: auto; max-width: none; }
-  /* 相手を選ぶシート：見出し・検索欄は上に残し、一覧だけがスクロールする（シート全体はスクロールさせない） */
-  .popover.as-sheet:has(> .fk-picker) { display: flex; flex-direction: column; overflow: hidden; max-height: min(75%, calc(var(--vvh, 100dvh) - 24px)); }
-  .popover.as-sheet .fk-picker { display: flex; flex-direction: column; min-height: 0; }
-  .popover.as-sheet .fk-picker > * { flex: none; }
-  .popover.as-sheet .fk-list { flex: 0 1 auto; min-height: 0; max-height: none; }
-  /* 一覧の端まで来たスクロールを、後ろのページへ伝えない */
-  .popover.as-sheet, .fk-list { overscroll-behavior: contain; }
+  /* シートでスクロールする所の決まりはここだけ：
+     シートはキーボードが出ても見える範囲に収め、それ自身はスクロールしない。スクロールするのは .sheet-scroll の印を付けた所
+     （js/ui.js の popover() が付ける。中の一覧に付けたときは、見出し・検索欄は縮めずに残る） */
+  .popover.as-sheet { display: flex; flex-direction: column; overflow: hidden; max-height: min(75%, calc(var(--vvh, 100dvh) - 24px)); }
+  .popover.as-sheet > *, .popover.as-sheet :has(.sheet-scroll) > * { flex: none; }
+  .popover.as-sheet :has(.sheet-scroll) { display: flex; flex-direction: column; }
+  .popover.as-sheet :has(.sheet-scroll), .popover.as-sheet .sheet-scroll { flex: 0 1 auto; min-height: 0; }
+  .popover.as-sheet .sheet-scroll, .popover.as-sheet.sheet-scroll { overflow: auto; overscroll-behavior: contain; max-height: none; }
   /* 入力欄の文字が 16px になるので、集計の種類の欄を広げる */
   .popover.as-sheet .cols-row { grid-template-columns: 1fr 190px; }
   .palette-pop.as-sheet { width: 100%; }
