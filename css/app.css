@@ -1120,7 +1120,7 @@ body.dropping::after {
   /* 結合したセルと集計の列は、下の行のセルを隠すので、選択の色を消しても地は塗ったまま */
   .grid-host.no-sel .gc.g-top.sel, .grid-host.no-sel .gc.g-cell.cur { background: var(--surface); }
   .grid-host.no-sel .gc.frozen.sel, .grid-host.no-sel .gc.frozen.cur { background: var(--surface-2); }
-  .grid-host.no-sel .gr-head.hl { background: none; color: inherit; }
+  .grid-host.no-sel .gr-head.hl { background: var(--surface-2); color: inherit; }
 
   /* 選んでいる：下に数式バーと操作の列。シートタブは隠す */
   body.has-sel:not(.at-home) .bottombar { display: none; }
