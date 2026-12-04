@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, format?, labelColumn?, sort?, filter?, mode?, hidden?, summary?, group?, viewKey?, sheetHidden? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, summary?, group?, viewKey?, sheetHidden? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
@@ -112,7 +112,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'summary', 'group', 'viewKey', 'sheetHidden']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'sheetHidden']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -289,6 +289,11 @@ export function cleanSheetView(s) {
     const hidden = [...new Set(s.hidden.filter((c) => typeof c === 'string' && c))];
     if (hidden.length) out.hidden = hidden;
   }
+  if (Array.isArray(s.hiddenRelations)) {
+    const pairs = s.hiddenRelations.filter((r) => Array.isArray(r) && r.length === 2 && r.every((x) => typeof x === 'string' && x));
+    const rels = [...new Map(pairs.map((r) => [JSON.stringify(r), r])).values()];
+    if (rels.length) out.hiddenRelations = rels;
+  }
   if (s.summary && typeof s.summary === 'object' && !Array.isArray(s.summary)) {
     const summary = Object.fromEntries(Object.entries(s.summary).filter(([c, k]) => c && SUMMARY_IDS.includes(k)));
     if (Object.keys(summary).length) out.summary = summary;
@@ -296,24 +301,26 @@ export function cleanSheetView(s) {
   return Object.keys(out).length ? out : null;
 }
 
-/** シートの sort・filter・mode・hidden・summary → ビューの { sorts, filters, mode, hidden, summary } */
+/** シートの sort・filter・mode・hidden・hiddenRelations・summary → ビューの { sorts, filters, mode, hidden, hiddenRelations, summary } */
 export function sheetViewToView(sv) {
   return {
     sorts: (sv?.sort || []).map(parseGroupKey).filter(Boolean),
     filters: (sv?.filter || []).map(([col, op, value]) => ({ col, op, value })),
     mode: sv?.mode === 'gallery' ? 'gallery' : undefined,
     hidden: sv?.hidden || [],
+    hiddenRelations: sv?.hiddenRelations || [],
     summary: sv?.summary || {},
   };
 }
 
-/** ビュー → シートの sort・filter・mode・hidden・summary（どれも無ければ null） */
+/** ビュー → シートの sort・filter・mode・hidden・hiddenRelations・summary（どれも無ければ null） */
 export function viewToSheetView(v) {
   return cleanSheetView({
     sort: (v.sorts || []).map((x) => `${x.col}:${x.dir}`),
     filter: (v.filters || []).map((f) => [f.col, f.op, f.value ?? '']),
     mode: v.mode,
     hidden: v.hidden,
+    hiddenRelations: v.hiddenRelations,
     summary: v.summary,
   });
 }

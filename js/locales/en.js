@@ -928,6 +928,7 @@ export default {
   "集計行": "Summary row",
   "表示する": "Visible",
   "列の表示と集計": "Columns & summary",
+  "関連（カードに表示）": "Related (shown on cards)",
   "この列を隠す": "Hide column",
   "設定": "Config",
   "この列でグループ化": "Group by this column",

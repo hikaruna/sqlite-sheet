@@ -1589,7 +1589,7 @@ function refersOtherDb(sql) {
 
 
 // 共有のリンクに入れるシートの設定（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
-const SHARE_KEYS = ['type', 'name', 'sql', 'sort', 'filter', 'mode', 'hidden', 'summary', 'group', 'viewKey', 'sheetHidden'];
+const SHARE_KEYS = ['type', 'name', 'sql', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'sheetHidden'];
 
 /**
  * 「🔗 共有…」と、右クリックの「🔗 リンクを作る…」（withSelection：今の選択も入れる）。
@@ -2512,6 +2512,14 @@ async function renameSchema({ fromTable, toTable, cols }) {
     saveView(toKey);
   }
   try {
+    // この表が外部キーで指している表のシートの「隠す関連」も、新しい表の名前と列名へ
+    const refs = (await db.query('SELECT DISTINCT "table" FROM pragma_foreign_key_list(?)', [toTable])).rows;
+    for (const [t] of refs) {
+      const v = viewOf('t:' + t);
+      if (!v.hiddenRelations?.some(([rt]) => rt === fromTable)) continue;
+      v.hiddenRelations = v.hiddenRelations.map(([rt, c]) => (rt === fromTable ? [toTable, cols.find(([a]) => a === c)?.[1] ?? c] : [rt, c]));
+      saveView('t:' + t);
+    }
     const wk = (t) => `w:${state.dbName}/${t}`;
     const widths = JSON.parse(localStorage.getItem(wk(fromTable)) || 'null');
     if (widths) {
@@ -3131,6 +3139,10 @@ const relTitle = (rel) => (relNote(rel) ? tr('{0}（{1}）', [relTable(rel), rel
 /** カード・欄の見出し：表の名前の横に relNote を薄く添える */
 const relTitleEl = (rel) => (relNote(rel) ? [relTable(rel), el('span.rel-via', relNote(rel))] : [relTable(rel)]);
 
+/** 隠す関連の [表, 列] が rel のものか */
+const sameRel = ([t, c], rel) => t === rel.table && c === rel.col;
+const isRelHidden = (hiddenRels, rel) => hiddenRels.some((r) => sameRel(r, rel));
+
 /** カード form（ページ i）の Related のカードを box に描く */
 async function renderRelated(form, box, i) {
   box._cleanup?.();
@@ -3139,6 +3151,9 @@ async function renderRelated(form, box, i) {
   if (!row || !model) { box.replaceChildren(); return; }
   let rels;
   try { rels = await relationsTo(model.name); } catch { rels = []; }
+  // シートの「列の表示と集計」で隠した関連は出さない（参照先・Expand から開いたカードも、その表のシートの設定に従う）
+  const hiddenRels = viewOf('t:' + model.name).hiddenRelations || [];
+  rels = rels.filter((rel) => !isRelHidden(hiddenRels, rel));
   const hosts = [];
   box._cleanup = () => { for (const h of hosts) h.remove(); hosts.length = 0; };
   const ones = [], cards = [];
@@ -3377,7 +3392,7 @@ function updateModeBtns() {
   const g = !!v.groups?.length, a = showsAgg(v), nSort = visibleSorts(v).length + (a && v.aggSort ? 1 : 0), nFilter = v.filters.length + (a && v.aggFilter ? 1 : 0);
   $('vb-toggle').classList.toggle('has-view', cols && nSort + nFilter > 0);
   $('vb-group').classList.toggle('on', cols && g);
-  $('vb-cols').classList.toggle('on', cols && (!!v.hidden?.length || Object.keys(v.summary || {}).length > 0));
+  $('vb-cols').classList.toggle('on', cols && (!!v.hidden?.length || !!v.hiddenRelations?.length || Object.keys(v.summary || {}).length > 0));
   for (const [id, n] of [['vb-sort', nSort], ['vb-filter', nFilter]]) {
     $(id).classList.toggle('on', cols && n > 0);
     const c = $(`${id}-n`);
@@ -3539,10 +3554,15 @@ function groupMenu(anchor) {
 
 /**
  * 列の表示と集計行：列ごとに、表に出すかと、集計行（見出しのすぐ下の行）に出す集計を選ぶ。選ぶたびに描き直す。
- * 見えている列を全部は隠せない。隠した列の集計は覚えておき、出し直すと戻る
+ * 見えている列を全部は隠せない。隠した列の集計は覚えておき、出し直すと戻る。
+ * テーブルなら続けて、カードの「関連」に出す関連を選ぶ（シートの表は変わらないので、カードの Related だけ描き直す）
  */
-function columnsMenu(anchor) {
-  const v = viewOf(state.key), hidden = v.hidden || [], summary = v.summary || {};
+async function columnsMenu(anchor) {
+  const key = state.key;
+  let rels = [];
+  if (key?.[0] === 't') try { rels = await relationsTo(key.slice(2)); } catch { /* 関連は出さない */ }
+  if (state.key !== key) return;
+  const v = viewOf(key), hidden = v.hidden || [], summary = v.summary || {}, hiddenRels = v.hiddenRelations || [];
   const reopen = () => columnsMenu($('vb-cols'));
   const apply = () => reloadSheet().then(reopen);
   const rows = dataCols().map((c) => {
@@ -3559,11 +3579,22 @@ function columnsMenu(anchor) {
       ...summaryKinds(c).map((k) => el('option', { value: k.id, selected: summary[c.name] === k.id }, tr(k.label))));
     return el('div.cols-row', el('label.chk', shown, el('span.cols-name', c.name)), kind);
   });
-  const reset = el('button.btn.danger-text', { type: 'button', hidden: !hidden.length && !Object.keys(summary).length, on: { click: () => { v.hidden = []; v.summary = {}; apply(); } } }, tr('既定に戻す'));
+  const relRows = rels.map((rel) => {
+    const shown = el('input', { type: 'checkbox', checked: !isRelHidden(hiddenRels, rel), on: { change: () => {
+      v.hiddenRelations = shown.checked ? hiddenRels.filter((r) => !sameRel(r, rel)) : [...hiddenRels, [rel.table, rel.col]];
+      recordView();
+      updateModeBtns();
+      for (const page of detailPages()) page.form?.refreshRelated();
+      reopen();
+    } } });
+    return el('div.cols-row', el('label.chk', shown, el('span.cols-name', ...relTitleEl(rel))));
+  });
+  const reset = el('button.btn.danger-text', { type: 'button', hidden: !hidden.length && !hiddenRels.length && !Object.keys(summary).length, on: { click: () => { v.hidden = []; v.hiddenRelations = []; v.summary = {}; apply(); } } }, tr('既定に戻す'));
   popover(anchor, el('div.sort-pop.cols-pop', { tabindex: -1, autofocus: true },
     el('div.ask-title', tr('列の表示と集計')),
     el('div.cols-row.cols-head', el('span', tr('表示する')), el('span', tr('集計行'))),
-    el('div.cols-list.sheet-scroll', ...rows),
+    el('div.cols-list.sheet-scroll', ...rows,
+      ...(relRows.length ? [el('div.menu-sep'), el('div.cols-row.cols-head', el('span', tr('関連（カードに表示）'))), ...relRows] : [])),
     el('div.ask-actions', el('span.grow'), reset)));
 }
 
@@ -3583,7 +3614,7 @@ async function hideColumns(names) {
 }
 
 // 並べ替え・絞り込み・グループ・列の表示と集計は、変えるたびに元に戻すに積む（シートを描くたびに今の形を覚え、読み込み直すときに比べる）
-const VIEW_UNDO_KEYS = ['sorts', 'filters', 'groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder', 'hidden', 'summary'];
+const VIEW_UNDO_KEYS = ['sorts', 'filters', 'groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder', 'hidden', 'hiddenRelations', 'summary'];
 const GROUP_UNDO_KEYS = ['groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder'];
 const viewSnap = (v) => JSON.stringify(VIEW_UNDO_KEYS.map((k) => v[k] ?? null));
 const viewSnaps = new Map();
@@ -3605,13 +3636,7 @@ function pushViewUndo(key, before, after) {
 
 async function reloadSheet({ record = true } = {}) {
   if (!state.key) return;
-  const v = state.views.get(state.key), before = viewSnaps.get(state.key);
-  if (v) {
-    const after = viewSnap(v);
-    if (record && before != null && before !== after) pushViewUndo(state.key, before, after);
-    viewSnaps.set(state.key, after);
-  }
-  saveView(state.key);
+  recordView(record);
   const sel = state.grid ? { ...state.grid.cur } : null;
   const scroll = state.grid?.scroll.scrollTop;
   await showSheet(state.key);
@@ -3619,6 +3644,17 @@ async function reloadSheet({ record = true } = {}) {
     state.grid.scroll.scrollTop = scroll;
     state.grid.moveTo(sel.r, sel.c);
   }
+}
+
+/** 今のシートのビューの変更を、元に戻すに積んで（record のとき）端末に保存する */
+function recordView(record = true) {
+  const v = state.views.get(state.key), before = viewSnaps.get(state.key);
+  if (v) {
+    const after = viewSnap(v);
+    if (record && before != null && before !== after) pushViewUndo(state.key, before, after);
+    viewSnaps.set(state.key, after);
+  }
+  saveView(state.key);
 }
 
 // ---------- シート上部（クエリ編集・絞り込みチップ） ----------
