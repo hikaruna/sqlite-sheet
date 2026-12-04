@@ -3,7 +3,7 @@
   "info": {
     "title": "SQLiteシート プロジェクトの形式（ファイルと URL）",
     "version": "1",
-    "description": "SQLiteシートの「プロジェクト」は、**DB と、その DB を見るための端末側の設定**（クエリシート・シートの並び・列の幅・行の高さ・セルの書式）をひとまとめにしたものです。同じプロジェクトを、**ファイル（`.sqlitesheet`）** と **URL** の2通りで表せます。キーの名前と構造は両方で同じです。\n\n> **安定性について**\n> - ファイルの形式は `version` で版を管理します。版 1 のファイルは、この先の版のアプリでも開けるようにします。\n> - **URL の書き方は開発中で、変わることがあります。** 長く残したいもの（保存・配布・バックアップ）はファイルを使ってください。\n> - ただし、DB を埋め込む `db_embed` の中身の読み方は変えません。\n\nこの仕様は OpenAPI 3.1 で書いています。URL は「アプリを開く GET」、ファイルは `components/schemas` の `Project` です。OpenAPI で表せないものは、次の拡張キーと説明文で補っています。\n\n| 拡張キー | 意味 |\n|---|---|\n| `x-in: fragment` | パラメーターを `?` ではなく `#` の後ろに書く |\n| `x-scope` | `project`（何を開くか）か `state`（開いたときの状態。ファイルには入らない） |\n| `x-file` | `.sqlitesheet` ファイルの決まり |\n| `x-sections` | 表で書けない決まり（一緒に書けるキー・読み込みの手順・エラー・以前の書き方など） |\n\n端末だけの記録（DB を作った・開いた時刻、SQL の実行履歴、表の拡大率、画面の言語、ホームの並べ方）は、ファイルにも URL にも入りません。"
+    "description": "SQLiteシートの「プロジェクト」は、**DB と、その DB を見るための端末側の設定**（クエリシート・シートの並びと非表示・列の幅・行の高さ・セルの書式）をひとまとめにしたものです。同じプロジェクトを、**ファイル（`.sqlitesheet`）** と **URL** の2通りで表せます。キーの名前と構造は両方で同じです。\n\n> **安定性について**\n> - ファイルの形式は `version` で版を管理します。版 1 のファイルは、この先の版のアプリでも開けるようにします。\n> - **URL の書き方は開発中で、変わることがあります。** 長く残したいもの（保存・配布・バックアップ）はファイルを使ってください。\n> - ただし、DB を埋め込む `db_embed` の中身の読み方は変えません。\n\nこの仕様は OpenAPI 3.1 で書いています。URL は「アプリを開く GET」、ファイルは `components/schemas` の `Project` です。OpenAPI で表せないものは、次の拡張キーと説明文で補っています。\n\n| 拡張キー | 意味 |\n|---|---|\n| `x-in: fragment` | パラメーターを `?` ではなく `#` の後ろに書く |\n| `x-scope` | `project`（何を開くか）か `state`（開いたときの状態。ファイルには入らない） |\n| `x-file` | `.sqlitesheet` ファイルの決まり |\n| `x-sections` | 表で書けない決まり（一緒に書けるキー・読み込みの手順・エラー・以前の書き方など） |\n\n端末だけの記録（DB を作った・開いた時刻、SQL の実行履歴、表の拡大率、画面の言語、ホームの並べ方）は、ファイルにも URL にも入りません。"
   },
   "servers": [
     { "url": "https://{host}/{base}", "description": "アプリを置いた場所。`404.html` で SPA フォールバックする GitHub Pages でも、`tools/dev-server.py` でもよい", "variables": { "host": { "default": "localhost:8000" }, "base": { "default": "" } } }
@@ -152,7 +152,8 @@
           "hidden": { "type": "array", "items": { "type": "string" }, "description": "隠す列の名前。表にもカードにも出さない（行の集計の列とカードの題名は除く）。範囲の消去や貼り付けでも書き換えない。無い列は無視する", "example": ["メモ"] },
           "summary": { "type": "object", "additionalProperties": { "type": "string", "enum": ["count", "fill", "values", "sum", "avg", "min", "max"] }, "description": "集計行。`{ 列名: 種類 }`。1つでもあれば見出しのすぐ下に集計行を出し、絞り込んだ後の全部の行で数える。`count`：空でない値の数、`fill`：空でない値の割合、`values`：値ごとの件数（多い順に20まで。外部キーは参照先のラベル）、`sum`・`avg`：合計・平均（数の列だけ）、`min`・`max`：最小・最大。BLOB の列は `count`・`fill` だけ。NULL と空文字列は空とみなす。無い列・隠した列・その列で使えない種類は無視する", "example": { "価格": "sum", "分類": "values" } },
           "group": { "$ref": "#/components/schemas/Group" },
-          "viewKey": { "$ref": "#/components/schemas/ViewKey" }
+          "viewKey": { "$ref": "#/components/schemas/ViewKey" },
+          "sheetHidden": { "type": "boolean", "description": "シートを非表示にする。`true` ならタブに出さない（シートの一覧からは開ける。開くと非表示をやめる）。列を隠す `hidden` とは別。省けば表示", "example": true }
         },
         "example": { "type": "query", "name": "高い順", "sql": "SELECT * FROM 商品 ORDER BY 価格 DESC", "widths": { "価格": 90 } }
       },
@@ -234,7 +235,7 @@
     },
     {
       "title": "読み込みの手順",
-      "body": "1. URL を読み、DB の指し方（`db`・`db_embed`・`project`・`db_name` だけ）を決める。一緒に書けないキーがあればエラー\n2. `project` なら、そのファイルを取得して JSON として読み、ファイルの決まりで検査する。`db` の相対パスはそのファイルの場所を基準に解決する\n3. DB を読み込む。`db` なら取得、`db_embed` なら base64url を戻して deflate-raw を展開する。先頭が `SQLite format 3` でなければエラー\n4. `sheets` を当てる：クエリシートを足し、シートの並びと列の幅・行の高さ・セルの書式・並べ替え・絞り込み・グループ・見せ方を、その DB の端末側の設定に入れる\n5. `sheet` のシートを開き、`range` を当てる"
+      "body": "1. URL を読み、DB の指し方（`db`・`db_embed`・`project`・`db_name` だけ）を決める。一緒に書けないキーがあればエラー\n2. `project` なら、そのファイルを取得して JSON として読み、ファイルの決まりで検査する。`db` の相対パスはそのファイルの場所を基準に解決する\n3. DB を読み込む。`db` なら取得、`db_embed` なら base64url を戻して deflate-raw を展開する。先頭が `SQLite format 3` でなければエラー\n4. `sheets` を当てる：クエリシートを足し、シートの並びと非表示、列の幅・行の高さ・セルの書式・並べ替え・絞り込み・グループ・見せ方を、その DB の端末側の設定に入れる\n5. `sheet` のシートを開き、`range` を当てる"
     },
     {
       "title": "エラーの扱い",
