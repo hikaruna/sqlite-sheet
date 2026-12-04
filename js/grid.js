@@ -78,6 +78,7 @@ export class Grid {
     this.cur = { r: 0, c: 0 };
     this.ext = { r: 0, c: 0 };
     this.none = false;     // 何も選んでいない（スマホの通常時。枠・つまみを出さない）
+    this.headSel = null;   // 見出しのセル（列そのもの）を選んでいる { a: 始めの列, b: 端の列 }。選んでいる間はデータのセルは選ばない（none）
     this.editing = null;   // { mode: 'enter'|'edit', r, c, start（開いたときのフォームの文字列） }
     this.draft = null;     // 新しい行の下書き { values: [列ごとの文字列|null|undefined(未入力)], errors: {c: msg} }
     this.widths = this.loadWidths();
@@ -342,6 +343,7 @@ export class Grid {
     this.sink.addEventListener('paste', (e) => {
       if (this.editing) return;
       e.preventDefault();
+      if (this.headSel) return; // 見出しのセルには貼り付けない
       const dt = e.clipboardData;
       // 画像だけでなく、エクスプローラーなどでコピーしたファイルも届く
       this.pasteClipboard({ file: dt.files[0] || null, text: dt.getData('text/plain'), html: dt.getData('text/html') });
@@ -1015,7 +1017,7 @@ export class Grid {
       const cell = el('div.gh-cell', {
         dataset: { c },
         style: { width: this.colW(c) + 'px', ...(this.isFrozen(c) ? { left: RHW + 'px' } : {}) },
-        class: [col.readonly ? 'ro' : '', this.isFrozen(c) ? 'frozen' : '', !col.agg && this.headWrap.has(col.name) ? 'wrap' : '', this.flash?.cols.has(c) && Date.now() < this.flash.until ? 'flash' : ''].join(' ').trim(),
+        class: [col.readonly ? 'ro' : '', this.isFrozen(c) ? 'frozen' : '', this.headMark(c), !col.agg && this.headWrap.has(col.name) ? 'wrap' : '', this.flash?.cols.has(c) && Date.now() < this.flash.until ? 'flash' : ''].join(' ').trim(),
         title: col.agg ? col.label : col.title || '',
         on: {
           pointerdown: (e) => {
@@ -1024,15 +1026,11 @@ export class Grid {
             const nearEl = [...h.querySelectorAll('.gh-cell')].find((x) => Math.abs(x.getBoundingClientRect().right - e.clientX) <= 10);
             const near = nearEl ? +nearEl.dataset.c : -1;
             if (this.borderDoubleTap('col', near, e)) return;
-            // タッチ（スプレッドシートと同じ）：タップで列を選ぶ。選んでいる列をもう一度タップするか、長押しで列メニュー
+            // タッチ：タップはクリックと同じく 見出しのセル ↔ 列全体 を行き来する。メニューは長押しだけ
+            // （いま選んでいる段のメニュー。選んでいる範囲の外なら見出しのセルを選んでから）
             // スクロールのために指を動かしたら何もしない
-            this.tap(e, () => {
-              const again = this.colSelect && !this.rowSelect && this.cur.c === c && this.ext.c === c;
-              if (again) this.hooks.onHeaderMenu?.(c, cell);
-              else this.selectCol(c, false);
-            }, () => {
-              const { c0, c1 } = this.range();
-              if (!this.colSelect || this.rowSelect || c < c0 || c > c1) this.selectCol(c, false);
+            this.tap(e, () => this.headClick(c, false), () => {
+              if (!this.headStage(c)) this.selectHead(c, false);
               navigator.vibrate?.(10);
               this.hooks.onHeaderMenu?.(c, cell);
             });
@@ -1041,9 +1039,14 @@ export class Grid {
             if (e.button !== 0 || e.target.closest('.gh-btn, .gh-resize')) return;
             if (this.touchRecent()) return;
             e.preventDefault();
-            this.selectCol(c, e.shiftKey);
+            this.headClick(c, e.shiftKey);
           },
-          contextmenu: (e) => { e.preventDefault(); if (!this.touchRecent()) this.hooks.onHeaderMenu?.(c, { x: e.clientX, y: e.clientY }); },
+          contextmenu: (e) => {
+            e.preventDefault();
+            if (this.touchRecent()) return;
+            if (!this.headStage(c)) this.selectHead(c, false);
+            this.hooks.onHeaderMenu?.(c, { x: e.clientX, y: e.clientY });
+          },
         },
       },
       // 中身は .gh-inner に入れて、はみ出た分を切る（境界線のつまみは外に置いて切らない）
@@ -1055,7 +1058,7 @@ export class Grid {
         (col.sort.dir === 'asc' ? '↑' : '↓') + (col.sort.total > 1 ? col.sort.rank : '')) : null,
       col.filtered ? el('span.gh-filter', { title: tr('絞り込み中') }, '⏷') : null),
       el('span.gh-spacer'),
-      el('button.gh-btn', { title: tr('列メニュー'), on: { click: (e) => { e.stopPropagation(); this.hooks.onHeaderMenu?.(c, e.currentTarget); } } }, icon('colmenu'))),
+      el('button.gh-btn', { title: tr('列メニュー'), on: { click: (e) => { e.stopPropagation(); if (!this.headStage(c)) this.selectHead(c, false); this.hooks.onHeaderMenu?.(c, e.currentTarget); } } }, icon('colmenu'))),
       el('div.gh-resize', { title: tr('ドラッグで幅を変更・ダブルクリックで中身に合わせる'), on: {
         // ダブルクリックは押した間隔で判定する（1回目の後に見出しが描き直されると dblclick が届かないことがある）
         mousedown: (e) => {
@@ -1109,8 +1112,60 @@ export class Grid {
     });
   }
 
+  /**
+   * 見出しの段：c の列がいま 'head'（見出しのセル）・'col'（列全体）のどちらの範囲に入っているか。どちらでもなければ null
+   */
+  headStage(c) {
+    if (this.headSel) { const { c0, c1 } = this.headRange(); return c >= c0 && c <= c1 ? 'head' : null; }
+    if (this.colSelect && !this.rowSelect && !this.none) { const { c0, c1 } = this.range(); return c >= c0 && c <= c1 ? 'col' : null; }
+    return null;
+  }
+  /** 選んでいるのが c の列1つだけか（見出しのセル・列全体のどちらでも） */
+  isOneCol(c) {
+    const { c0, c1 } = this.headSel ? this.headRange() : this.range();
+    return c0 === c && c1 === c;
+  }
+  headRange() { const { a, b } = this.headSel; return { c0: Math.min(a, b), c1: Math.max(a, b) }; }
+  /** 選んだ見出しのセルの列（隠した列は除く） */
+  headCols() { if (!this.headSel) return []; const { c0, c1 } = this.headRange(); return this.colsIn(c0, c1); }
+  /** 見出しのセルの見た目：見出しのセルを選んでいれば hsel、列全体なら csel */
+  headMark(c) { const s = this.headStage(c); return s === 'head' ? 'hsel' : s === 'col' ? 'csel' : ''; }
+  /** 描き直さずに、見出しの選択の見た目だけ付け直す */
+  markHead() {
+    this.header?.querySelectorAll('.gh-cell').forEach((x) => {
+      const m = this.headMark(+x.dataset.c);
+      x.classList.toggle('hsel', m === 'hsel');
+      x.classList.toggle('csel', m === 'csel');
+    });
+  }
+
+  /**
+   * 見出しのクリック。テキストの「単語 → 文」のように、同じ列を押すたびに 見出しのセル ⇄ 列全体 と巡る。
+   * 別の列や複数を選んでいれば、押した列の見出しのセル1つに選び直す。
+   * Shift はいまの段のまま広げる（見出しのセルなら見出しのセルを、それ以外は列全体を）
+   */
+  headClick(c, shift) {
+    if (shift) return this.headSel ? this.selectHead(c, true) : this.selectCol(c, true);
+    const stage = this.headStage(c);
+    if (stage === 'head' && this.isOneCol(c)) return this.selectCol(c, false);
+    this.selectHead(c, false);
+  }
+
+  /** 見出しのセル（列そのもの）を選ぶ。extend なら始めの列のまま c まで広げる */
+  selectHead(c, extend) {
+    if (this.editing) this.commitEdit({ move: null });
+    this.headSel = extend && this.headSel ? { a: this.headSel.a, b: c } : { a: c, b: c };
+    // データのセルは選ばない（枠・つまみを出さず、セルの操作も効かない）。カーソルはその列に置いておく
+    this.none = true;
+    this.colSelect = this.rowSelect = false;
+    this.cur = { r: Math.min(this.cur.r, Math.max(0, this.rowCount - 1)), c }; this.ext = { ...this.cur };
+    this.ensureVisible({ r: this.cur.r, c });
+    this.render(); this.emitSelect(); this.focus();
+  }
+
   /** カーソルは列の先頭（extend なら始めの列のまま）、範囲は最後の行まで */
   selectCol(c, extend) {
+    this.headSel = null;
     this.none = false;
     if (this.editing) this.commitEdit({ move: null });
     this.cur = { r: 0, c: extend ? this.cur.c : c };
@@ -1262,7 +1317,10 @@ export class Grid {
     this.dataRows.replaceChildren(fd);
     this.shown = { first, last };
     this.loadImages();
+    if (!this.none) this.headSel = null; // データのセルを選んだら、見出しのセルの選択は外れる
     this.host.classList.toggle('no-sel', this.none);
+    this.host.classList.toggle('head-sel', !!this.headSel);
+    this.markHead();
     this.releaseBlobUrls();
     this.blobUsed = null;
     this.placeSink();
@@ -1606,6 +1664,7 @@ export class Grid {
     // 新しい行の下書きは保存してから。保存できなければ選んだまま残し、✕ で取り消せるようにする
     if (this.draft && !(await this.flushDraft())) return;
     this.none = true;
+    this.headSel = null;
     this.colSelect = this.rowSelect = false;
     this.sink.blur();
     this.render();
@@ -1917,6 +1976,7 @@ export class Grid {
   }
 
   beginEdit(mode, initial) {
+    if (this.headSel) { this.sink.value = ''; return false; } // 見出しのセルは、ここでは書き換えない（名前の変更はメニューから）
     if (this.none) { this.none = false; this.render(); this.emitSelect(); }
     const { r, c } = this.cur;
     // BLOB のダブルクリック・もう一度のタップ・Enter・F2 は、中身を表示する（読み取り専用でも見られる）
@@ -2115,6 +2175,7 @@ export class Grid {
   }
 
   async clearSelection() {
+    if (this.headSel) return;
     const { r0, r1, c0, c1 } = this.range();
     const cols = this.colsIn(c0, c1).filter((c) => !this.cols[c].readonly);
     if (r1 >= this.newRowIndex && this.draft) {
@@ -2134,6 +2195,15 @@ export class Grid {
    * そうでなければ非同期の write で、中身は Promise のまま渡す（Safari は、ユーザー操作の直後に write を呼ばないと拒否する）
    */
   async copy(dt) {
+    // 見出しのセルを選んでいれば、列名をタブ区切りで
+    if (this.headSel) {
+      const text = this.headCols().map((c) => this.cols[c].name).join('\t');
+      try {
+        if (dt) dt.setData('text/plain', text); else await navigator.clipboard.writeText(text);
+        this.hooks.onInfo?.(tr('列名をコピーしました'));
+      } catch { this.hooks.onError?.(new Error(tr('クリップボードに書き込めませんでした'))); }
+      return;
+    }
     const { r0, r1, c0, c1 } = this.range();
     const last = Math.min(r1, this.rowCount - 1);
     if (last < r0) return;
@@ -2272,6 +2342,26 @@ export class Grid {
   }
 
   // ---------- キーボード ----------
+  /** 見出しのセルを選んでいるときのキー。扱ったら true（Ctrl+Z などは表と同じ扱いに任せる） */
+  headKey(e, k, mod) {
+    const { b } = this.headSel;
+    const side = (d) => {
+      const n = Math.min(Math.max(0, b + d), this.cols.length - 1);
+      this.selectHead(this.visibleCol(n, d), e.shiftKey);
+    };
+    switch (k) {
+      case 'ArrowLeft': e.preventDefault(); side(-1); return true;
+      case 'ArrowRight': e.preventDefault(); side(1); return true;
+      case 'ArrowDown': case 'Enter': e.preventDefault(); this.headSel = null; this.moveTo(0, b); return true;
+      case 'ArrowUp': case 'Delete': case 'Backspace': case 'Tab': case 'F2': e.preventDefault(); return true;
+      case 'Escape': e.preventDefault(); this.headSel = null; this.render(); this.emitSelect(); return true;
+    }
+    if (mod) { if (k !== '-') return false; e.preventDefault(); return true; } // 行の削除（Ctrl+-）は効かせない。ほかは表と同じ
+    // 文字のキー（空白・Shift+空白も）で見出しの名前を書き換えないよう、ここで止める
+    if (k.length === 1) { e.preventDefault(); return true; }
+    return false;
+  }
+
   onKey(e) {
     if (e.isComposing || e.keyCode === 229) return;
     const k = e.key, mod = modKey(e);
@@ -2293,6 +2383,7 @@ export class Grid {
       if (k === 'F2') { e.preventDefault(); this.editing.mode = this.editing.mode === 'enter' ? 'edit' : 'enter'; return; }
       return;
     }
+    if (this.headSel && this.headKey(e, k, mod)) return;
     const ext = e.shiftKey;
     // Shift で範囲を伸ばすときは、範囲の端から動かす（カーソルは始めたセルのまま）
     const { r, c } = ext ? this.ext : this.cur;
@@ -2347,6 +2438,7 @@ export class Grid {
   }
 
   async fillDown() {
+    if (this.headSel) return;
     const { r0, r1, c0, c1 } = this.range();
     if (r1 <= r0 || !this.source.editable) return;
     const [top] = await this.rowsBetween(r0, r0);

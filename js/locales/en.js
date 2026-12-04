@@ -935,4 +935,9 @@ export default {
   "「{0}」の集計": "Summary of \"{0}\"",
   "「{0}」は行を足すときに値が要る列です。隠したままだと行を足せません": "\"{0}\" needs a value when adding a row. You can't add rows while it is hidden",
   "{0}%（{1}/{2}）": "{0}% ({1} of {2})",
+  "列名をコピー": "Copy column name",
+  "列名をコピーしました": "Copied column name",
+  "列「{0}」": "Column \"{0}\"",
+  "「{0}」のデータ": "Data in \"{0}\"",
+  "{0} 列のデータ": (p) => (one(p) ? "Data in {0} column" : "Data in {0} columns"),
 };
