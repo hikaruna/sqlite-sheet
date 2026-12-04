@@ -37,8 +37,9 @@ export function toast(message, kind = 'info', ms = 3200) {
 
 // ---------- ポップオーバー（同時に1つ） ----------
 let current = null;
-export function closePopover() {
-  if (current) { const c = current; current = null; c.node.remove(); c.onClose?.(); }
+/** 開いているポップオーバーを閉じる。how.cancel：Esc で閉じた（onClose(how) で受け取れる） */
+export function closePopover(how = {}) {
+  if (current) { const c = current; current = null; c.node.remove(); c.onClose?.(how); }
 }
 
 /**
@@ -118,6 +119,13 @@ export function popover(anchor, content, { onClose, className = '', align = 'sta
   // 狭い画面：スマホのスプレッドシートと同じく、画面の下から出すシートにする
   if (narrow.matches) {
     node.classList.add('as-sheet');
+    // iPhone はスクロールしない所（見出し・検索欄）をなぞるとページごと動かすので、それを止める
+    node.addEventListener('touchmove', (e) => {
+      for (let n = e.target; n !== node; n = n.parentElement) {
+        if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return;
+      }
+      e.preventDefault();
+    }, { passive: false });
     node.querySelector('[autofocus], input, textarea, select')?.focus();
     return node;
   }
@@ -144,7 +152,7 @@ addEventListener('pointerdown', (e) => {
   if (current && !current.node.contains(e.target) && !e.target.closest?.('dialog.modal')) closePopover();
 }, true);
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && current && !modalOpen()) { e.stopPropagation(); e.preventDefault(); closePopover(); }
+  if (e.key === 'Escape' && current && !modalOpen()) { e.stopPropagation(); e.preventDefault(); closePopover({ cancel: true }); }
 }, true);
 
 /** メニュー。items: [{label, icon, kbd, danger, disabled, action, remove?: {title, action}}] または '-'（remove は右端のごみ箱） */

@@ -726,6 +726,8 @@ label.agg-title { margin-bottom: 6px; }
 .fk-item.on, .fk-item:hover { background: var(--accent-soft); }
 .fk-v { font: 12px var(--mono); color: var(--fk); flex: none; }
 .fk-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 関連づける相手のチェックリストの印 */
+.fk-check { flex: none; align-self: center; width: 16px; height: 16px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--accent); font-size: 12px; line-height: 14px; text-align: center; }
 .palette-pop { width: 520px; max-width: calc(100vw - 16px); }
 .palette { display: grid; }
 .palette-input { height: 46px; border: 0; border-bottom: 1px solid var(--line); border-radius: 10px 10px 0 0; font-size: 15px; padding: 0 16px; box-shadow: none !important; }
@@ -1021,6 +1023,13 @@ body.dropping::after {
   .popover.as-sheet .ask, .popover.as-sheet .filter-form, .popover.as-sheet .add-col,
   .popover.as-sheet .sort-pop,
   .popover.as-sheet .fk-picker, .popover.as-sheet .prot-panel { width: auto; max-width: none; }
+  /* 相手を選ぶシート：見出し・検索欄は上に残し、一覧だけがスクロールする（シート全体はスクロールさせない） */
+  .popover.as-sheet:has(> .fk-picker) { display: flex; flex-direction: column; overflow: hidden; max-height: min(75%, calc(var(--vvh, 100dvh) - 24px)); }
+  .popover.as-sheet .fk-picker { display: flex; flex-direction: column; min-height: 0; }
+  .popover.as-sheet .fk-picker > * { flex: none; }
+  .popover.as-sheet .fk-list { flex: 0 1 auto; min-height: 0; max-height: none; }
+  /* 一覧の端まで来たスクロールを、後ろのページへ伝えない */
+  .popover.as-sheet, .fk-list { overscroll-behavior: contain; }
   /* 入力欄の文字が 16px になるので、集計の種類の欄を広げる */
   .popover.as-sheet .cols-row { grid-template-columns: 1fr 190px; }
   .palette-pop.as-sheet { width: 100%; }
