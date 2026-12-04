@@ -121,7 +121,8 @@ export function popover(anchor, content, { onClose, className = '', align = 'sta
     node.classList.add('as-sheet');
     // iPhone はスクロールしない所（見出し・検索欄）をなぞるとページごと動かすので、それを止める
     node.addEventListener('touchmove', (e) => {
-      for (let n = e.target; n !== node; n = n.parentElement) {
+      // シート自身がスクロールすることもある（メニューが長いとき）ので、シートまで含めて調べる
+      for (let n = e.target; n; n = n === node ? null : n.parentElement) {
         if (n.scrollHeight > n.clientHeight && /auto|scroll/.test(getComputedStyle(n).overflowY)) return;
       }
       e.preventDefault();
