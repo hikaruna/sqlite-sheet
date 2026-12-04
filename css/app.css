@@ -640,6 +640,7 @@ body.at-home .viewbar { display: none; }
 .tab:hover { background: var(--surface-3); color: var(--text); }
 .tab.on { background: var(--surface); color: var(--text); border-top-color: var(--accent); font-weight: 600; }
 .tab-icon { font-size: 12px; color: var(--text-3); }
+.tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* タブのドラッグで順番を入れ替える */
 .tab.armed { background: var(--surface-3); }
 .tab.dragging { position: relative; z-index: 2; cursor: grabbing; background: var(--surface); box-shadow: var(--shadow); opacity: .92; }
@@ -648,7 +649,8 @@ body.at-home .viewbar { display: none; }
 .tab.k-t .tab-icon { color: var(--accent); }
 .tab.k-v .tab-icon { color: var(--fk); }
 .tab.k-q .tab-icon { color: var(--warn); }
-.tab.hidden-tab { font-style: italic; opacity: .7; }
+.tab-menu { margin: 0 -8px 0 -2px; padding: 0 4px; border-radius: 4px; color: var(--text-3); font-size: 11px; }
+.tab-menu:hover { background: var(--surface-3); color: var(--text); }
 .tab-nav { flex: none; display: flex; align-items: center; gap: 2px; }
 .tab-nav[hidden] { display: none; }
 .tab-nav-btn { width: 24px; height: 26px; border: 0; border-radius: 4px; background: none; color: var(--text-2); font-size: 18px; line-height: 1; }
@@ -731,6 +733,7 @@ label.agg-title { margin-bottom: 6px; }
 .palette-list { max-height: 50vh; overflow: auto; padding: 6px; display: grid; }
 .palette-item { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: none; text-align: left; }
 .palette-item.on { background: var(--accent-soft); }
+.pi-check { flex: none; width: 1em; text-align: center; color: var(--accent); }
 
 /* ---------- ダイアログ ---------- */
 .modal {
@@ -1003,6 +1006,7 @@ body.dropping::after {
   /* クエリ・ビューの定義を入力中で、キーボードが出ている間だけシートタブを隠す */
   html.kb-open body:has(.query-input:focus) .bottombar { display: none; }
   .tab-add, .tab-list { width: 44px; }
+  .tab-menu { align-self: stretch; display: flex; align-items: center; margin-right: -14px; padding: 0 12px; font-size: 15px; }
   /* iOS は 16px 未満の入力欄にフォーカスすると画面を拡大するので、入力欄は 16px */
   input, textarea, select, .grid-sink { font-size: 16px; }
 }
