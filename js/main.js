@@ -614,6 +614,7 @@ function updateUndoButtons() {
 }
 
 async function doUndo() {
+  closePopover({ cancel: true }); // 開いているメニューの下書きは古くなるので捨てる
   try {
     const e = await undo.undo();
     await refreshDetailAfterUndo();
@@ -621,6 +622,7 @@ async function doUndo() {
   } catch (e) { toast(tr('元に戻せませんでした：') + friendlyError(e.message), 'error'); }
 }
 async function doRedo() {
+  closePopover({ cancel: true }); // 開いているメニューの下書きは古くなるので捨てる
   try {
     const e = await undo.redo();
     await refreshDetailAfterUndo();
