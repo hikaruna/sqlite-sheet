@@ -2340,6 +2340,7 @@ function tabPointer(e, key) {
     if (to < 0 || vis[to] === nextVisible) return;
     keys.splice(to < vis.length ? keys.indexOf(vis[to]) : keys.indexOf(vis.at(-1)) + 1, 0, key);
     saveOrder(keys);
+    markSettingsDirty();
     renderTabs();
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', end);
@@ -2390,7 +2391,7 @@ function saveQueries() {
   markSettingsDirty();
 }
 /**
- * プロジェクトに入るシートの設定（クエリ・非表示）を変えた。URL やプロジェクトから開いたものは、保存するまで残らないので未保存にする
+ * プロジェクトに入るシートの設定（クエリ・並び・非表示）を変えた。URL やプロジェクトから開いたものは、保存するまで残らないので未保存にする
  * （.sqlite のファイルには入らず、端末側に保存されているので、ファイルの保存とは関係ない）
  */
 function markSettingsDirty() {
