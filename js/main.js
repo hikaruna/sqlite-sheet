@@ -552,8 +552,8 @@ function buildChrome() {
   undo.onChange(updateUndoButtons);
   // DB への書き込み（成功したもの）を最終更新として記録する。ローカルファイルは対象外
   db.onLog((e) => { if (!e.error && state.dbName && !state.manual) store.touch(state.dbName, 'updated'); });
-  // データが元に戻っても、クエリの変更が残っていれば未保存のまま
-  db.onDirty((v) => { setDirty(v || state.queriesDirty); state.dataDirty = v; });
+  // データが元に戻っても、シートの設定の変更が残っていれば未保存のまま
+  db.onDirty((v) => { setDirty(v || state.settingsDirty); state.dataDirty = v; });
   db.onTx(setTx);
   // タブに戻ってきたら、ファイルがほかのアプリで変更されていないか確かめる
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkExternalChange(); });
@@ -962,7 +962,7 @@ async function settleTx() {
 
 function setDirty(v) {
   state.dirty = !!v;
-  if (!v) { state.queriesDirty = false; state.dataDirty = false; } // 読み込み・保存・破棄で、クエリの変更も済んだことになる
+  if (!v) { state.settingsDirty = false; state.dataDirty = false; } // 読み込み・保存・破棄で、シートの設定の変更も済んだことになる
   const b = $('save-state');
   if (!b) return;
   b.hidden = !state.manual;
@@ -1702,10 +1702,10 @@ async function shareDialog({ withSelection = false } = {}) {
         ? tr('このリンクを開くと、相手のブラウザで同じファイルとシートが開きます。相手の変更はこちらには届きません')
         : tr('このリンクを開くと、相手のブラウザで今のデータとシートが開きます（保存するまで相手の端末には残りません）。相手の変更はこちらには届きません');
     const qs = mode === 'none' || mode === 'project' ? [] : state.queries.filter((x) => picked.has(x.name));
-    // シートの並びと、含めるクエリシート、並べ替え・絞り込み・見せ方・グループ（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
+    // シートの並びと非表示、含めるクエリシート、並べ替え・絞り込み・見せ方・グループ（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
     const sheets = mode === 'none' || mode === 'project' ? []
       : project.collectSheets(state.dbName, allKeys().filter((k) => k[0] !== 'q' || picked.has(k.slice(2))), state.queries)
-        .map(({ type, name: n, sql, sort, filter, mode: m, group }) => Object.fromEntries(Object.entries({ type, name: n, sql, sort, filter, mode: m, group }).filter(([, v]) => v != null)));
+        .map(({ type, name: n, sql, sort, filter, mode: m, group, sheetHidden }) => Object.fromEntries(Object.entries({ type, name: n, sql, sort, filter, mode: m, group, sheetHidden }).filter(([, v]) => v != null)));
     if (mode === 'embed' && !embedded) {
       info.textContent = tr('データを圧縮しています…');
       copyBtn.disabled = true;
@@ -2206,6 +2206,7 @@ async function doHideSheet(key) {
     if (state.key === key) return false;
   }
   saveHidden(loadHidden().add(key));
+  markSettingsDirty();
   renderTabs();
   return true;
 }
@@ -2386,9 +2387,14 @@ const queryNames = () => state.queries.map((x) => x.name);
 const namesFor = (kind) => (kind === 'q' ? queryNames() : objNames());
 function saveQueries() {
   store.setQueries(state.dbName, state.queries);
-  // URL から読んだものは、保存するまでクエリも残らないので未保存にする
-  // （ローカルファイルのクエリは端末側に保存されていて、ファイルの保存とは関係ない）
-  if (state.manual && state.manual.target?.kind !== 'sqlite') { state.queriesDirty = true; setDirty(true); }
+  markSettingsDirty();
+}
+/**
+ * プロジェクトに入るシートの設定（クエリ・非表示）を変えた。URL やプロジェクトから開いたものは、保存するまで残らないので未保存にする
+ * （.sqlite のファイルには入らず、端末側に保存されているので、ファイルの保存とは関係ない）
+ */
+function markSettingsDirty() {
+  if (state.manual && state.manual.target?.kind !== 'sqlite') { state.settingsDirty = true; setDirty(true); }
 }
 
 async function newTable(anchor) {
@@ -2620,7 +2626,7 @@ async function showSheet(key, { keepView = true } = {}) {
   state.key = key;
   // 非表示のシートを開いたら、非表示をやめる
   const hidden = loadHidden();
-  if (hidden.delete(key)) saveHidden(hidden);
+  if (hidden.delete(key)) { saveHidden(hidden); markSettingsDirty(); }
   // URL から来たときは、# の選択をこのシートに当てる（並べ替え・絞り込み・グループはシートの設定のまま）
   const fromUrl = state.pendingHash;
   state.pendingHash = null;

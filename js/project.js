@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, format?, labelColumn?, sort?, filter?, mode?, hidden?, summary?, group?, viewKey? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, format?, labelColumn?, sort?, filter?, mode?, hidden?, summary?, group?, viewKey?, sheetHidden? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
@@ -112,7 +112,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'summary', 'group']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'summary', 'group', 'sheetHidden']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -168,6 +168,7 @@ export function cleanSheets(list) {
     if (g) x.group = g;
     const vk = s.type === 'view' ? cleanViewKey(s.viewKey) : null;
     if (vk) x.viewKey = vk;
+    if (s.sheetHidden === true) x.sheetHidden = true;
     out.push(x);
   }
   return { sheets: out, bad };
@@ -446,6 +447,7 @@ function fromRowKey(rk, pk) {
 /** 今の端末側の設定 → sheets。keys は並び順の内部キー、queries は [{name, sql}] */
 export function collectSheets(dbKey, keys, queries) {
   const sqlOf = new Map(queries.map((x) => [x.name, x.sql]));
+  const h = readJson('hidden:' + dbKey, []), hidden = new Set(Array.isArray(h) ? h : []);
   return keys.map((key) => {
     const s = { type: TYPE_OF[key[0]], name: key.slice(2) };
     if (key[0] === 'q') s.sql = sqlOf.get(s.name) ?? '';
@@ -473,6 +475,7 @@ export function collectSheets(dbKey, keys, queries) {
     if (g) s.group = g;
     const vk = key[0] === 'v' ? cleanViewKey(readJson('viewkey:' + sk, null)) : null;
     if (vk) s.viewKey = vk;
+    if (hidden.has(key)) s.sheetHidden = true;
     return s;
   });
 }
@@ -482,11 +485,13 @@ export const needsTrust = (sheets) => sheets.some((s) => s.type === 'query' || s
 
 /**
  * sheets を端末側の設定に入れる（読み込んだばかりの DB に使う。前の値は呼ぶ側で消しておく）。
- * クエリシートの一覧・シートの並び・列の幅・行の高さ・セルの書式・ラベル列。pkOf(テーブル名) は主キーの列名（無い表なら null）
+ * クエリシートの一覧・シートの並びと非表示・列の幅・行の高さ・セルの書式・ラベル列。pkOf(テーブル名) は主キーの列名（無い表なら null）
  */
 export async function applySheets(dbKey, sheets, pkOf) {
   writeJson('queries:' + dbKey, sheets.filter((s) => s.type === 'query').map(({ name, sql }) => ({ name, sql })));
   writeJson('order:' + dbKey, sheets.map((s) => TYPES[s.type] + ':' + s.name));
+  const hidden = sheets.filter((s) => s.sheetHidden).map((s) => TYPES[s.type] + ':' + s.name);
+  if (hidden.length) writeJson('hidden:' + dbKey, hidden);
   for (const s of sheets) {
     const key = TYPES[s.type] + ':' + s.name, sk = sheetKey(dbKey, key);
     // ラベル列は列名だけ（無い列なら使うときに自動に戻る）
