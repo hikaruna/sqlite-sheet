@@ -2241,10 +2241,10 @@ function renderTabs() {
       class: (key === state.key ? 'on ' : '') + (hidden.has(key) ? 'hidden-tab ' : '') + 'k-' + kind, dataset: { key },
       title: tr('{0}：{1}', [KIND_NAME[kind], name]),
       on: {
-        // タッチ：開いているタブをもう一度タップするか、長押しでタブのメニュー（スプレッドシートのアプリと同じ）
+        // タッチ：タブのメニューは長押しだけ（タップでは開かない）
         click: (e) => {
-          if (e.pointerType && e.pointerType !== 'mouse' && key === state.key) tabMenu(key, e.currentTarget);
-          else showSheet(key);
+          if (e.pointerType && e.pointerType !== 'mouse' && key === state.key) return;
+          showSheet(key);
         },
         pointerdown: (e) => tabPointer(e, key),
         dblclick: (e) => renameSheet(key, e.currentTarget),

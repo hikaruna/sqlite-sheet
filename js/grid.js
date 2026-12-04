@@ -1755,7 +1755,7 @@ export class Grid {
 
   /**
    * タッチ：境目の近く（i は列か行の番号。近くなければ -1）を続けて2回タップしたかを見る。
-   * 2回目なら中身に合わせて true（そのタップのふつうの動き＝メニューなどは出さない）。1回目はふつうのタップとして通す
+   * 2回目なら中身に合わせて true（そのタップのふつうの動きはしない）。1回目はふつうのタップとして通す
    */
   borderDoubleTap(kind, i, e) {
     const t = this.lastBorderTap, now = Date.now();
@@ -1779,7 +1779,7 @@ export class Grid {
       const near = !b ? -1 : Math.abs(b.bottom - y) <= 6 ? hit.r : Math.abs(y - b.top) <= 6 ? hit.r - 1 : -1;
       if (this.borderDoubleTap('row', near >= 0 && near < this.rowCount ? near : -1, e)) return;
     }
-    this.tap(e, () => this.onTap(hit, { x, y }), () => {
+    this.tap(e, () => this.onTap(hit), () => {
       // 長押し：右クリックと同じ。範囲の外なら選択を移してからメニュー
       if (this.editing) this.commitEdit({ move: null });
       const { r0, r1, c0, c1 } = this.range();
@@ -1791,7 +1791,7 @@ export class Grid {
   }
 
   /** タップ：セルを選ぶ。選んでいる1つのセルをもう一度タップしたら編集（キーボードを出す） */
-  onTap(hit, at) {
+  onTap(hit) {
     const again = !this.none && !hit.head && hit.r === this.cur.r && hit.c === this.cur.c
       && this.ext.r === this.cur.r && this.ext.c === this.cur.c && !this.colSelect;
     if (this.editing) {
@@ -1801,9 +1801,7 @@ export class Grid {
     if (hit.r === this.newRowIndex && !this.draft) { this.focus(); this.addRow(); return; }
     if (hit.r === this.newRowIndex && hit.head) { this.moveTo(hit.r, 0); this.focus(); return; }
     if (hit.head) {
-      // 選んでいる1行の行番号をもう一度タップしたら、行のメニュー（長押しと同じ。スプレッドシートと同じ）
-      const sel = this.rowSelect && !this.colSelect && this.cur.r === hit.r && this.ext.r === hit.r;
-      if (sel) { this.hooks.onContextMenu?.(at, { ...this.range(), head: true }); return; }
+      // 行番号のタップは行を選ぶだけ。メニューは長押し
       this.selectRows(hit.r, hit.r); this.focus(); return;
     }
     if (again) { this.editByTouch(); return; }
