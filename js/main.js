@@ -1893,12 +1893,17 @@ const FORMAT_UI = [
 /** 「表示形式」メニュー：書式ごとに見出しと2択を並べる */
 function formatItems() {
   return [
-    // 表とフォームの切り替え（スマホはツールバーがないので、ここが入口）
+    // シートそのものの見え方（表とカードの切り替え）
     { header: tr('シートの見え方') },
     { label: tr('表'), icon: state.gallery ? '' : '✓', disabled: !state.grid, action: () => setMode('table') },
     { label: tr('カード'), icon: state.gallery ? '✓' : '', disabled: !state.grid, action: () => setMode('gallery') },
-    ...FORMAT_UI.flatMap((f) => [{ header: tr(f.title) }, ...formatToggleItems(f)]),
+    ...cellFormatItems(),
   ];
+}
+
+/** 選んでいるセルの書式（折り返し・画像・付加情報） */
+function cellFormatItems() {
+  return FORMAT_UI.flatMap((f) => [{ header: tr(f.title) }, ...formatToggleItems(f)]);
 }
 
 // ---------- ラベル列 ----------
@@ -3984,6 +3989,13 @@ function updateFx(s) {
   const g = state.grid;
   const ref = $('fx-ref'), fx = $('fx-input');
   if (!g || !state.source) { ref.textContent = ''; fx.value = ''; fx.readOnly = true; return; }
+  // 見出しのセル（列そのもの）を選んでいるときは、どの列かだけを出す（セルの値はない）
+  if (g.headSel) {
+    const names = g.headCols().map((c) => g.cols[c].label ?? g.cols[c].name);
+    ref.textContent = names.length > 1 ? tr('{0} 列', [names.length]) : tr('列「{0}」', [names[0] ?? '']);
+    fx.value = ''; fx.readOnly = true; fx.classList.toggle('null', false); fx.placeholder = '';
+    return;
+  }
   s ??= { r: g.cur.r, c: g.cur.c, row: g.rowAt(g.cur.r), isNew: g.cur.r === g.newRowIndex, col: g.cols[g.cur.c], range: g.range() };
   const col = s.col;
   const draft = s.isNew && g.hasDraft;
@@ -4332,56 +4344,60 @@ function clearEditError() {
   state.grid?.sink.classList.remove('invalid');
 }
 
+/**
+ * 見出しのメニュー。選んでいる段で中身を分ける（どちらでもなければ見出しのセルを選んでから）
+ * - 見出しのセル：列そのもの（並べ替え・絞り込み・幅・名前・削除など）
+ * - 列全体：その列のデータのセル（書式・コピー・貼り付け・クリア・保護など）
+ */
 function headerMenu(c, anchor) {
+  const g = state.grid;
+  let stage = g.headStage(c);
+  if (!stage) { g.selectHead(c, false); stage = 'head'; }
+  return stage === 'head' ? headCellMenu(c, anchor) : columnDataMenu(c, anchor);
+}
+
+/** 見出しのセル（列そのもの）のメニュー。複数選んでいれば、複数列ならではの項目だけ */
+function headCellMenu(c, anchor) {
+  const g = state.grid;
   const col = state.source.columns[c];
   const isTable = state.key[0] === 't';
   const at = anchor instanceof Element ? anchor : $('sheet-head');
-  // 「セル」の欄はこの列のセルが対象なので、列ごと選んでいる範囲の外なら、この列を選んでから（Excel と同じ）
-  const sel = state.grid.range();
-  if (!state.grid.colSelect || c < sel.c0 || c > sel.c1) state.grid.selectCol(c);
-  // 列ごと複数選んでいて c がその中にあれば、選んだ列すべてが対象（複数列ならではの項目だけ）
-  const cols = state.grid.resizeCols(c);
+  const cols = g.headCols().includes(c) ? g.headCols() : [c];
   if (cols.length === 1 && col.agg) return aggHeaderMenu(c, anchor);
+  const copyName = { label: tr('列名をコピー'), icon: '⧉', kbd: `${MOD}C`, action: () => g.copy() };
   if (cols.length > 1) {
     const names = cols.map((i) => state.source.columns[i]).filter((x) => !x.agg).map((x) => x.name);
     const items = [
       { header: tr('{0} 列', [cols.length]) },
       { label: tr('{0} 列を隠す', [cols.length]), icon: '◌', disabled: !canHide(names), action: () => hideColumns(names) },
-      '-',
-      ...formatItems(),
       '-', sizeItem('col', cols, anchor), headWrapItem(names),
-      ...cellSection('col'),
+      '-', copyName,
     ];
     if (isTable) items.push('-',
-      { label: tr('{0} 列を保護…', [cols.length]), icon: '🔒', action: () => protect({ kind: 'cols', cols: names }, at) },
-      '-',
       { label: tr('{0} 列を削除…', [cols.length]), icon: '🗑', danger: true, disabled: state.model.columns.length <= names.length, action: () => dropColumns(names) });
-    return menu(anchor, [...items, ...linkItems()]);
+    return menu(anchor, items);
   }
   const items = [
-    { header: col.name },
+    { header: tr('列「{0}」', [col.name]) },
     { label: tr('昇順に並べ替え'), icon: '↑', action: () => pushSort(col.name, 'asc') },
     { label: tr('降順に並べ替え'), icon: '↓', action: () => pushSort(col.name, 'desc') },
     visibleSorts(viewOf(state.key)).some((s) => s.col === col.name) ? { label: tr('この列の並べ替えを解除'), icon: '⇅', action: () => removeSort(col.name) } : null,
-    { label: tr('絞り込み…'), icon: '⏷', action: () => filterPopover(anchor instanceof Element ? anchor : $('sheet-head'), col.name) },
+    { label: tr('絞り込み…'), icon: '⏷', action: () => filterPopover(at, col.name) },
     groupItem(col),
-    { label: tr('この列を隠す'), icon: '◌', disabled: !canHide([col.name]), action: () => hideColumns([col.name]) },
     { label: tr('集計行…'), icon: 'Σ', action: () => columnsMenu($('vb-cols')) },
-    '-',
-    // 選んでいる範囲（列ごと選んだときは、その列の読み込み済みのセル）
-    ...formatItems(),
     sheetLabel().set === col.name
       ? { label: tr('ラベル列を自動に戻す'), icon: icon('label'), action: () => chooseLabel(null) }
       : { label: tr('ラベル列にする'), icon: icon('label'), action: () => chooseLabel(col.name) },
-    '-', sizeItem('col', [c], anchor), headWrapItem([col.name]),
-    ...cellSection('col'),
+    '-',
+    { label: tr('この列を隠す'), icon: '◌', disabled: !canHide([col.name]), action: () => hideColumns([col.name]) },
+    sizeItem('col', [c], anchor), headWrapItem([col.name]),
+    '-', copyName,
   ];
   if (isTable) {
     items.push('-',
       { label: tr('列の設定…'), icon: '⚙', action: () => togglePanel(true, col.name) },
       { label: tr('名前を変更…'), icon: '✎', action: () => renameColumn(col.name, anchor) },
-      { label: tr('列を保護…'), icon: '🔒', action: () => protect({ kind: 'cols', cols: [col.name] }, anchor instanceof Element ? anchor : $('sheet-head')) },
-      { label: tr('列を追加…'), icon: tr('＋'), action: () => quickAddColumn(anchor instanceof Element ? anchor : $('sheet-head')) });
+      { label: tr('列を追加…'), icon: tr('＋'), action: () => quickAddColumn(at) });
     if (col.fk) {
       items.push('-',
         { label: tr('参照先「{0}」を開く', [col.fk.table]), icon: '→', action: () => showSheet('t:' + col.fk.table) },
@@ -4389,7 +4405,26 @@ function headerMenu(c, anchor) {
     }
     items.push('-', { label: tr('列を削除…'), icon: '🗑', danger: true, disabled: state.model.columns.length <= 1, action: () => dropColumn(col.name) });
   }
-  menu(anchor, [...items.filter(Boolean), ...linkItems()]);
+  menu(anchor, items.filter(Boolean));
+}
+
+/** 列全体（その列のデータのセル）のメニュー */
+function columnDataMenu(c, anchor) {
+  const g = state.grid;
+  const isTable = state.key[0] === 't';
+  const at = anchor instanceof Element ? anchor : $('sheet-head');
+  const cols = g.resizeCols(c);
+  const names = cols.map((i) => state.source.columns[i]).filter((x) => !x.agg).map((x) => x.name);
+  const col = state.source.columns[c];
+  const items = [
+    { header: cols.length > 1 ? tr('{0} 列のデータ', [cols.length]) : tr('「{0}」のデータ', [col.agg ? col.label : col.name]) },
+    // 集計の列だけなら書式は付けられない
+    ...(names.length ? cellFormatItems() : []),
+    ...cellSection('col'),
+  ];
+  if (isTable && names.length) items.push('-',
+    { label: cols.length > 1 ? tr('{0} 列を保護…', [cols.length]) : tr('列を保護…'), icon: '🔒', action: () => protect({ kind: 'cols', cols: names }, at) });
+  menu(anchor, [...items, ...linkItems()]);
 }
 
 /** 列メニューの「この列でグループ化」：グループのキーに足す（キーならキーから外す）。BLOB の列はキーにできない */

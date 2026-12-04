@@ -1345,3 +1345,13 @@ textarea.form-input { resize: none; overflow: hidden; line-height: 20px; min-hei
   /* スマホ：カードは全画面に重ねる */
   .detail-panel { position: fixed; inset: 0; width: 100%; z-index: 50; border-left: 0; }
 }
+
+/* 見出しの選択：見出しのセル（列そのもの）を選んだときは見出しに枠、列全体を選んだときは見出しを薄く塗る */
+.gh-cell.csel { background: color-mix(in srgb, var(--accent) 14%, var(--surface-2)); }
+.gh-cell.hsel { background: color-mix(in srgb, var(--accent) 22%, var(--surface-2)); box-shadow: inset 0 0 0 2px var(--accent); }
+/* 見出しのセルを選んでいる間は、データのセルの枠・塗りを出さない（どの幅でも） */
+.grid-host.head-sel .gc.sel, .grid-host.head-sel .gc.cur { box-shadow: none; background: none; }
+.grid-host.head-sel .gc.g-top.sel, .grid-host.head-sel .gc.g-cell.cur { background: var(--surface); }
+.grid-host.head-sel .gc.frozen.sel, .grid-host.head-sel .gc.frozen.cur { background: var(--surface-2); }
+.grid-host.head-sel .gr-head.hl { background: none; color: inherit; }
+.grid-host.head-sel .grid-sink:not(.editing) { opacity: 0; }
