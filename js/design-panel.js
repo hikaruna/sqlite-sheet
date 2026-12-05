@@ -14,7 +14,9 @@ const COL_FIELDS = ['name', 'type', 'notnull', 'defaultSql', 'check', 'collate',
 
 /**
  * host: パネル要素, model: readTable の結果
- * ctx: { tables: [名前], onApplied(newName), onClose(), focusCol }
+ * ctx: { tables: [名前], onApplied(newName), onClose(), focusCol,
+ *   readInputs(表の名前): 列ごとの入力の補助の設定、inputChoices(列名): その列の選び方（シートに無い列は null）、
+ *   saveInputs(表の名前, 設定): 入力の補助の設定を保存して効かせる }
  */
 export class DesignPanel {
   constructor(host, model, ctx) {
@@ -32,12 +34,30 @@ export class DesignPanel {
 
   setModel(model) {
     this.model = model;
+    // 入力の補助（アプリの設定）も、DB の項目と同じく下書きに持ち、「適用」でまとめて保存する。キーは元の列名
+    this.inputs = this.ctx.readInputs?.(model.name) ?? {};
+    this.draftInputs = { ...this.inputs };
     this.draft = clone(model);
     this.draft.columns.forEach((c) => { c.from = c.name; });
     this.draft.fks.forEach((f) => { f.onDelete ??= 'NO ACTION'; f.onUpdate ??= 'NO ACTION'; });
   }
 
+  /** 入力の補助を変えた列（元の列名） */
+  changedInputs() {
+    const names = new Set([...Object.keys(this.inputs), ...Object.keys(this.draftInputs)]);
+    return [...names].filter((n) => this.inputs[n] !== this.draftInputs[n] && this.draft.columns.some((c) => c.from === n));
+  }
+
+  /** 見出しのメニューなど、パネルの外で保存した設定を受け取る（パネルで変えていない列だけ下書きも合わせる） */
+  syncInputs(saved) {
+    for (const n of new Set([...Object.keys(this.inputs), ...Object.keys(saved)])) {
+      if (this.draftInputs[n] === this.inputs[n]) { if (saved[n] === undefined) delete this.draftInputs[n]; else this.draftInputs[n] = saved[n]; }
+    }
+    this.inputs = { ...saved };
+  }
+
   get dirty() {
+    if (this.changedInputs().length) return true;
     const strip = (m) => JSON.stringify({ ...m, columns: m.columns.map(({ from, pkOrder, ...c }) => c), indexes: null, triggers: null, sql: null, rowidAlias: null });
     return strip(this.draft) !== strip({ ...this.model, columns: this.model.columns.map((c) => ({ ...c, from: c.name })) });
   }
@@ -93,8 +113,12 @@ export class DesignPanel {
       const tag = row.querySelector('.pend-tag');
       if (tag) { tag.textContent = tr('新規'); tag.hidden = state !== 'new'; }
       for (const f of row.querySelectorAll('[data-k]')) f.classList.toggle('pend-field', state === 'changed' && !!keys[f.dataset.k]);
+      const input = c.from != null && this.inputs[c.from] !== this.draftInputs[c.from];
+      row.querySelector('.dp-app select')?.classList.toggle('pend-field', input);
+      if (input && !state) row.classList.add('pending');
     }
-    for (const c of d.columns) if (this.diffCol(c).state) { count++; colsChanged = true; }
+    const inputs = new Set(this.changedInputs());
+    for (const c of d.columns) if (this.diffCol(c).state || inputs.has(c.from)) { count++; colsChanged = true; }
     const deleted = this.deletedCols().length;
     count += deleted; if (deleted) colsChanged = true;
     const keys = this.diffKeys();
@@ -203,6 +227,8 @@ export class DesignPanel {
             },
           }, '⋯')),
         open ? el('div.dp-col-detail',
+          // アプリの設定は、よく触るので先頭に（点線の枠で DB の項目と分ける）
+          this.appFields(c),
           // セルのフォームと同じ書き方。触っていなければ元の DEFAULT 句をそのまま保つ
           field(tr('既定値（DEFAULT）'), el('input.input.mono', {
             value: c.dfltForm ?? defaultToForm(c.defaultSql), placeholder: tr('例: 0 / 文字列 / =CURRENT_TIMESTAMP'), spellcheck: false, disabled: !!c.generated, dataset: { k: 'defaultSql' },
@@ -239,6 +265,28 @@ export class DesignPanel {
       el('button.btn.add-row', { on: { click: () => this.addColumn() } }, tr('＋ 列を追加')),
       el('p.hint', tr('名前の変更や末尾への列追加は ALTER TABLE で、それ以外（型・キー・順序の変更など）はデータを保ったままテーブルを作り直して反映します。')),
     ];
+  }
+
+  /** 列のアプリの設定（DB には保存しない。適用はほかの項目と一緒）。DB にまだない列には出さない */
+  appFields(c) {
+    const choices = c.from != null && this.ctx.inputChoices?.(c.from);
+    if (!choices) return null;
+    const cur = this.draftInputs[c.from];
+    const select = el('select.input', { on: { change: (e) => {
+      const v = e.target.value || undefined;
+      if (v === undefined) delete this.draftInputs[c.from]; else this.draftInputs[c.from] = v;
+      this.changed();
+    } } }, choices.map((o) => el('option', { value: o.value ?? '', selected: o.value === cur, disabled: !!o.disabled }, o.label)));
+    return el('div.dp-app',
+      el('div.dp-app-head', tr('アプリの設定'), el('span.muted.sm', tr('DB には保存しません'))),
+      field(tr('入力の補助'), select, tr('自動なら CHECK 制約から決めます')));
+  }
+
+  /** 入力の補助の下書きを新しい列名に付け替え、保存する関数を返す（適用の途中で下書きが入れ替わっても、適用前の内容を保存する） */
+  inputsSaver() {
+    const name = this.draft.name, x = {};
+    for (const c of this.draft.columns) if (c.from != null && this.draftInputs[c.from] !== undefined) x[c.name] = this.draftInputs[c.from];
+    return () => this.ctx.saveInputs?.(name, x);
   }
 
   addColumn() {
@@ -461,6 +509,14 @@ export class DesignPanel {
   async apply() {
     const p = this.plan();
     if (p.error) { toast(p.error, 'error'); return; }
+    const saveInputs = this.inputsSaver();
+    // 入力の補助だけの変更：DB は変えないので、確かめずにそのまま保存する
+    if (!p.stmts.length) {
+      await saveInputs();
+      this.setModel(this.model);
+      this.render();
+      return;
+    }
     // 作り直しはトランザクション中にはできない。名前の変更だけ先に通ってしまわないよう、何もする前に止める
     if (p.kind !== 'alter' && db.inTx()) { toast(tr('この変更はテーブルを作り直すため、トランザクション中には適用できません。先に確定か取り消しをしてください'), 'error'); return; }
     const ok = await confirmDialog({
@@ -480,6 +536,7 @@ export class DesignPanel {
       if (renameOnly && this.ctx.onRename) {
         const name = this.draft.name;
         await this.ctx.onRename({ fromTable: this.model.name, toTable: name, cols: renames });
+        await saveInputs();
         toast(tr('テーブルを変更しました'), 'success');
         // 表の名前が変わると、main が新しいパネルに差し替える。差し替えられていなければ（列名だけ）自分で描き直す
         if (this.footer.isConnected) { this.setModel(await readTable(name)); this.render(); }
@@ -494,6 +551,7 @@ export class DesignPanel {
         if (p.renameStmt) await db.exec(p.renameStmt);
         await db.rebuild(p.rebuild.map((sql) => ({ sql })));
       }
+      await saveInputs();
       toast(tr('テーブルを変更しました'), 'success');
       this.setModel(await readTable(this.draft.name));
       this.render();

@@ -1,0 +1,10 @@
+{
+  "format": "sqlite-sheet",
+  "version": 1,
+  "db": "checks.sqlite",
+  "sheets": [
+    { "type": "table", "name": "task", "inputs": { "メール": "email", "サイト": "url", "電話": "tel", "公開": "number" } },
+    { "type": "table", "name": "tag", "inputs": { "名前": "number" } },
+    { "type": "view", "name": "v_task", "inputs": { "見積": "none" } }
+  ]
+}
