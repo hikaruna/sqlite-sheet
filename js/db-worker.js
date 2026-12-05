@@ -297,7 +297,7 @@ function columnOrigins(sql) {
   try {
     const out = [];
     for (let i = 0; i < st.columnCount; i++) {
-      out.push({ name: capi.sqlite3_column_name(st.pointer, i), table: capi.sqlite3_column_table_name(st.pointer, i), column: capi.sqlite3_column_origin_name(st.pointer, i) });
+      out.push({ name: capi.sqlite3_column_name(st.pointer, i), database: capi.sqlite3_column_database_name(st.pointer, i), table: capi.sqlite3_column_table_name(st.pointer, i), column: capi.sqlite3_column_origin_name(st.pointer, i) });
     }
     return out;
   } finally { st.finalize(); }

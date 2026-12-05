@@ -562,9 +562,41 @@ body.at-home .viewbar { display: none; }
 .dp-sec:last-child { border-bottom: 0; }
 .dp-sec h3 { font-size: 12px; margin: 0 0 8px; color: var(--text-2); }
 .vk-opt { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; cursor: pointer; }
+/* 「シートから書き込む」：キーと列の設定の大枠 */
+.vk-write { display: flex; align-items: baseline; gap: 6px; padding: 4px 0; cursor: pointer; }
+.vk-body { padding-left: 22px; }
+.vk-body .vk-cols { padding-left: 0; }
+.vk-write input { accent-color: var(--accent); }
+.vk-note { margin: 4px 0; color: var(--text-2); }
 .vk-cols { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 2px 0 4px 22px; }
 .vk-col { display: flex; align-items: center; gap: 4px; cursor: pointer; }
-.vk-warn { margin: 8px 0 0; color: var(--text-2); }
+/* ビューの設計の「書き込み」：トリガー・キー・列の小見出しと、列ごとの「元の列にそのまま渡すか」 */
+.dp-sub { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; margin: 14px 0 4px; color: var(--text-2); }
+/* 小見出しの「？」：押すとその場で説明を開く */
+.dp-help-btn { width: 18px; height: 18px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: none; color: var(--text-2); font-size: 11px; line-height: 1; cursor: pointer; }
+.dp-help-btn[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.dp-help { margin: 2px 0 8px; padding: 8px 10px; border-radius: 6px; background: var(--surface-2); font-size: 12px; color: var(--text-2); }
+.dp-help p { margin: 0 0 6px; }
+.dp-help pre { margin: 0 0 6px; padding: 6px 8px; border-radius: 4px; background: rgba(127, 127, 127, .12); white-space: pre; overflow-x: auto; }
+/* 書き込みの状態：トリガーとキーがそろっているか、シートで何ができるか */
+.ws-box { margin: 0 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.ws-lead { margin: 0 0 6px; color: var(--text-2); }
+.ws-item { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; }
+.ws-item.dim { opacity: .6; }
+.ws-mark { width: 1em; text-align: center; color: var(--text-2); }
+.ws-mark.ok { color: var(--accent); font-weight: 700; }
+.ws-summary { margin: 6px 0 0; }
+/* 列ごとに縦をそろえるため、行は表の中身として並べる */
+.vi-rows { display: grid; grid-template-columns: 18px auto auto 1fr; gap: 6px 8px; align-items: baseline; margin-top: 6px; }
+.vi-row { display: contents; cursor: pointer; }
+.vi-row > span { overflow-wrap: anywhere; min-width: 0; }
+.vi-row input { margin: 0; accent-color: var(--accent); }
+.vi-off > span:last-child, .vi-none > span { color: var(--text-2); }
+.vi-marks { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.vi-marks .gh-badge { font-size: 11px; }
+.dp-sub-wrap { margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--line); }
+.dp-sub-wrap .dp-sub { margin-top: 0; }
+.vi-none { cursor: default; }
 .opt { display: flex; gap: 10px; align-items: flex-start; padding: 6px 2px; cursor: pointer; }
 .opt input { margin-top: 3px; accent-color: var(--accent); }
 .opt div { display: grid; }
@@ -811,6 +843,7 @@ audio.blob-view-media { margin: 24px auto; width: calc(100% - 24px); }
 .toast.error { background: var(--danger); color: #fff; }
 .toast.success { background: var(--accent); color: #fff; }
 .toast.out { opacity: 0; }
+.toast .btn { margin-left: 6px; }
 
 /* ---------- ホーム・空状態 ---------- */
 .welcome { position: absolute; inset: 0; overflow: auto; padding: 48px 16px 32px; background: var(--bg); }

@@ -1,7 +1,7 @@
 // グリッドのデータ元：テーブル（編集可）と、ビュー/クエリ（読み取り専用）
 import { t as tr } from './i18n.js';
 import { db, q, inline, lit } from './db-client.js';
-import { affinity } from './schema.js';
+import { affinity, readTable } from './schema.js';
 import { pushChanges } from './undo.js';
 import { txMarks } from './txmarks.js';
 
@@ -796,15 +796,10 @@ function splitTop(s) {
 const sameName = (a, b) => a != null && b != null && a.toLowerCase() === b.toLowerCase();
 
 /**
- * ビューの行を1つに決められる列（出力の列名の配列）を、ビューの SQL から探す。見つからなければ null。
- * どの列が要るかは FROM・JOIN・GROUP BY を読んで決め、それがビューのどの列で出ているかは
- * SQLite が教える出どころ（sqlite3_column_table_name / origin_name）で探す。式の列は使わない。
- * 1) GROUP BY の列が全部そのまま出ている → その列
- * 2) 表1つ、または「JOIN … ON 列 = 列」の連なりで、行が重ならない表（key-preserved）の主キー（複合なら全部）が出ている → その列
- * 3) 重ならない表がなければ、すべての表の主キーが出ている → その組。主キーのない表があればキーなし
- * 同じ表を2回使うもの・FROM にビューがあるものは、出どころで見分けられないのでキーなし
+ * 単純なビュー（1つの SELECT で、UNION・副問い合わせ・WITH・DISTINCT などがない）なら、FROM 以降の SQL を返す。
+ * そうでなければ null。キーを探すときと、行の追加で元の表の列をたどるときに使う
  */
-export async function detectViewKey(name) {
+async function simpleViewFrom(name) {
   const r = await db.query(`SELECT sql FROM sqlite_schema WHERE type = 'view' AND name = ?`, [name]);
   let sql = r.rows[0]?.[0];
   if (!sql) return null;
@@ -814,6 +809,21 @@ export async function detectViewKey(name) {
   if (/\(\s*SELECT\b|\bOVER\b|\bUNION\b|\bINTERSECT\b|\bEXCEPT\b|\bVALUES\b|\bNATURAL\b|\bUSING\b|\bWITH\b/i.test(sql)) return null;
   const [, list, rest] = m;
   if (/^(DISTINCT|ALL)\b/i.test(list)) return null;
+  return rest;
+}
+
+/**
+ * ビューの行を1つに決められる列（出力の列名の配列）を、ビューの SQL から探す。見つからなければ null。
+ * どの列が要るかは FROM・JOIN・GROUP BY を読んで決め、それがビューのどの列で出ているかは
+ * SQLite が教える出どころ（sqlite3_column_table_name / origin_name）で探す。式の列は使わない。
+ * 1) GROUP BY の列が全部そのまま出ている → その列
+ * 2) 表1つ、または「JOIN … ON 列 = 列」の連なりで、行が重ならない表（key-preserved）の主キー（複合なら全部）が出ている → その列
+ * 3) 重ならない表がなければ、すべての表の主キーが出ている → その組。主キーのない表があればキーなし
+ * 同じ表を2回使うもの・FROM にビューがあるものは、出どころで見分けられないのでキーなし
+ */
+export async function detectViewKey(name) {
+  const rest = await simpleViewFrom(name);
+  if (rest == null) return null;
   const tail = /\s+(WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|WINDOW)\b/i.exec(rest);
   const tables = await parseFrom(tail ? rest.slice(0, tail.index) : rest);
   if (!tables) return null;
@@ -949,12 +959,14 @@ async function parseFrom(from) {
  * 行はビューのキー（keyCols：自動で見つけたか人が決めた列）で見分ける。トリガーかキーが無ければ読み取り専用
  */
 export class ViewSource extends QuerySource {
-  constructor(widthKey, name, view, ops, keyCols = []) {
+  /** byTrigger: 元の表の列の決まりを当てはめず、トリガーが値を決める列の名前 */
+  constructor(widthKey, name, view, ops, keyCols = [], byTrigger = []) {
     super(widthKey, `SELECT * FROM ${q(name)}`, view);
     this.name = name;
     this.t = q(name);
     this.ops = ops;
     this.keyCols = keyCols;
+    this.byTrigger = byTrigger;
     this.editable = keyCols.length > 0 && this.hasTriggers;
   }
 
@@ -971,11 +983,46 @@ export class ViewSource extends QuerySource {
     // 無い列をキーにしていたら、キーなし（読み取り専用）
     if (this.keyCols.some((k) => !this.columns.some((c) => !c.agg && c.name === k))) { this.keyCols = []; this.editable = false; }
     const n = this.keyCols.length;
-    for (const c of this.columns) {
+    // キーの印は、書き込みのトリガーがあるときだけ（トリガーがなければキーは使わない）
+    if (this.hasTriggers) for (const c of this.columns) {
       if (c.agg || !this.keyCols.includes(c.name)) continue;
       c.badges = [...(c.badges || []), { text: n > 1 ? `🔑${this.keyCols.indexOf(c.name) + 1}` : '🔑', cls: 'pk', title: tr('ビューのキー') }];
     }
+    if (this.hasTriggers) await this.followOrigins();
     return this;
+  }
+
+  /**
+   * トリガーが値をそのまま元の表の列に渡す列に、元の列の決まりを当てはめる。
+   * - 空にできるか（NOT NULL）：追加でも変更でも効く
+   * - 入れなかったら（既定値・自動採番）：追加のときだけ。INSTEAD OF INSERT では、入れなかった列も
+   *   NULL を入れた列も NEW.列 が NULL になり区別できないので、送る前に既定値の式を入れる（insert）
+   * たどれるのは単純なビュー（GROUP BY なし）で、main の DB の表から来た列だけ。col.origin に元の列を持たせる。
+   * byTrigger の列（トリガーが値を決める列）には当てはめない
+   */
+  async followOrigins() {
+    const from = await simpleViewFrom(this.name).catch(() => null);
+    if (from == null || /\bGROUP\s+BY\b/i.test(from)) return;
+    const origins = await db.columnOrigins(this.sql).catch(() => null);
+    if (!origins) return;
+    this.followed = true; // 単純なビュー（列ごとに元の表の列をたどった）
+    const models = new Map();
+    for (const c of this.columns) {
+      if (c.agg) continue;
+      const o = origins.find((x) => x.name === c.name);
+      if (!o?.table || !o.column || o.database !== 'main') continue;
+      if (!models.has(o.table)) models.set(o.table, await readTable(o.table).catch(() => null));
+      const m = models.get(o.table);
+      const mc = m?.columns.find((x) => sameName(x.name, o.column));
+      if (!mc || mc.generated) continue;
+      const auto = m.rowidAlias === mc.name;
+      c.origin = { table: m.name, column: mc.name, dflt: mc.defaultSql ?? null, auto, notnull: !!mc.notnull,
+        required: !!mc.notnull && mc.defaultSql == null && !auto };
+      if (this.byTrigger.includes(c.name)) continue;
+      Object.assign(c, { dflt: c.origin.dflt, auto, notnull: c.origin.notnull, required: c.origin.required });
+      // 印はテーブルの列と同じく NOT NULL の列に付ける（主キー・自動採番の列は除く）
+      if (c.notnull && !m.pk.includes(mc.name)) c.badges = [...(c.badges || []), { text: tr('必須'), cls: 'nn', title: tr('元の表（{0}）で空にできない列です', [m.name]) }];
+    }
   }
 
   /** 行の見分け方（TableSource と同じ）。ビューのキー。キーが無ければ null（行を追えない） */
@@ -1109,8 +1156,14 @@ export class ViewSource extends QuerySource {
     const stmts = rows.map((vals) => {
       const cols = [], parts = [];
       vals.forEach((v, c) => {
-        if (v === undefined || this.columns[c]?.agg) return;
-        cols.push(this.columns[c]); parts.push(this.toSqlPart(v, this.columns[c], true));
+        const col = this.columns[c];
+        if (col?.agg) return;
+        // 未入力：元の表の列に合わせる列なら、その既定値の式を入れる（トリガーには既定値が届く）
+        if (v === undefined) {
+          if (col?.dflt != null) { cols.push(col); parts.push({ sql: `(${col.dflt}\n)` }); }
+          return;
+        }
+        cols.push(col); parts.push(this.toSqlPart(v, col, true));
       });
       return {
         sql: cols.length

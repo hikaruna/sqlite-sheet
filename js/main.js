@@ -8,7 +8,7 @@ import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
 import { parseTsv } from './clipboard.js';
-import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formToDefault, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
+import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
 import { DesignPanel } from './design-panel.js';
 import { SqlConsole } from './console.js';
@@ -1591,7 +1591,7 @@ function refersOtherDb(sql) {
 
 
 // 共有のリンクに入れるシートの設定（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
-const SHARE_KEYS = ['type', 'name', 'sql', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'sheetHidden'];
+const SHARE_KEYS = ['type', 'name', 'sql', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'viewColumns', 'sheetHidden'];
 
 /**
  * 「🔗 共有…」と、右クリックの「🔗 リンクを作る…」（withSelection：今の選択も入れる）。
@@ -2683,7 +2683,8 @@ async function showSheet(key, { keepView = true } = {}) {
       state.model = null;
       if (kind === 'v') {
         // トリガーが無くても ViewSource にして、キーの列に印を付ける（書き込めるかは ViewSource が決める）
-        state.source = await new ViewSource(`${state.dbName}/${key}`, name, view, await viewWriteOps(name), state.viewKey.cols).init();
+        state.source = await new ViewSource(`${state.dbName}/${key}`, name, view, await viewWriteOps(name), state.viewKey.cols,
+          project.readViewColumns(state.dbName, key).byTrigger).init();
         state.source.onNotice = (m) => toast(m, 'info', 6000);
       } else {
         const sql = state.queries.find((x) => x.name === name)?.sql || 'SELECT 1';
@@ -4124,9 +4125,8 @@ function gridHooks(kind) {
     onContextMenu: (pos, range) => cellMenu(pos, range),
     onReadonlyEdit: (col) => toast(isTable ? (col ? tr('「{0}」は生成列のため編集できません', [col.name]) : tr('編集できません'))
       : state.source?.ops?.update && isGroupKey(state.source.view, col?.name) ? tr('結合したグループのセルをまとめて書き換えられるのは表だけです')
-      : state.source?.hasTriggers && !state.source.canWrite ? tr('このビューにはキーがないため編集できません。設計でキーを決めると編集できます')
-      : state.source?.hasTriggers ? tr('このビューにはセルを変える INSTEAD OF UPDATE トリガーがありません')
-      : tr('{0}の結果は編集できません。元のテーブルで編集してください', [KIND_NAME[kind]])),
+      : kind === 'v' ? viewReadonlyNotice()
+      : tr('{0}の結果は編集できません。元のテーブルで編集してください', [KIND_NAME[kind]]), 'info', kind === 'v' ? 6000 : undefined),
     onBlobEdit: (r, c) => blobMenu(r, c),
     onBlobView: (r, c) => viewBlob(r, c),
     onProtectedEdit: (prots) => toast(tr('🔒 {0}（{1}）', [prots[0].note || tr('保護されています'), describe(state.model, prots[0])])),
@@ -5208,49 +5208,189 @@ async function setViewKey(key, next) {
   await apply(next);
 }
 
-/** 設計パネルの「キー」の節の中身 */
+/**
+ * 設計パネルの「キー」の中身。キーは、ビューの行を1つに決められる列をアプリに教えるもの。
+ * 「キーを設定する」をオンにすると、その下で自動か列の指定かを選ぶ。自動で見つからなければ理由を出し、列を直接選ばせる
+ */
 function viewKeySection(key) {
   const info = state.viewKey;
   if (!info) return [];
   const { setting, auto } = info;
   const cols = (state.source?.columns || []).filter((c) => !c.agg).map((c) => c.name);
-  const opt = (mode, label, sub) => el('label.vk-opt', el('input', { type: 'radio', name: 'vk-mode', checked: setting.mode === mode, on: { change: () => {
-    if (mode === 'set') setViewKey(key, { mode: 'set', cols: setting.mode === 'set' ? setting.cols : auto ?? cols.slice(0, 1) });
-    else setViewKey(key, { mode });
-  } } }), el('span', label), sub ? el('span.muted.sm', ' ', sub) : null);
+  const on = setting.mode !== 'none';
+  const intro = el('p.muted.sm', tr('キーは、このビューの行を1つに決められる列です。アプリにキーを教えると、シートからこのビューを編集できるようになります。単純なビューなら、アプリが自動で見つけます。'));
+  const toggle = el('label.vk-write', el('input', { type: 'checkbox', checked: on, on: { change: (e) => {
+    setViewKey(key, !e.target.checked ? { mode: 'none' } : auto ? { mode: 'auto' } : { mode: 'set', cols: cols.slice(0, 1) });
+  } } }), el('span', tr('キーを設定する')));
+  if (!on) return [intro, toggle, el('p.sm.vk-note', tr('キーがないため、このビューは読み取り専用です。'))];
   const picked = setting.mode === 'set' ? setting.cols : [];
-  const hasTriggers = !!state.source?.hasTriggers;
-  return [
-    el('p.muted.sm', tr('ビューの行を1つに決める列です。INSTEAD OF トリガーとキーがそろうと、シートで編集できます。')),
-    opt('auto', tr('自動'), auto ? auto.join(', ') : tr('（見つかりません）')),
+  const colPicker = () => el('div.vk-cols', cols.map((n) => el('label.vk-col', el('input', { type: 'checkbox', checked: picked.includes(n), on: { change: (e) => {
+    const next = e.target.checked ? [...picked, n] : picked.filter((x) => x !== n);
+    if (next.length) setViewKey(key, { mode: 'set', cols: cols.filter((x) => next.includes(x)) });
+    else if (auto) setViewKey(key, { mode: 'auto' }); // 全部外したら、見つかる自動に戻す
+    else e.target.checked = true;
+  } } }), el('span.mono.sm', n))));
+  if (!auto) {
+    return [intro, toggle, el('div.vk-body', el('p.sm.vk-note', tr('自動では見つかりませんでした（UNION や同じ表を2回使うビューなど）。キーの列を選んでください。')), colPicker())];
+  }
+  const opt = (mode, label, sub) => el('label.vk-opt', el('input', { type: 'radio', name: 'vk-mode', checked: setting.mode === mode, on: { change: () => {
+    setViewKey(key, mode === 'set' ? { mode: 'set', cols: setting.mode === 'set' ? setting.cols : auto } : { mode });
+  } } }), el('span', label), sub ? el('span.muted.sm', ' ', sub) : null);
+  return [intro, toggle, el('div.vk-body',
+    opt('auto', tr('自動'), auto.join(', ')),
     opt('set', tr('列を指定')),
-    setting.mode === 'set' ? el('div.vk-cols', cols.map((n) => el('label.vk-col', el('input', { type: 'checkbox', checked: picked.includes(n), on: { change: (e) => {
-      const next = e.target.checked ? [...picked, n] : picked.filter((x) => x !== n);
-      if (next.length) setViewKey(key, { mode: 'set', cols: cols.filter((x) => next.includes(x)) }); else e.target.checked = true;
-    } } }), el('span.mono.sm', n)))) : null,
-    opt('none', tr('なし（読み取り専用）')),
-    hasTriggers && !state.source.canWrite ? el('p.sm.vk-warn', tr('キーがないため、このビューは読み取り専用です。キーを決めると編集できます')) : null,
+    setting.mode === 'set' ? colPicker() : null)];
+}
+
+/** 元の列の制約と既定値を使うかを変えて、シートを開き直す（元に戻す・やり直すもできる） */
+async function setViewColumns(key, next) {
+  const before = project.readViewColumns(state.dbName, key);
+  const apply = async (v) => { project.writeViewColumns(state.dbName, key, v); if (state.key === key) await showSheet(key, { keepView: true }); };
+  undo.push({ label: tr('「{0}」の列の制約と既定値の変更', [key.slice(2)]), sheet: key, undoFn: () => apply(before), redoFn: () => apply(next) });
+  await apply(next);
+}
+
+/**
+ * 書き込みの節の「列の制約と既定値」：列ごとに、元の表の列の制約（NOT NULL）と既定値を使うかを選ぶ。
+ * 空にできるか（追加と変更）は INSERT か UPDATE のトリガーがあるとき、入れなかったら何が入るか（追加だけ）は INSERT のトリガーがあるときだけ見せる
+ */
+function viewColumnsSection(key) {
+  const s = state.source;
+  if (!s.followed) {
+    return [el('p.muted.sm', tr('このビューは UNION や GROUP BY などを使っているため、元の表の列をたどれません。'))];
+  }
+  const off = project.readViewColumns(state.dbName, key).byTrigger;
+  const rows = s.columns.filter((c) => !c.agg).map((c) => {
+    const o = c.origin;
+    if (!o) {
+      return el('div.vi-row.vi-none', el('span.vi-check'), el('span.mono.sm', c.name), el('span.muted.sm', '―'),
+        el('span.sm', tr('計算した列')));
+    }
+    const on = !off.includes(c.name);
+    const marks = [];
+    if (!on) marks.push(el('span.muted.sm', tr('（使わない）')));
+    else {
+      if (o.auto) marks.push(el('span.gh-badge', tr('自動採番')));
+      else {
+        if (o.notnull) marks.push(el('span.gh-badge.nn', tr('必須')));
+        if (o.dflt != null && !/^null$/i.test(o.dflt.trim())) marks.push(el('span.gh-badge', tr('既定値 {0}', [defaultToForm(o.dflt)])));
+      }
+    }
+    const box = el('input', { type: 'checkbox', checked: on, title: tr('元の列の制約と既定値を使う'), on: { change: (e) => {
+      setViewColumns(key, { byTrigger: e.target.checked ? off.filter((n) => n !== c.name) : [...off, c.name] });
+    } } });
+    return el('label.vi-row', { class: on ? '' : 'vi-off' }, el('span.vi-check', box), el('span.mono.sm', c.name),
+      el('span.muted.mono.sm', `${o.table}.${o.column}`), el('span.vi-marks', marks));
+  });
+  return [
+    el('p.muted.sm', tr('チェックした列は、元の表の列の制約と既定値を使います。値を入れずに保存すると、アプリが既定値に置き換えてからトリガーに渡します。必須の列は空（NULL）にできず、既定値がなければ値を入れるまで保存できません。')),
+    el('div.vi-rows', rows),
+  ];
+}
+
+/**
+ * 設計パネルの「書き込み」の節。トリガーありき：トリガーがなければ読み取り専用の案内だけ。
+ * トリガーがあれば、トリガー → キー → 列の制約と既定値 の順
+ */
+function viewWriteSection(key) {
+  const s = state.source;
+  const triggers = s?.ops?.triggers || [];
+  const manage = el('button.btn', { on: { click: () => openTriggers(key) } }, tr('トリガーを管理…'));
+  const out = [viewWriteStatus()];
+  if (!triggers.length) return [...out, manage];
+  out.push(
+    helpHead('trigger', tr('トリガー'), viewTriggerHelp()),
+    ...triggers.map((t) => el('div.idx-row', el('div', el('b', t.name)), el('span.muted.mono.sm', `INSTEAD OF ${t.op.toUpperCase()}`))),
+    manage,
+    helpHead('key', tr('キー'), viewKeyHelp()), ...viewKeySection(key),
+  );
+  if (s.canWrite && state.viewKey?.setting.mode !== 'none') out.push(helpHead('cols', tr('列の制約と既定値'), viewColumnsHelp()), ...viewColumnsSection(key));
+  return out;
+}
+
+/** 書き込めないビューのセルを編集しようとしたときの知らせ。設計パネルの「書き込み」を開くボタン付き */
+function viewReadonlyNotice() {
+  const s = state.source;
+  const msg = !s?.hasTriggers ? tr('このビューは読み取り専用です')
+    : !s.canWrite ? tr('このビューはキーが決まっていないため、読み取り専用です')
+      : tr('このビューには、値を変える INSTEAD OF UPDATE トリガーがありません');
+  return el('span', msg, ' ', el('button.btn.sm', { on: { click: () => togglePanel(true) } }, tr('書き込めるようにする…')));
+}
+
+/** 設計パネルの説明（？）を開いているもの。開き直しても開いたまま */
+const helpOpen = new Set();
+
+/** 小見出しと「？」。押すとその場で説明 body を開く */
+function helpHead(id, title, body) {
+  const box = el('div.dp-help', { hidden: !helpOpen.has(id) }, body);
+  const btn = el('button.dp-help-btn', { type: 'button', title: tr('説明'), 'aria-label': tr('{0} の説明', [title]), 'aria-expanded': String(helpOpen.has(id)), on: { click: () => {
+    box.hidden = !box.hidden;
+    if (box.hidden) helpOpen.delete(id); else helpOpen.add(id);
+    btn.setAttribute('aria-expanded', String(!box.hidden));
+  } } }, '?');
+  return el('div.dp-sub-wrap', el('h4.dp-sub', title, btn), box);
+}
+
+/** 書き込みの節の先頭：トリガーとキーがそろっているか、シートで何ができるか */
+function viewWriteStatus() {
+  const s = state.source;
+  const ops = s?.ops || {};
+  const has = (s?.ops?.triggers || []).length > 0;
+  const OPS = [['update', tr('値を変えること'), 'UPDATE'], ['insert', tr('行を足すこと'), 'INSERT'], ['delete', tr('行を消すこと'), 'DELETE']];
+  const item = (ok, label, note, dim) => el('div.ws-item', { class: dim ? 'dim' : '' },
+    el('span.ws-mark', { class: ok ? 'ok' : '' }, ok ? '✓' : '・'), el('span', label), note ? el('span.muted.sm', note) : null);
+  const opNames = OPS.filter(([k]) => ops[k]).map(([, , sql]) => sql).join('・');
+  let summary;
+  if (!has) summary = tr('このビューは読み取り専用です。まず INSTEAD OF トリガーを作ってください。');
+  else if (!s.canWrite) summary = tr('トリガーはありますが、キーが決まっていないため読み取り専用です。下でキーを設定してください。');
+  else {
+    const can = OPS.filter(([k]) => ops[k]), cannot = OPS.filter(([k]) => !ops[k]);
+    summary = tr('シートで{0}ができます。', [can.map(([, n]) => n).join(tr('・'))])
+      + (cannot.length ? tr('{0}は、INSTEAD OF {1} のトリガーがないためできません。', [cannot.map(([, n]) => n).join(tr('・')), cannot.map(([, , q]) => q).join(' / ')]) : '');
+  }
+  return el('div.ws-box',
+    el('p.sm.ws-lead', tr('ビューは、INSTEAD OF トリガーとキーの2つがそろうと、シートから書き込めるようになります。')),
+    item(has, tr('INSTEAD OF トリガー'), has ? opNames : tr('まだありません')),
+    item(has && s.canWrite, tr('キー'), !has ? tr('トリガーを作った後に決めます') : s.canWrite ? s.keyCols.join(', ')
+      : tr('まだ決まっていません'), !has),
+    el('p.sm.ws-summary', summary));
+}
+
+function viewTriggerHelp() {
+  return [
+    el('p', tr('ビューはそのままでは書き込めません。INSTEAD OF トリガーは、ビューへの変更・追加・削除を、元の表への SQL に置き換えて実行します。変更（UPDATE）・追加（INSERT）・削除（DELETE）ごとに1つずつ作ります。')),
+    el('p', tr('トリガーの中では、新しい値を NEW.列、変える前の値を OLD.列 で使えます。たとえば変更なら：')),
+    el('pre.mono.sm', 'CREATE TRIGGER v_item_update INSTEAD OF UPDATE ON v_item\nBEGIN\n  UPDATE item SET name = NEW.name, price = NEW.price\n  WHERE id = OLD.id;\nEND'),
+    el('p', tr('「トリガーを管理…」から、雛形を使って作れます。')),
+  ];
+}
+
+function viewKeyHelp() {
+  return [
+    el('p', tr('「自動」は、ビューの SQL から元の表の主キーを探します。UNION や同じ表を2回使うビューでは見つからないので、列を指定してください。')),
+    el('p', tr('編集する前に、キーの値の行がちょうど1つあるかを確かめます。キーの値はトリガーに OLD.列 で届くので、元の表の行を WHERE で探すのに使えます。')),
+  ];
+}
+
+function viewColumnsHelp() {
+  return [
+    el('p', tr('シートで入れた値は、トリガーに NEW.列 で届きます。')),
+    el('p', tr('チェックを外した列は、入れなければ NULL のまま届きます。トリガーで値を計算する列などに使えます。')),
   ];
 }
 
 // ---------- 設計パネル ----------
-/** ビュー・クエリの設計：スマホでは SQL の欄、ビューはトリガーの一覧と管理の入口 */
+/** ビュー・クエリの設計：スマホでは SQL の欄、ビューは書き込み（トリガー・キー・列） */
 function sheetDesign(kind) {
   const isView = kind === 'v';
   const sec = (title, ...children) => el('section.dp-sec', el('h3', title), ...children);
-  const triggers = state.source?.ops?.triggers || [];
   return [
     el('div.dp-head',
       el('div.dp-title', tr('{0} の設計', [state.key.slice(2)])),
       el('button.icon-btn', { title: tr('閉じる'), on: { click: () => togglePanel(false) } }, '×')),
     el('div.dp-body',
       state.sheetSql ? sec(isView ? tr('ビューの定義') : tr('クエリ'), state.sheetSql) : null,
-      isView ? sec(tr('キー'), ...viewKeySection(state.key)) : null,
-      isView ? sec(tr('トリガー'),
-        triggers.length
-          ? triggers.map((t) => el('div.idx-row', el('div', el('b', t.name)), el('span.muted.mono.sm', `INSTEAD OF ${t.op.toUpperCase()}`)))
-          : el('p.muted.sm', tr('トリガーはありません。このビューは読み取り専用です')),
-        el('button.btn', { on: { click: () => openTriggers(state.key) } }, tr('トリガーを管理…'))) : null),
+      isView ? sec(tr('書き込み'), ...viewWriteSection(state.key)) : null),
   ];
 }
 

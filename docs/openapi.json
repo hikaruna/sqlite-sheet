@@ -156,6 +156,7 @@
           "summary": { "type": "object", "additionalProperties": { "type": "string", "enum": ["count", "fill", "values", "sum", "avg", "min", "max"] }, "description": "集計行。`{ 列名: 種類 }`。1つでもあれば見出しのすぐ下に集計行を出し、絞り込んだ後の全部の行で数える。`count`：空でない値の数、`fill`：空でない値の割合、`values`：値ごとの件数（多い順に20まで。外部キーは参照先のラベル）、`sum`・`avg`：合計・平均（数の列だけ）、`min`・`max`：最小・最大。BLOB の列は `count`・`fill` だけ。NULL と空文字列は空とみなす。無い列・隠した列・その列で使えない種類は無視する", "example": { "価格": "sum", "分類": "values" } },
           "group": { "$ref": "#/components/schemas/Group" },
           "viewKey": { "$ref": "#/components/schemas/ViewKey" },
+          "viewColumns": { "$ref": "#/components/schemas/ViewColumns" },
           "sheetHidden": { "type": "boolean", "description": "シートを非表示にする。`true` ならタブに出さない（シートの一覧からは開ける。開くと非表示をやめる）。列を隠す `hidden` とは別。省けば表示", "example": true }
         },
         "example": { "type": "query", "name": "高い順", "sql": "SELECT * FROM 商品 ORDER BY 価格 DESC", "widths": { "価格": 90 } }
@@ -176,6 +177,15 @@
           "cols": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "キーの列名。`mode` が `set` のときだけ書き、そのときは必須" }
         },
         "example": { "mode": "set", "cols": ["注文ID", "行番号"] }
+      },
+      "ViewColumns": {
+        "type": "object",
+        "description": "ビューの列の決まり。トリガーが値をそのまま元の表の列に入れる列には、元の列の決まりを当てはめる。`type` が `view` のときだけ効き、INSTEAD OF トリガーがなければ使わない。省けば、たどれる列はすべて元の列に合わせる\n\n- 空にできるか：元の列が NOT NULL なら、追加でも変更でも NULL を選べない\n- 入れなかったら（追加のときだけ）：INSTEAD OF INSERT では、入れなかった列も NULL を入れた列も `NEW.列` が NULL になり区別できないので、アプリが送る前に元の列の既定値の式を入れる（自動採番の列は入れずに送る）。NOT NULL で既定値もなければ、空のままでは追加できない\n- たどれる列：GROUP BY・UNION・副問い合わせなどのない単純なビューで、main の DB の表の列がそのまま出ている列。ほかの列は、いつもトリガーが値を決める",
+        "required": ["byTrigger"],
+        "properties": {
+          "byTrigger": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "元の列の決まりを当てはめず、トリガーが値を決める列の名前。入れなかった値は NULL のまま送る。無い列は無視する" }
+        },
+        "example": { "byTrigger": ["メモ"] }
       },
       "Group": {
         "type": "object",

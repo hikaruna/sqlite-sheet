@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, summary?, group?, viewKey?, sheetHidden? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, summary?, group?, viewKey?, viewColumns?, sheetHidden? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
@@ -112,7 +112,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'sheetHidden']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'viewColumns', 'sheetHidden']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -174,6 +174,8 @@ export function cleanSheets(list) {
     if (g) x.group = g;
     const vk = s.type === 'view' ? cleanViewKey(s.viewKey) : null;
     if (vk) x.viewKey = vk;
+    const vi = s.type === 'view' ? cleanViewColumns(s.viewColumns) : null;
+    if (vi) x.viewColumns = vi;
     if (s.sheetHidden === true) x.sheetHidden = true;
     out.push(x);
   }
@@ -427,6 +429,20 @@ export function writeViewKey(dbKey, key, k) {
   try { if (v) localStorage.setItem('viewkey:' + sheetKey(dbKey, key), JSON.stringify(v)); else localStorage.removeItem('viewkey:' + sheetKey(dbKey, key)); } catch { /* 無視 */ }
 }
 
+/** ビューの列の決まり：元の表の列の決まりを当てはめず、トリガーが値を決める列の名前 { byTrigger: [列名] }。無ければ null */
+export function cleanViewColumns(v) {
+  if (!v || typeof v !== 'object' || !Array.isArray(v.byTrigger)) return null;
+  const cols = [...new Set(v.byTrigger.filter((c) => typeof c === 'string' && c))];
+  return cols.length ? { byTrigger: cols } : null;
+}
+
+/** 端末に保存したビューの列の決まり（viewcols:<DB>/v:<名前>）。無ければ全部の列を元の表に合わせる */
+export const readViewColumns = (dbKey, key) => cleanViewColumns(readJson('viewcols:' + sheetKey(dbKey, key), null)) ?? { byTrigger: [] };
+export function writeViewColumns(dbKey, key, v) {
+  const x = cleanViewColumns(v);
+  try { if (x) localStorage.setItem('viewcols:' + sheetKey(dbKey, key), JSON.stringify(x)); else localStorage.removeItem('viewcols:' + sheetKey(dbKey, key)); } catch { /* 無視 */ }
+}
+
 /** 文字列の短い指紋（長いデータをそのままキーにしない） */
 export function fingerprint(str) {
   let h = 0x811c9dc5;
@@ -490,6 +506,8 @@ export function collectSheets(dbKey, keys, queries) {
     if (g) s.group = g;
     const vk = key[0] === 'v' ? cleanViewKey(readJson('viewkey:' + sk, null)) : null;
     if (vk) s.viewKey = vk;
+    const vi = key[0] === 'v' ? cleanViewColumns(readJson('viewcols:' + sk, null)) : null;
+    if (vi) s.viewColumns = vi;
     if (hidden.has(key)) s.sheetHidden = true;
     return s;
   });
@@ -516,6 +534,7 @@ export async function applySheets(dbKey, sheets, pkOf) {
     const sv = cleanSheetView(s);
     if (sv) writeSheetView(dbKey, key, sv);
     if (s.viewKey) writeViewKey(dbKey, key, s.viewKey);
+    if (s.viewColumns) writeViewColumns(dbKey, key, s.viewColumns);
     // 見出しの高さと折り返し（折り返しは列名だけ。無い列は使わないだけ）
     if (s.headHeight) try { localStorage.setItem('hh:' + sk, String(Math.round(s.headHeight))); } catch { /* 無視 */ }
     if (s.summaryHeight) try { localStorage.setItem('sh:' + sk, String(Math.round(s.summaryHeight))); } catch { /* 無視 */ }
