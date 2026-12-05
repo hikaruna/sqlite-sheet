@@ -879,14 +879,14 @@ async function showDb(key, param) {
 }
 
 /**
- * 外から来たシートの設定を許可するまでの知らせ（Google スプレッドシートの「外部とデータを送受信しようとしています」と同じ）。
+ * 外から来た DB を信用するまでの知らせ（Google スプレッドシートの「外部とデータを送受信しようとしています」と同じ）。
  * 許可は DB ごとに覚え、ブラウザに保存・名前の変更・複製をしても、許可するまで引き継ぐ
  */
 function renderTrustBar() {
   const bar = $('trust-bar'), name = state.dbName;
   bar.hidden = !name || !store.isUntrusted(name);
   bar.replaceChildren(...(bar.hidden ? [] : [
-    el('span', tr('このシートの設定は外から読み込んだものです。値が外部に送られないよう、外部の画像の表示と、ほかのデータベースの参照を止めています')),
+    el('span', tr('この DB は外から読み込んだものです。値が外部に送られたり、細工したファイルで攻撃されたりしないよう、外部の画像の表示・ほかのデータベースの参照・一部の形式（SVG・WebP・AVIF など）の画像の表示を止めています')),
     el('button.btn.sm.primary', { on: { click: () => allowExternal(name) } }, tr('アクセスを許可')),
   ]));
 }
@@ -1533,7 +1533,8 @@ async function openLoaded(bytes, { url = null, embed = null, key, name, link = n
   if (!keepSettings || sheets.length) await project.applySheets(state.dbName, sheets, async (t) => {
     try { return (await readTable(t)).pk; } catch { return null; }
   });
-  if (project.needsTrust(sheets)) store.setUntrusted(state.dbName, true);
+  // 外から来た DB は信用しない（手元のファイルは、前に信用した同じ名前のものなら聞き直さない）
+  if (!store.wasTrusted(state.dbName)) store.setUntrusted(state.dbName, true);
   setDirty(false);
   await showDb(null, link?.sheet ?? null);
 }
@@ -5274,10 +5275,8 @@ function viewBlob(r, c, ctx = sheetCtx()) {
     media.addEventListener('error', () => { showHex(); meta.textContent += tr('（このブラウザでは再生できません）'); }, { once: true });
     body.append(media);
   } else if (k.mime === 'application/pdf') {
-    // Chrome の PDF ビューアは sandbox 付きの iframe では動かないので付けない（中身は PDF で、ページのスクリプトには触れない）
-    body.classList.add('pdf');
-    body.append(el('iframe.blob-view-pdf', { src: objectUrl(), title: 'PDF' }),
-      el('p.muted', tr('表示されないときは「ダウンロード」で保存して開いてください')));
+    // PDF は画面の中で開かない。ビューアは大きく複雑で、細工した PDF でスクリプトが動いた例もある（Firefox の pdf.js、CVE-2024-4367）
+    body.append(el('p.muted', tr('PDF はこの画面では開きません。「ダウンロード」で保存して開いてください')));
   } else if (k.text) {
     const text = asText(v) ?? '';
     const max = 16384;
