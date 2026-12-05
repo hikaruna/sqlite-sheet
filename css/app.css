@@ -714,12 +714,16 @@ body.at-home .viewbar { display: none; }
 label.agg-title { margin-bottom: 6px; }
 .agg-row { display: flex; gap: 8px; }
 .agg-row select { flex: 1; min-width: 0; }
-/* 列の表示と集計：左に表示のチェックと列名、右に集計の種類 */
-.cols-pop { width: 340px; }
+/* 列の表示と集計：左に表示のチェックと列名、右に集計のチェックと種類。見出しの行は一括のチェック */
+.cols-pop { width: 380px; }
 .cols-list { display: grid; gap: 4px; max-height: 60vh; overflow: auto; }
-.cols-row { display: grid; grid-template-columns: 1fr 140px; align-items: center; gap: 8px; }
-.cols-head { color: var(--text-3); font-size: 11px; font-weight: 600; }
+.cols-row { display: grid; grid-template-columns: 1fr 170px; align-items: center; gap: 8px; }
+.cols-head { color: var(--text-3); font-size: 11px; font-weight: 600; padding-bottom: 6px; margin-bottom: 2px; border-bottom: 1px solid var(--line); }
 .cols-row label.chk { min-width: 0; }
+.cols-sum { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cols-sum select { flex: 1; min-width: 0; }
+.cols-title { display: flex; align-items: center; gap: 8px; }
+.cols-title .btn.link { margin-left: auto; font-weight: 400; }
 .cols-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sort-add { width: auto; max-width: 60%; }
 .fk-list { max-height: 280px; overflow: auto; display: grid; margin: 0 -6px; }
@@ -1034,7 +1038,7 @@ body.dropping::after {
   .popover.as-sheet :has(.sheet-scroll), .popover.as-sheet .sheet-scroll { flex: 0 1 auto; min-height: 0; }
   .popover.as-sheet .sheet-scroll, .popover.as-sheet.sheet-scroll { overflow: auto; overscroll-behavior: contain; max-height: none; }
   /* 入力欄の文字が 16px になるので、集計の種類の欄を広げる */
-  .popover.as-sheet .cols-row { grid-template-columns: 1fr 190px; }
+  .popover.as-sheet .cols-row { grid-template-columns: 1fr 210px; }
   .palette-pop.as-sheet { width: 100%; }
   .modal { width: calc(100vw - 16px); padding: 18px 16px 14px; }
   /* 設計パネル・SQL コンソールは全画面 */
