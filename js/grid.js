@@ -4,6 +4,7 @@ import { el, modKey, fmtBytes, icon } from './ui.js';
 import { sniff } from './blob.js';
 import { affinity } from './schema.js';
 import { convertInput, formText, form, defaultToForm, AGG_COL } from './sources.js';
+import { hasPicker, boolOf, inputModeOf, hintProblem } from './inputhint.js';
 import { toClipboard, fromHtml, parseTsv, fit, BLOB_LIMIT } from './clipboard.js';
 
 // タッチ端末（指で操作する）か。行を高くし、タップ・長押し・つまみで操作する
@@ -1436,8 +1437,10 @@ export class Grid {
       if (r === this.cur.r && c === this.cur.c) cell.classList.add('cur');
       if (draft) {
         const v = draft.values[c];
-        // 未入力は INSERT で入るものを薄く、それ以外はフォームの文字列をそのまま
-        if (v === undefined) { cell.classList.add('ph'); cell.textContent = this.placeholderFor(c); }
+        // 未入力は INSERT で入るものを薄く、それ以外はフォームの文字列をそのまま。チェックの列は ☑/☐
+        if (v === undefined) cell.classList.add('ph');
+        if (col.hint?.kind === 'bool' && boolOf(v ?? this.placeholderFor(c)) != null) this.fillBool(cell, v ?? this.placeholderFor(c));
+        else if (v === undefined) cell.textContent = this.placeholderFor(c);
         else if (v instanceof Uint8Array) this.fillCell(cell, v, col, { values: draft.values }, r, c);
         else { cell.textContent = v.replaceAll('\n', ' ⏎ '); this.showLabel(cell, draft.labels?.[c]); }
         if (draft.errors[c]) { cell.classList.add('err'); cell.title = draft.errors[c]; }
@@ -1459,11 +1462,11 @@ export class Grid {
         if (this.isFlash(r, c)) cell.classList.add('flash');
         if (this.source.protect?.(row.values, c).length) cell.classList.add('prot');
       }
-      if (col.fk && this.source.editable && r === this.cur.r && c === this.cur.c && this.hooks.onFkPick) {
+      if (r === this.cur.r && c === this.cur.c && this.canPick(r, c)) {
         cell.classList.add('has-drop');
         cell.append(el('button.fk-drop', {
-          title: tr('参照先から選ぶ（Alt+↓）'),
-          on: { mousedown: (e) => { e.preventDefault(); e.stopPropagation(); this.hooks.onFkPick(r, c, e.currentTarget); } },
+          title: col.fk ? tr('参照先から選ぶ（Alt+↓）') : tr('値を選ぶ（Alt+↓）'),
+          on: { mousedown: (e) => { e.preventDefault(); e.stopPropagation(); this.hooks.onPick(r, c, e.currentTarget); } },
         }, '▾'));
       }
       (this.isFrozen(c) ? leftEl : rowEl).append(cell);
@@ -1504,6 +1507,10 @@ export class Grid {
     const err = row.errors?.[c];
     if (err) { cell.classList.add('err'); cell.title = err; }
     if (v === null || v === undefined) { cell.classList.add('null'); cell.textContent = NULL_LABEL; return; }
+    // 入力の補助の形に合わない値は、印を付けて知らせるだけ（CHECK のない列では DB が弾かないので、止めはしない）
+    const warn = hintProblem(col.hint, v);
+    if (warn) { cell.classList.add('warn'); if (!err) cell.title = warn; }
+    if (col.hint?.kind === 'bool' && boolOf(v) != null) { this.fillBool(cell, v); return; }
     if (v instanceof Uint8Array) {
       const k = sniff(v);
       cell.classList.add('blob');
@@ -1526,6 +1533,12 @@ export class Grid {
     else cell.textContent = t.replaceAll('\n', ' ⏎ ');
     if (col.fk) { cell.classList.add('fk'); this.showLabel(cell, row.labels?.[c]); }
     void r;
+  }
+
+  /** チェックの列のセル：☑/☐（押すと切り替わる。書けないセルでは見せるだけ） */
+  fillBool(cell, v) {
+    cell.classList.add('bool');
+    cell.replaceChildren(el('span.bool-box', boolOf(v) ? '☑' : '☐'));
   }
 
   /** 外部キーのセルの値の横に、参照先の行のラベルを添える */
@@ -1755,6 +1768,7 @@ export class Grid {
         const row = this.rowAt(hit.r);
         if (row && this.hooks.onCellCtrlClick(hit.r, hit.c, row)) return;
       }
+      if (!e.shiftKey && e.target.closest('.bool-box')) { this.pressBool(hit); return; }
       this.moveTo(hit.r, hit.c, e.shiftKey);
       this.focus();
       // ダブルクリックで編集。1回目のクリックで行が描き直されて dblclick が届かないので、連続クリック数で判定する
@@ -1812,14 +1826,14 @@ export class Grid {
     if (e.pointerType === 'mouse') return;
     const hit = this.cellFromEvent(e);
     if (!hit || e.target.closest('.fk-drop')) { this.lastTouch = Date.now(); return; }
-    const x = e.clientX, y = e.clientY;
+    const x = e.clientX, y = e.clientY, box = !hit.head && e.target.closest('.bool-box');
     if (hit.head) {
       // 行番号の境目の近くを続けて2回タップしたら、その行の高さを中身に合わせる（上の境目は1つ上の行のもの）
       const b = e.target.closest('.gr')?.getBoundingClientRect();
       const near = !b ? -1 : Math.abs(b.bottom - y) <= 6 ? hit.r : Math.abs(y - b.top) <= 6 ? hit.r - 1 : -1;
       if (this.borderDoubleTap('row', near >= 0 && near < this.rowCount ? near : -1, e)) return;
     }
-    this.tap(e, () => this.onTap(hit), () => {
+    this.tap(e, () => (box ? this.pressBool(hit) : this.onTap(hit)), () => {
       // 長押し：右クリックと同じ。範囲の外なら選択を移してからメニュー
       if (this.editing) this.commitEdit({ move: null });
       const { r0, r1, c0, c1 } = this.range();
@@ -1855,7 +1869,7 @@ export class Grid {
     this.sinkFocusKeep = true;
     this.sink.blur();
     this.sinkFocusKeep = false;
-    this.sink.inputMode = 'text';
+    this.sink.inputMode = inputModeOf(this.cols[this.cur.c]?.hint);
     this.sink.focus({ preventScroll: true });
     return true;
   }
@@ -2065,6 +2079,30 @@ export class Grid {
     this.sink.placeholder = '';
     this.placeSink();
     this.hooks.onEditState?.(false);
+  }
+
+  /** 値を選ぶ入口（▾・Alt+↓）を出すセルか：外部キーか、一覧などから選べる入力の補助がある列で、書けるもの */
+  canPick(r, c) {
+    const col = this.cols[c];
+    return !!(this.hooks.onPick && col && (col.fk || hasPicker(col.hint)) && this.canEdit(r, c));
+  }
+
+  /** ☑/☐ を押した：そのセルを選んで切り替える */
+  pressBool(hit) {
+    if (this.editing) this.commitEdit({ move: null });
+    this.moveTo(hit.r, hit.c);
+    this.focus();
+    this.toggleBool(hit.r, hit.c);
+  }
+
+  /** チェックの列のセルを切り替える（書けるときだけ）。下書きの未入力は、INSERT で入る値から切り替える。切り替えたら true */
+  toggleBool(r, c) {
+    if (this.cols[c]?.hint?.kind !== 'bool' || !this.canEdit(r, c)) return false;
+    const v = r === this.newRowIndex ? this.draft.values[c] ?? this.placeholderFor(c) : this.rowAt(r)?.values[c];
+    const next = boolOf(v) ? 0 : 1;
+    if (r === this.newRowIndex) { this.draftSet(c, String(next)); this.render(); this.emitSelect(); }
+    else this.write([{ r, c, value: next }]);
+    return true;
   }
 
   /** 外部（数式バー）からの値設定 */
@@ -2433,11 +2471,13 @@ export class Grid {
       this.moveTo(r + dr, c + dc, ext);
     };
     const pageRows = Math.max(1, Math.floor(this.scroll.clientHeight / this.z / RH) - 2);
-    if (k === 'ArrowDown' && e.altKey && this.cols[c]?.fk && this.hooks.onFkPick) {
+    if (k === 'ArrowDown' && e.altKey && this.canPick(r, c)) {
       e.preventDefault();
       const cellEl = this.inner.querySelector(`.gr[data-r="${r}"] .gc[data-c="${c}"]`);
-      return this.hooks.onFkPick(r, c, cellEl || this.sink);
+      return this.hooks.onPick(r, c, cellEl || this.sink);
     }
+    // チェックの列は空白で切り替える
+    if (k === ' ' && !e.shiftKey && !mod && !e.altKey && this.toggleBool(this.cur.r, this.cur.c)) { e.preventDefault(); return; }
     if (mod && k === '-' && this.hooks.onDeleteRows) { e.preventDefault(); return this.hooks.onDeleteRows(); }
     switch (k) {
       case 'ArrowUp': e.preventDefault(); return jump(-1, 0);

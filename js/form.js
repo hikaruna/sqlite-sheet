@@ -7,7 +7,8 @@
 import { t as tr } from './i18n.js';
 import { el, fmtBytes, modKey, isMac, icon, choiceDialog, menu } from './ui.js';
 import { sniff } from './blob.js';
-import { formText } from './sources.js';
+import { formText, formOf } from './sources.js';
+import { hasPicker, boolOf, inputModeOf, hintProblem } from './inputhint.js';
 import { NULL_LABEL, cellText } from './grid.js';
 
 // 新しい行の下書きで、NULL・空文字をはっきり入れるときの式（何も入れなければ DEFAULT）。欄にもこの式のまま出る
@@ -17,7 +18,7 @@ const DRAFT_EMPTY = "=''";
 export class FormView {
   /**
    * hooks: {
-   *   fkPick(r, c, anchor): 参照先から選ぶ
+   *   pick(r, c, anchor): 値を選ぶ（外部キーなら参照先から、入力の補助があればその選び方で）
    *   blobMenu(r, c, anchor): BLOB の操作（表示・読み込み・保存・NULL）
    *   deleteRow(): 今の行を削除
    *   onError(err): 知らせる
@@ -252,6 +253,10 @@ export class FormView {
     this.fields.forEach((f, c) => {
       const v = row?.values[c];
       f.value.classList.toggle('is-null', v == null);
+      // 入力の補助の形に合わない値の印（表のセルと同じ）
+      const warn = hintProblem(g.cols[c].hint, v);
+      f.value.classList.toggle('warn', !!warn);
+      f.value.title = warn;
       if (v == null) { f.value.textContent = NULL_LABEL; return; }
       if (v instanceof Uint8Array) {
         const btn = el('button.form-blob', { on: { click: () => this.hooks.viewBlob?.(this.r, c) } });
@@ -267,6 +272,8 @@ export class FormView {
         f.value.replaceChildren(el('div.form-url-img', el('img', { src, alt: '' }), info));
         return;
       }
+      // チェックの列は ☑/☐（切り替えは「編集」で）
+      if (g.cols[c].hint?.kind === 'bool' && boolOf(v) != null) { f.value.textContent = boolOf(v) ? '☑' : '☐'; return; }
       f.value.replaceChildren(cellText(row, c));
       // 外部キー：参照先の行の show を開く「›」
       const fk = g.cols[c].fk;
@@ -307,9 +314,9 @@ export class FormView {
     } else {
       // Enter は改行（次の欄へは Tab）。どの欄も中身に合わせて高さが伸びる
       const input = el('textarea.input.form-input', {
-        disabled: !editable, spellcheck: false, autocomplete: 'off', rows: 1,
+        disabled: !editable, spellcheck: false, autocomplete: 'off', rows: 1, inputmode: inputModeOf(col.hint),
         on: {
-          input: () => { this.fit(input); if (this.isNew) this.commit(c); else this.edited(c); },
+          input: () => { this.fit(input); this.showCheck(c); if (this.isNew) this.commit(c); else this.edited(c); },
           keydown: (e) => {
             // Esc でこの欄を元の値に戻す（直していなければパネルの Esc へ）
             if (e.key === 'Escape' && this.dirty(c)) { e.preventDefault(); e.stopPropagation(); this.resetField(c); }
@@ -328,7 +335,9 @@ export class FormView {
       f.img = el('div.form-url-img', { hidden: true }, el('img', { alt: '' }));
       box.append(f.img);
       const row = el('div.form-input-row', input);
-      if (col.fk && editable) row.append(el('button.btn.sm', { title: tr('参照先から選ぶ'), on: { click: (e) => this.hooks.fkPick?.(this.r, c, e.currentTarget) } }, tr('選ぶ ▾')));
+      // チェックの列：☑/☐ を押すかスペースで、欄の値を 1 と 0 で切り替える
+      if (col.hint?.kind === 'bool' && editable) row.prepend(f.check = el('button.btn.sm.form-bool', { title: tr('切り替える'), on: { click: () => this.toggle(c) } }));
+      if ((col.fk || hasPicker(col.hint)) && editable) row.append(el('button.btn.sm', { title: col.fk ? tr('参照先から選ぶ') : tr('値を選ぶ'), on: { click: (e) => this.hooks.pick?.(this.r, c, e.currentTarget) } }, tr('選ぶ ▾')));
       // ∅：NULL・空文字・既定値（新しい行）／元の値（既にある行）を選ぶ。Tab では飛ばして次の欄へ（#50）
       if (editable && !col.auto) row.append(el('button.btn.sm.form-null', { tabIndex: -1, title: tr('NULL・空文字にする'), on: { click: (e) => this.nullMenu(c, e.currentTarget) } }, '∅'));
       box.append(row);
@@ -356,7 +365,7 @@ export class FormView {
       if (src && f.img.firstChild.getAttribute('src') !== src) f.img.firstChild.src = src;
       if (edit && 'value' in edit) {
         // 参照先から選んだ値・NULL：欄の文字を入れ替える（保存はまだ）
-        f.input.value = f.shown = edit.value === null ? '' : formText(edit.value);
+        f.input.value = f.shown = edit.value === null ? '' : formOf(edit.value);
         f.input.placeholder = edit.value === null ? NULL_LABEL : '';
         f.input.classList.toggle('is-null', edit.value === null);
         this.fit(f.input);
@@ -368,12 +377,32 @@ export class FormView {
         f.input.classList.toggle('is-null', !this.isNew && v === null);
         this.fit(f.input);
       }
+      this.showCheck(c);
       // 外部キーは参照先の名前、ほかは書けない理由を添える
       const label = this.isNew ? g.draft?.labels?.[c] : row?.labels?.[c];
       if (!err) f.note.textContent = col.fk ? (edit ? edit.label : label) != null ? `→ ${edit ? edit.label : label}` : `→ ${col.fk.table}.${col.fk.refCol}`
         : !f.editable && col.readonly ? tr('自動で決まる列です') : '';
       f.note.classList.toggle('fk-note', !!col.fk && !err);
     });
+  }
+
+  /** 欄の値（空なら薄く出している値）が 1 か */
+  checked(c) {
+    const input = this.fields[c].input;
+    return !!boolOf(input.value === '' ? input.placeholder : input.value);
+  }
+
+  /** チェックの列の ☑/☐ を、欄の値に合わせる */
+  showCheck(c) {
+    const f = this.fields[c];
+    if (f?.check) f.check.textContent = this.checked(c) ? '☑' : '☐';
+  }
+
+  /** チェックの列の値を 1 と 0 で切り替える（打ったときと同じく、新しい行は下書きへ、既にある行は保存していない値に） */
+  toggle(c) {
+    const input = this.fields[c].input;
+    input.value = this.checked(c) ? '0' : '1';
+    input.dispatchEvent(new Event('input'));
   }
 
   /** showInfo: 画像の下に種類と大きさ（付加情報）を出すか */

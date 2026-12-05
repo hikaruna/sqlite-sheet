@@ -157,6 +157,7 @@
           "group": { "$ref": "#/components/schemas/Group" },
           "viewKey": { "$ref": "#/components/schemas/ViewKey" },
           "viewColumns": { "$ref": "#/components/schemas/ViewColumns" },
+          "inputs": { "$ref": "#/components/schemas/Inputs" },
           "sheetHidden": { "type": "boolean", "description": "シートを非表示にする。`true` ならタブに出さない（シートの一覧からは開ける。開くと非表示をやめる）。列を隠す `hidden` とは別。省けば表示", "example": true }
         },
         "example": { "type": "query", "name": "高い順", "sql": "SELECT * FROM 商品 ORDER BY 価格 DESC", "widths": { "価格": 90 } }
@@ -186,6 +187,12 @@
           "byTrigger": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "元の列の決まりを当てはめず、トリガーが値を決める列の名前。入れなかった値は NULL のまま送る。無い列は無視する" }
         },
         "example": { "byTrigger": ["メモ"] }
+      },
+      "Inputs": {
+        "type": "object",
+        "description": "列ごとの入力の補助。`{ 列名: 種類 }`。DB には保存しないアプリの設定で、セル・数式バー・カードの入力のしかたを変える。書かない列は自動（列の CHECK 制約の典型的な形から決める。`IN (…)` は選択肢、`IN (0, 1)` はチェック、`date(列) IS 列` は日付、`json_valid(列)` は JSON、`列 >= 0` は数など）\n\n- `none`：補助を使わない\n- `choice`：CHECK の `列 IN (…)` の値から選ぶ。CHECK に IN がなければ効かない\n- `bool`：☑/☐ で 1 と 0 を切り替える\n- `number`：数字のキーボード（CHECK の下限があれば、それも見る）\n- `date`・`datetime`・`time`：日付・日時・時刻を選ぶ。`YYYY-MM-DD`・`YYYY-MM-DD HH:MM:SS`・`HH:MM:SS` で入れる\n- `json`：整形して見せ、誤りを示す窓で編集する\n- `email`・`url`・`tel`：それぞれの入力のキーボード\n- STRICT の表では、列の型に合う種類だけが効く（ANY の列はどれでも）。ほかの表ではどれでも効く\n- 効かない設定（型に合わない・選択肢なのに CHECK に IN がない）は、開いたときに消して自動に戻す。無い列は無視する\n- 形に合わない値には印を付けて知らせるだけで、入力は止めない（止めるのは DB の CHECK だけ）\n- ビューの列は、ビューの設定 → 元の表の列の設定 → 元の表の CHECK の順に使う（元の表の列をたどれるのは `viewColumns` と同じ列）",
+        "additionalProperties": { "type": "string", "enum": ["none", "choice", "bool", "number", "date", "datetime", "time", "json", "email", "url", "tel"] },
+        "example": { "状態": "choice", "メール": "email", "数量": "none" }
       },
       "Group": {
         "type": "object",

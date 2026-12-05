@@ -1,9 +1,10 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, summary?, group?, viewKey?, viewColumns?, sheetHidden? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, summary?, group?, viewKey?, viewColumns?, inputs?, sheetHidden? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
+import { KINDS as INPUT_KINDS } from './inputhint.js';
 
 export const FORMAT = 'sqlite-sheet';
 export const VERSION = 1;
@@ -112,7 +113,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'viewColumns', 'sheetHidden']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -176,6 +177,8 @@ export function cleanSheets(list) {
     if (vk) x.viewKey = vk;
     const vi = s.type === 'view' ? cleanViewColumns(s.viewColumns) : null;
     if (vi) x.viewColumns = vi;
+    const inp = cleanInputs(s.inputs);
+    if (inp) x.inputs = inp;
     if (s.sheetHidden === true) x.sheetHidden = true;
     out.push(x);
   }
@@ -443,6 +446,20 @@ export function writeViewColumns(dbKey, key, v) {
   try { if (x) localStorage.setItem('viewcols:' + sheetKey(dbKey, key), JSON.stringify(x)); else localStorage.removeItem('viewcols:' + sheetKey(dbKey, key)); } catch { /* 無視 */ }
 }
 
+/** 列ごとの入力の補助の設定 { 列名: 種類 | 'none' }（自動の列は書かない）。知らない種類は捨てる。何もなければ null */
+export function cleanInputs(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const x = Object.fromEntries(Object.entries(v).filter(([c, k]) => c && (k === 'none' || INPUT_KINDS.includes(k))));
+  return Object.keys(x).length ? x : null;
+}
+
+/** 端末に保存した入力の補助の設定（inputs:<DB>/<シート>）。無ければ {}（すべて自動） */
+export const readInputs = (dbKey, key) => cleanInputs(readJson('inputs:' + sheetKey(dbKey, key), null)) ?? {};
+export function writeInputs(dbKey, key, v) {
+  const x = cleanInputs(v);
+  try { if (x) localStorage.setItem('inputs:' + sheetKey(dbKey, key), JSON.stringify(x)); else localStorage.removeItem('inputs:' + sheetKey(dbKey, key)); } catch { /* 無視 */ }
+}
+
 /** 文字列の短い指紋（長いデータをそのままキーにしない） */
 export function fingerprint(str) {
   let h = 0x811c9dc5;
@@ -508,6 +525,8 @@ export function collectSheets(dbKey, keys, queries) {
     if (vk) s.viewKey = vk;
     const vi = key[0] === 'v' ? cleanViewColumns(readJson('viewcols:' + sk, null)) : null;
     if (vi) s.viewColumns = vi;
+    const inp = cleanInputs(readJson('inputs:' + sk, null));
+    if (inp) s.inputs = inp;
     if (hidden.has(key)) s.sheetHidden = true;
     return s;
   });
@@ -535,6 +554,7 @@ export async function applySheets(dbKey, sheets, pkOf) {
     if (sv) writeSheetView(dbKey, key, sv);
     if (s.viewKey) writeViewKey(dbKey, key, s.viewKey);
     if (s.viewColumns) writeViewColumns(dbKey, key, s.viewColumns);
+    if (s.inputs) writeInputs(dbKey, key, s.inputs);
     // 見出しの高さと折り返し（折り返しは列名だけ。無い列は使わないだけ）
     if (s.headHeight) try { localStorage.setItem('hh:' + sk, String(Math.round(s.headHeight))); } catch { /* 無視 */ }
     if (s.summaryHeight) try { localStorage.setItem('sh:' + sk, String(Math.round(s.summaryHeight))); } catch { /* 無視 */ }

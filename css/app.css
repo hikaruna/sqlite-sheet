@@ -471,6 +471,15 @@ body.at-home .viewbar { display: none; }
   position: absolute; right: 3px; top: 4px; width: 20px; height: 20px; border: 0; border-radius: 4px;
   background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 20px; padding: 0; z-index: 2;
 }
+/* 入力の補助の形に合わない値：下に波線（止めはしない。理由はツールチップ） */
+.gc.warn, .form-value.warn { text-decoration: wavy underline var(--warn); text-underline-offset: 3px; }
+/* 設計パネルのアプリの設定（DB の項目と分ける） */
+.dp-app { margin-bottom: 10px; padding: 8px 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+.dp-app-head { display: flex; gap: 8px; align-items: baseline; font-weight: 600; font-size: 12px; margin-bottom: 4px; }
+/* チェックの列（CHECK が 0・1 だけ）：☑/☐ を真ん中に。押して切り替える */
+.gc.bool { text-align: center; }
+.bool-box { cursor: pointer; font-size: 15px; }
+.gc.ro .bool-box { cursor: default; }
 .grid-sink {
   position: absolute; z-index: 4; margin: 0; padding: 4px 8px; resize: none; overflow: hidden;
   border: 0; outline: none; background: transparent; color: transparent; caret-color: transparent;
@@ -1272,6 +1281,9 @@ body.in-gallery .fxbar, body.in-gallery .sym-row { display: none !important; }
 .form-name { font-weight: 600; }
 .form-badges { display: inline-flex; gap: 3px; }
 .form-input-row { display: flex; gap: 6px; align-items: flex-start; min-width: 0; }
+.form-bool { font-size: 15px; min-width: 34px; }
+/* JSON の編集の窓 */
+.json-edit { width: min(640px, 86vw); min-height: 40vh; font-family: var(--mono); font-size: 13px; white-space: pre; }
 .form-input { flex: 1; min-width: 0; width: 100%; }
 textarea.form-input { font-family: inherit; }
 .form-input.is-null::placeholder { font-style: italic; }
@@ -1398,3 +1410,7 @@ textarea.form-input { resize: none; overflow: hidden; line-height: 20px; min-hei
 .grid-host.head-sel .gc.frozen.sel, .grid-host.head-sel .gc.frozen.cur { background: var(--surface-2); }
 .grid-host.head-sel .gr-head.hl { background: none; color: inherit; }
 .grid-host.head-sel .grid-sink:not(.editing) { opacity: 0; }
+.vin-rows { display: grid; gap: 10px; margin-top: 6px; }
+.vin-row { display: grid; gap: 2px; }
+.vin-row > div { overflow-wrap: anywhere; min-width: 0; }
+.vin-row select { width: 100%; min-width: 0; }

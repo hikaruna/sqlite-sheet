@@ -8,8 +8,9 @@ import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
 import { parseTsv } from './clipboard.js';
-import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
+import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
+import { inputModeOf, inputOptions, kindName } from './inputhint.js';
 import { DesignPanel } from './design-panel.js';
 import { SqlConsole } from './console.js';
 import { undo, tableSummary, pushChanges } from './undo.js';
@@ -1591,7 +1592,7 @@ function refersOtherDb(sql) {
 
 
 // 共有のリンクに入れるシートの設定（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
-const SHARE_KEYS = ['type', 'name', 'sql', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'viewColumns', 'sheetHidden'];
+const SHARE_KEYS = ['type', 'name', 'sql', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden'];
 
 /**
  * 「🔗 共有…」と、右クリックの「🔗 リンクを作る…」（withSelection：今の選択も入れる）。
@@ -2485,6 +2486,10 @@ function moveSheetState(fromKey, toKey) {
   project.writeSheetView(state.dbName, toKey, sv);
   // ビューのキーの設定も新しい名前へ
   if (fromKey[0] === 'v') { const vk = project.readViewKey(state.dbName, fromKey); project.writeViewKey(state.dbName, fromKey, null); project.writeViewKey(state.dbName, toKey, vk); }
+  // 入力の補助の設定も
+  const inputs = project.readInputs(state.dbName, fromKey);
+  project.writeInputs(state.dbName, fromKey, null);
+  project.writeInputs(state.dbName, toKey, inputs);
   renameInOrder(fromKey, toKey);
 }
 
@@ -2503,6 +2508,7 @@ async function renameSchema({ fromTable, toTable, cols }) {
   txMarks.renameTable(fromTable, toTable);
   for (const [a, b] of cols) txMarks.renameColumn(toTable, a, b);
   moveSheetState(fromKey, toKey);
+  for (const [a, b] of cols) renameInput(toKey, a, b);
   const view = state.views.get(toKey);
   if (view) {
     const ren = (c) => cols.find(([a]) => a === c)?.[1] ?? c;
@@ -2674,7 +2680,8 @@ async function showSheet(key, { keepView = true } = {}) {
       const has = (c) => state.model.columns.some((x) => x.name === c);
       view.sorts = view.sorts.filter((x) => has(x.col)); view.filters = view.filters.filter((x) => has(x.col));
       mapGroupCols(view, (c) => (has(c) ? c : null));
-      state.source = new TableSource(state.dbName, state.model, view, await labelColumns(state.model));
+      state.source = new TableSource(state.dbName, state.model, view, await labelColumns(state.model), project.readInputs(state.dbName, key));
+      dropBadInputs(key, state.source);
       state.prots = readProtections(state.model);
       state.source.protect = protectionChecker(state.source.model, state.prots); // 列の番号はグリッドの並び（source.model）で数える
       if (state.prots.some((p) => p.kind === 'sheet')) state.source.editable = false;
@@ -2684,7 +2691,8 @@ async function showSheet(key, { keepView = true } = {}) {
       if (kind === 'v') {
         // トリガーが無くても ViewSource にして、キーの列に印を付ける（書き込めるかは ViewSource が決める）
         state.source = await new ViewSource(`${state.dbName}/${key}`, name, view, await viewWriteOps(name), state.viewKey.cols,
-          project.readViewColumns(state.dbName, key).byTrigger).init();
+          project.readViewColumns(state.dbName, key).byTrigger, project.readInputs(state.dbName, key), (t) => project.readInputs(state.dbName, 't:' + t)).init();
+        dropBadInputs(key, state.source);
         state.source.onNotice = (m) => toast(m, 'info', 6000);
       } else {
         const sql = state.queries.find((x) => x.name === name)?.sql || 'SELECT 1';
@@ -2801,7 +2809,7 @@ async function openDetail({ focus = true } = {}) {
 function formHooks(page) {
   const ctx = () => (page ? { grid: page.grid, source: page.source, detail: page.form } : sheetCtx());
   return {
-    fkPick: (r, c, anchor) => fkPicker(r, c, anchor, ctx()),
+    pick: (r, c, anchor) => valuePicker(r, c, anchor, ctx()),
     blobMenu: (r, c, anchor) => blobMenu(r, c, anchor, ctx()),
     viewBlob: (r, c) => viewBlob(r, c, ctx()),
     // 広げた表示（PC だけ）：カードをシートの幅いっぱいに出す
@@ -2825,10 +2833,28 @@ const pageIndex = (page) => (page ? state.refs.indexOf(page) + 1 : 0);
 const detailPages = () => [{ form: state.detail }, ...state.refs];
 const pageLabel = (page) => (page.label ? page.label() : page.form.rowLabel());
 
+/** 列名を変えたとき、入力の補助の設定を新しい列名へ付け替える */
+function renameInput(key, from, to) {
+  const x = project.readInputs(state.dbName, key);
+  if (!(from in x)) return;
+  x[to] = x[from];
+  delete x[from];
+  project.writeInputs(state.dbName, key, x);
+}
+
+/** 効かなくなった入力の補助の設定（型や CHECK を変えた列のもの）を消して、自動に戻す */
+function dropBadInputs(key, source) {
+  if (!source.badInputs?.length) return;
+  const x = project.readInputs(state.dbName, key);
+  for (const c of source.badInputs) delete x[c];
+  project.writeInputs(state.dbName, key, x);
+}
+
 /** 表 table の Source（ラベル列と保護つき） */
 async function tableSourceFor(table, view) {
   const model = await readTable(table);
-  const source = new TableSource(state.dbName, model, view, await labelColumns(model));
+  const source = new TableSource(state.dbName, model, view, await labelColumns(model), project.readInputs(state.dbName, 't:' + table));
+  dropBadInputs('t:' + table, source);
   const prots = readProtections(model);
   source.protect = protectionChecker(source.model, prots);
   if (prots.some((x) => x.kind === 'sheet')) source.editable = false;
@@ -4136,7 +4162,8 @@ function gridHooks(kind) {
       jumpToRef(col.fk, row.values[c]);
       return true;
     } : null,
-    onFkPick: isTable ? (r, c, anchor) => fkPicker(r, c, anchor) : null,
+    // 値を選ぶ（外部キー・入力の補助）。表でも書き込めるビューでも（出すかは Grid.canPick が決める）
+    onPick: (r, c, anchor) => valuePicker(r, c, anchor),
     onDeleteRows: isTable || (state.source?.editable && state.source?.ops?.delete) ? () => deleteSelectedRows() : null,
   };
 }
@@ -4154,6 +4181,7 @@ function updateFx(s) {
   }
   s ??= { r: g.cur.r, c: g.cur.c, row: g.rowAt(g.cur.r), isNew: g.cur.r === g.newRowIndex, col: g.cols[g.cur.c], range: g.range() };
   const col = s.col;
+  fx.inputMode = inputModeOf(col?.hint);
   const draft = s.isNew && g.hasDraft;
   ref.textContent = col ? (s.isNew ? (g.draft ? `✎ ${draft ? tr('未保存') : tr('新しい行')} · ${col.name}` : tr('＋ 行を追加（クリックか Enter）')) : tr('{0} · {1}行目', [col.label ?? col.name, s.r + 1])) : '';
   const v = s.isNew ? (g.draft ? g.draft.values[s.c] : undefined) : s.row?.values[s.c];
@@ -4541,6 +4569,7 @@ function headCellMenu(c, anchor) {
     { label: tr('絞り込み…'), icon: '⏷', action: () => filterPopover(at, col.name) },
     groupItem(col),
     { label: tr('集計行…'), icon: 'Σ', action: () => columnsMenu($('vb-cols')) },
+    inputItem(col, anchor),
     sheetLabel().set === col.name
       ? { label: tr('ラベル列を自動に戻す'), icon: icon('label'), action: () => chooseLabel(null) }
       : { label: tr('ラベル列にする'), icon: icon('label'), action: () => chooseLabel(col.name) },
@@ -4678,6 +4707,7 @@ async function renameColumn(name, anchor) {
     v.sorts.forEach((s) => { if (s.col === name) s.col = to; });
     v.filters.forEach((f) => { if (f.col === name) f.col = to; });
     mapGroupCols(v, (c) => (c === name ? to : c));
+    renameInput(state.key, name, to);
     await reloadSheet();
   } catch (e) { toast(friendlyError(e.message), 'error'); }
 }
@@ -4804,15 +4834,9 @@ function fkPicker(r, c, anchor, ctx = sheetCtx()) {
   const labelName = fk.cols?.[0] ?? col.name;
   const labelX = ctx.source.labelCols.get(labelName);
   const labelC = ctx.source.columns.findIndex((x) => x.name === labelName);
-  const choose = async (vals, label) => {
+  const choose = (vals, label) => {
     closePopover();
-    const g = ctx.grid;
-    const changes = pairs.map(([ci], i) => ({ r, c: ci, value: vals[i] == null ? null : String(vals[i]) }));
-    if (r === g.newRowIndex) { pairs.forEach(([ci], i) => g.draftSet(ci, formText(vals[i]), ci === labelC ? label : null)); g.render(); g.emitSelect(); }
-    // カードでは保存するまで書かない
-    else if (ctx.detail) for (const ch of changes) await ctx.detail.stage(ch.c, ch.value, ch.c === c ? label : undefined);
-    else await g.write(changes, { reopen: !ctx.detail });
-    ctx.detail ? ctx.detail.focus(c) : g.focus();
+    return putValues(ctx, r, pairs.map(([ci], i) => ({ c: ci, value: vals[i], label: ci === labelC ? label : undefined })), c);
   };
   searchPopover(anchor, {
     title: pairs.length === 1 ? `→ ${fk.table}.${fk.refCol}` : `→ ${fk.table}(${pairs.map(([, rc]) => rc).join(', ')})`,
@@ -4827,6 +4851,93 @@ function fkPicker(r, c, anchor, ctx = sheetCtx()) {
     footer: col.readonly ? null : el('button.btn.sm.link', { on: { click: () => choose(pairs.map(() => null)) } }, tr('NULL にする')),
     onClose: () => (ctx.detail ? ctx.detail.focus(c) : ctx.grid?.focus()),
   });
+}
+
+/**
+ * 選んだ値をセルに入れる（外部キー・入力の補助で共通）。cells: [{ c, value, label }]（value は DB の値、label は参照先の行のラベル）。
+ * 新しい行は下書きへ、カードでは保存するまで持つだけ、それ以外はすぐ書く。値の型は保つ（keepType）。終わったら列 focusC へ
+ */
+async function putValues(ctx, r, cells, focusC) {
+  const g = ctx.grid;
+  const ws = cells.map((x) => ({ ...x, value: keepType(x.value, g.cols[x.c].type) }));
+  if (r === g.newRowIndex) { for (const x of ws) g.draftSet(x.c, formOf(x.value), x.label ?? null); g.render(); g.emitSelect(); }
+  else if (ctx.detail) for (const x of ws) await ctx.detail.stage(x.c, x.value, x.label);
+  else await g.write(ws.map((x) => ({ r, c: x.c, value: x.value })));
+  ctx.detail ? ctx.detail.focus(focusC) : g.focus();
+}
+
+/**
+ * 「値を選ぶ」の入口（セルの ▾・Alt+↓・カードの「選ぶ ▾」）。外部キーなら参照先から、
+ * 入力の補助（col.hint）があれば種類ごとの選び方を開く
+ */
+function valuePicker(r, c, anchor, ctx = sheetCtx()) {
+  const g = ctx.grid, col = g.cols[c];
+  if (col.fk) return fkPicker(r, c, anchor, ctx);
+  if (g.editing) g.cancelEdit();
+  // 今の値：カードは欄の文字、新しい行は下書きの文字、ほかはセルの値
+  const v = ctx.detail ? ctx.detail.fields[c]?.input?.value : r === g.newRowIndex ? g.draft?.values[c] : g.rowAt(r)?.values[c];
+  const cur = v == null || v instanceof Uint8Array ? '' : String(v);
+  const put = (value) => { closePopover(); return putValues(ctx, r, [{ c, value }], c); };
+  const back = () => (ctx.detail ? ctx.detail.focus(c) : g.focus());
+  const kind = col.hint?.kind;
+  if (kind === 'choice') {
+    searchPopover(anchor, {
+      title: col.label ?? col.name,
+      placeholder: tr('候補を検索'),
+      load: async (s) => col.hint.options.filter((o) => String(o).toLowerCase().includes(s.toLowerCase())).map((o) => ({ vals: [o], done: String(o) === cur })),
+      choose: ({ vals }) => put(vals[0]),
+      footer: col.notnull ? null : el('button.btn.sm.link', { on: { click: () => put(null) } }, tr('NULL にする')),
+      onClose: back,
+    });
+  } else if (kind === 'json') jsonEditor(col, cur, put, back);
+  else dateTimePicker(anchor, col, cur, put, back);
+}
+
+/**
+ * 日付・日時・時刻を選ぶポップオーバー（ブラウザの入力を使う）。値は SQLite の書式
+ * （YYYY-MM-DD・YYYY-MM-DD HH:MM:SS・HH:MM:SS）で入れる。秒のない入力には :00 を足す
+ */
+function dateTimePicker(anchor, col, cur, put, back) {
+  const kind = col.hint.kind;
+  const input = el('input.input', { type: kind === 'datetime' ? 'datetime-local' : kind, step: kind === 'date' ? undefined : 1, autofocus: true });
+  input.value = kind === 'datetime' ? cur.replace(' ', 'T') : cur; // 書式の合わない値は、ブラウザが空にする
+  const ok = () => {
+    const x = input.value;
+    if (!x) { input.focus(); return; }
+    put(kind === 'date' ? x : kind === 'time' ? (x + ':00').slice(0, 8) : (x.replace('T', ' ') + ':00').slice(0, 19));
+  };
+  popover(anchor, el('form.ask', { on: { submit: (e) => { e.preventDefault(); ok(); } } },
+    el('div.ask-title', col.label ?? col.name), input,
+    el('div.ask-actions', col.notnull ? null : el('button.btn', { type: 'button', on: { click: () => put(null) } }, tr('NULL にする')),
+      el('button.btn', { type: 'button', on: { click: () => closePopover() } }, tr('キャンセル')),
+      el('button.btn.primary', { type: 'submit' }, 'OK'))), { onClose: back });
+}
+
+/** JSON の列の編集の窓：整形して見せ、JSON として読めなければ誤りを出す。OK で詰めた形（json()）にして入れる */
+async function jsonEditor(col, cur, put, back) {
+  const pretty = cur ? (await db.query('SELECT json_pretty(?)', [cur]).catch(() => null))?.rows[0][0] ?? cur : '';
+  const area = el('textarea.input.json-edit', { spellcheck: false, value: pretty });
+  const err = el('div.field-error');
+  const check = () => {
+    try { JSON.parse(area.value); err.textContent = ''; return true; } catch (e) { err.textContent = tr('JSON の誤り：{0}', [e.message]); return false; }
+  };
+  const ok = async () => {
+    if (!check()) { area.focus(); return; }
+    const v = (await db.query('SELECT json(?)', [area.value])).rows[0][0];
+    m.close();
+    put(v);
+  };
+  area.addEventListener('input', check);
+  area.addEventListener('keydown', (e) => { if (e.key === 'Enter' && modKey(e)) { e.preventDefault(); ok(); } });
+  const m = modal([
+    el('h2', col.label ?? col.name), area, err,
+    el('div.modal-actions',
+      col.notnull ? null : el('button.btn', { on: { click: () => { m.close(); put(null); } } }, tr('NULL にする')),
+      el('button.btn', { on: { click: () => m.close() } }, tr('キャンセル')),
+      el('button.btn.primary', { title: `${MOD}Enter`, on: { click: ok } }, 'OK')),
+  ], { onClose: back });
+  if (pretty) check();
+  area.focus();
 }
 
 /**
@@ -5242,6 +5353,73 @@ function viewKeySection(key) {
     setting.mode === 'set' ? colPicker() : null)];
 }
 
+// ---------- 入力の補助の設定（アプリの設定。DB には保存しない） ----------
+
+/** 列 name の入力の補助の設定を value（undefined は自動）にして、シートを開き直す（元に戻す・やり直すもできる） */
+async function setInput(key, name, value) {
+  const next = { ...project.readInputs(state.dbName, key) };
+  if (value === undefined) delete next[name]; else next[name] = value;
+  await storeInputs(key, next, tr('「{0}」の入力の補助の変更', [name]));
+}
+
+/** シート key の入力の補助の設定をまるごと next にして、開き直す（元に戻せる）。表の設計パネルの下書きも合わせる */
+async function storeInputs(key, next, label) {
+  const before = project.readInputs(state.dbName, key);
+  if (JSON.stringify(before) === JSON.stringify(next)) return;
+  const apply = async (v) => {
+    project.writeInputs(state.dbName, key, v);
+    if (state.key !== key) return;
+    await showSheet(key, { keepView: true });
+    if (key[0] === 't' && state.panel?.model.name === key.slice(2)) state.panel.syncInputs(v);
+    state.panel?.render();
+  };
+  undo.push({ label, sheet: key, undoFn: () => apply(before), redoFn: () => apply(next) });
+  await apply(next);
+}
+
+/**
+ * 入力の補助の選び方 [{ value, label, disabled }]。ビューの列は、元の表の列に設定があれば「自動」をそれにする
+ * （ビューの設定がなければ元の表の設定、それもなければ元の表の CHECK から）
+ */
+function inputChoices(key, col) {
+  const opts = inputOptions(col.inputDef);
+  const o = key[0] === 'v' ? col.originInput : null;
+  const inherited = o && project.readInputs(state.dbName, 't:' + o.table)[o.def.name];
+  if (inherited) opts[0] = { value: undefined, label: tr('自動（元の表の設定：{0}）', [inherited === 'none' ? tr('使わない') : kindName(inherited)]) };
+  return opts;
+}
+
+/** ビューの設計パネルの、列の入力の補助を選ぶ欄。選ぶとすぐ効く */
+function inputSelect(key, col) {
+  const cur = project.readInputs(state.dbName, key)[col.name];
+  return el('select.input', { on: { change: (e) => setInput(key, col.name, e.target.value || undefined) } },
+    inputChoices(key, col).map((o) => el('option', { value: o.value ?? '', selected: o.value === cur, disabled: !!o.disabled }, o.label)));
+}
+
+/** 見出しのメニューの「入力の補助」：その場で選べる近道（表と書き込めるビューの列） */
+function inputItem(col, anchor) {
+  const key = state.key;
+  if (!col.inputDef || !(key[0] === 't' || (key[0] === 'v' && state.source.editable))) return null;
+  const cur = project.readInputs(state.dbName, key)[col.name];
+  const choices = inputChoices(key, col);
+  return {
+    label: tr('入力の補助…'), icon: '✎', desc: choices.find((o) => o.value === cur)?.label,
+    action: () => menu(anchor, [
+      { header: tr('「{0}」の入力の補助', [col.name]) },
+      ...choices.map((o) => ({ label: o.label, icon: o.value === cur ? '✓' : '', disabled: o.disabled, action: () => setInput(key, col.name, o.value) })),
+    ]),
+  };
+}
+
+/** ビューの設計パネルの「入力の補助」の節 */
+function viewInputsSection(key) {
+  const rows = state.source.columns.filter((c) => !c.agg).map((c) => el('div.vin-row',
+    el('div', el('span.mono.sm', c.name), ' ',
+      el('span.muted.mono.sm', c.originInput ? `← ${c.originInput.table}.${c.originInput.def.name}` : '')),
+    inputSelect(key, c)));
+  return [el('p.muted.sm', tr('アプリの設定です。DB には保存せず、プロジェクトのファイルと URL に入ります。選ぶとすぐ効きます。')), el('div.vin-rows', rows)];
+}
+
 /** 元の列の制約と既定値を使うかを変えて、シートを開き直す（元に戻す・やり直すもできる） */
 async function setViewColumns(key, next) {
   const before = project.readViewColumns(state.dbName, key);
@@ -5390,7 +5568,8 @@ function sheetDesign(kind) {
       el('button.icon-btn', { title: tr('閉じる'), on: { click: () => togglePanel(false) } }, '×')),
     el('div.dp-body',
       state.sheetSql ? sec(isView ? tr('ビューの定義') : tr('クエリ'), state.sheetSql) : null,
-      isView ? sec(tr('書き込み'), ...viewWriteSection(state.key)) : null),
+      isView ? sec(tr('書き込み'), ...viewWriteSection(state.key)) : null,
+      isView && state.source?.editable ? sec(tr('入力の補助'), ...viewInputsSection(state.key)) : null),
   ];
 }
 
@@ -5421,6 +5600,10 @@ function updatePanel(focusCol) {
   }
   state.panel = new DesignPanel(panel, state.model, {
     tables: tableNames(),
+    // 列の入力の補助（アプリの設定）：下書きに持ち、適用でほかの項目と一緒に保存する。シートにある列だけ
+    readInputs: (name) => project.readInputs(state.dbName, 't:' + name),
+    inputChoices: (name) => { const c = state.source?.columns.find((x) => !x.agg && x.name === name); return c?.inputDef ? inputChoices(state.key, c) : null; },
+    saveInputs: (name, x) => storeInputs('t:' + name, x, tr('「{0}」の入力の補助の変更', [name])),
     focusCol,
     tab: prev?.tab,
     onClose: () => togglePanel(false),
@@ -5444,6 +5627,7 @@ function updatePanel(focusCol) {
       if (key !== state.key) {
         const v = state.views.get(state.key); if (v) state.views.set(key, v);
         renameInOrder(state.key, key);
+        project.writeInputs(state.dbName, state.key, null); // 入力の補助はパネルが新しい名前で保存済み
       }
       await refreshObjects();
       const v = viewOf(key);
