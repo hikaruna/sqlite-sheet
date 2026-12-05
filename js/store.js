@@ -5,7 +5,7 @@
 //   hidden:<DB>      タブから隠したシート
 //   w:<DB>/<シート>  列の幅（h: は行の高さ、label: はラベル列、view: は並べ替え・絞り込み・見せ方、group: はグループ、viewkey: はビューのキー、viewcols: はビューの列を元の表の列に合わせるか、inputs: は列ごとの入力の補助、wrapc: などはセルの書式。まとめて perSheet）
 //   meta:<DB>        {created, viewed, updated}：作成・最後に開いた・最後に書き込んだ時刻（ミリ秒）
-//   untrusted:<DB>   外から来たシートの設定を、まだ許可していない（'1'）
+//   untrusted:<DB>   外から来た DB を、まだ信用していない（'1'）。信用したら '0'（同じファイルを開き直したときに聞き直さない）
 // DB の名前変更・複製・削除・作り直しに合わせて、ここでまとめて付け替える・消す。
 import { t as tr } from './i18n.js';
 import { toast } from './ui.js';
@@ -84,15 +84,21 @@ export function setQueries(db, list) {
 }
 
 /**
- * 外から来たシートの設定（クエリ・URL の画像表示）を、まだ許可していないか。
- * 許可するまで外の画像を読まず、端末のほかの DB も参照しない（値を URL に埋め込んで外へ送れてしまうため）。読めなければ許可していない側に倒す
+ * 外から来た DB（URL・手元のファイル）を、まだ信用していないか。自分で作った DB とサンプルは信用している。
+ * 信用するまで、外の画像を読まず（値を URL に埋め込んで外へ送れてしまうため）、端末のほかの DB も参照せず、
+ * 凝った形式の画像（細工したファイルでブラウザの穴を突かれうる）も描かない。読めなければ信用していない側に倒す
  */
 export function isUntrusted(db) {
   try { return localStorage.getItem('untrusted:' + db) === '1'; } catch { return true; }
 }
 
+/** 前に信用したか（手元のファイルを開き直したとき、聞き直さない） */
+export function wasTrusted(db) {
+  try { return localStorage.getItem('untrusted:' + db) === '0'; } catch { return false; }
+}
+
 export function setUntrusted(db, on) {
-  try { if (on) localStorage.setItem('untrusted:' + db, '1'); else localStorage.removeItem('untrusted:' + db); } catch { /* 無視 */ }
+  try { localStorage.setItem('untrusted:' + db, on ? '1' : '0'); } catch { /* 無視 */ }
 }
 
 /** {created, viewed, updated}（無いものは undefined） */

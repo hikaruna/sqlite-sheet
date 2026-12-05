@@ -833,8 +833,6 @@ label.agg-title { margin-bottom: 6px; }
 .blob-view-body.actual .blob-view-img { max-width: none; max-height: none; cursor: zoom-out; }
 .blob-view-media { display: block; margin: auto; width: 100%; max-height: calc(100dvh - 180px); }
 audio.blob-view-media { margin: 24px auto; width: calc(100% - 24px); }
-.blob-view-body.pdf { align-items: stretch; }
-.blob-view-pdf { width: 100%; height: calc(100dvh - 210px); border: 0; background: #fff; }
 .blob-view-text, .blob-view-hex { align-self: stretch; margin: 0; padding: 12px; font: 12px/1.5 var(--mono); }
 .blob-view-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .blob-view-hex { white-space: pre; }

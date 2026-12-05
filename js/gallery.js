@@ -3,7 +3,7 @@
 // 見えている分のカードだけを描く。上のバー（スマホでは右下の丸いボタン）から行を足す
 import { t as tr } from './i18n.js';
 import { el, fmtBytes, icon } from './ui.js';
-import { sniff } from './blob.js';
+import { sniff, previewable, imageUrl } from './blob.js';
 import { NULL_LABEL, cellText } from './grid.js';
 
 const THUMB = 64;    // サムネイルの一辺
@@ -189,11 +189,10 @@ export class GalleryView {
   thumb(row, r, c, used) {
     const g = this.grid, v = row.values[c];
     if (v instanceof Uint8Array) {
-      const k = sniff(v);
-      if (!k.image || !v.length) return el('span.muted', v.length ? `${k.label} ${fmtBytes(v.length)}` : '');
+      if (!previewable(v, g.trusted())) return el('span.muted', v.length ? `${sniff(v).label} ${fmtBytes(v.length)}` : '');
       used.add(v);
       let url = this.urls.get(v);
-      if (!url) { url = URL.createObjectURL(new Blob([v], { type: k.mime })); this.urls.set(v, url); }
+      if (!url) { url = imageUrl(v); this.urls.set(v, url); }
       return el('img', { src: url, alt: '', loading: 'lazy' });
     }
     // 「画像で表示」にしている URL（外の URL は許可されているときだけ。判断は Grid に任せる）

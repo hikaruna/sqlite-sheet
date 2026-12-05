@@ -6,7 +6,7 @@ import { listObjects, readTable, createTableSql, migrationSql, constantDefault, 
 import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, cellText } from './grid.js';
 import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
-import { sniff, asText, hexDump } from './blob.js';
+import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
 import { parseTsv } from './clipboard.js';
 import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
@@ -59,8 +59,29 @@ async function boot() {
   }
   // ブラウザの DB（OPFS）は、一覧かブラウザの DB を開くときに初めて取る（メモリで開くだけのタブは取らない）
   restoreUrl();
+  if (crashedBefore() && location.pathname + location.search + location.hash !== BASE) {
+    history.replaceState(null, '', BASE);
+    toast(tr('前回、表示している途中でページが落ちたので、ホームから始めました'), 'info', 8000);
+  }
   addEventListener('popstate', route);
   await route();
+}
+
+/**
+ * 前回このタブが、画面を出している最中に落ちたか。開いた DB の中身で落ちたなら、同じ URL を開き直すとまた落ちるので、
+ * ホームから始めるのに使う。印は画面が見えている間だけ付ける（裏に回ったタブを OS が捨てて読み直すのは落ちたとみなさない）
+ */
+function crashedBefore() {
+  const KEY = 'showing';
+  try {
+    const crashed = sessionStorage.getItem(KEY) === '1';
+    const mark = () => { if (document.visibilityState === 'visible') sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); };
+    mark();
+    addEventListener('visibilitychange', mark);
+    addEventListener('pagehide', () => sessionStorage.removeItem(KEY)); // 読み直し・ほかのページへ移るとき
+    addEventListener('pageshow', mark); // 戻る・進むのキャッシュから戻ったとき
+    return crashed;
+  } catch { return false; }
 }
 
 let swept = false;
@@ -549,6 +570,7 @@ function buildChrome() {
     onDataChanged: async () => { undo.clear(); await state.grid?.reload(); },
     // データの変更を元に戻せる形で記録した（記録は消さない）
     onDataRecorded: async () => { await state.grid?.reload(); },
+    trusted: trustedDb,
   });
   undo.onChange(updateUndoButtons);
   // DB への書き込み（成功したもの）を最終更新として記録する。ローカルファイルは対象外
@@ -879,14 +901,14 @@ async function showDb(key, param) {
 }
 
 /**
- * 外から来たシートの設定を許可するまでの知らせ（Google スプレッドシートの「外部とデータを送受信しようとしています」と同じ）。
+ * 外から来た DB を信用するまでの知らせ（Google スプレッドシートの「外部とデータを送受信しようとしています」と同じ）。
  * 許可は DB ごとに覚え、ブラウザに保存・名前の変更・複製をしても、許可するまで引き継ぐ
  */
 function renderTrustBar() {
   const bar = $('trust-bar'), name = state.dbName;
   bar.hidden = !name || !store.isUntrusted(name);
   bar.replaceChildren(...(bar.hidden ? [] : [
-    el('span', tr('このシートの設定は外から読み込んだものです。値が外部に送られないよう、外部の画像の表示と、ほかのデータベースの参照を止めています')),
+    el('span', tr('この DB は外から読み込んだものです。値が外部に送られたり、細工したファイルで攻撃されたりしないよう、外部の画像の表示・ほかのデータベースの参照・一部の形式（SVG・WebP・AVIF など）の画像の表示を止めています')),
     el('button.btn.sm.primary', { on: { click: () => allowExternal(name) } }, tr('アクセスを許可')),
   ]));
 }
@@ -1533,7 +1555,8 @@ async function openLoaded(bytes, { url = null, embed = null, key, name, link = n
   if (!keepSettings || sheets.length) await project.applySheets(state.dbName, sheets, async (t) => {
     try { return (await readTable(t)).pk; } catch { return null; }
   });
-  if (project.needsTrust(sheets)) store.setUntrusted(state.dbName, true);
+  // 外から来た DB は信用しない（手元のファイルは、前に信用した同じ名前のものなら聞き直さない）
+  if (!store.wasTrusted(state.dbName)) store.setUntrusted(state.dbName, true);
   setDirty(false);
   await showDb(null, link?.sheet ?? null);
 }
@@ -2865,7 +2888,7 @@ async function tableSourceFor(table, view) {
 async function hiddenGrid(page, source, onSelect, labelColumn) {
   page.source = source;
   page.gridHost = el('div.ref-grid', { hidden: true });
-  page.grid = new Grid(page.gridHost, source, { onSelect, onError: (e) => toast(friendlyError(e.message), 'error'), onUndo: doUndo, onRedo: doRedo });
+  page.grid = new Grid(page.gridHost, source, { onSelect, onError: (e) => toast(friendlyError(e.message), 'error'), onUndo: doUndo, onRedo: doRedo, trusted: trustedDb });
   await page.grid.reload({ keepSelection: false });
   page.labelColumn = labelColumn;
   return page;
@@ -4053,10 +4076,13 @@ function filterPopover(anchor, colName, index) {
 }
 
 // ---------- グリッドのフック ----------
+/** 開いている DB を信用しているか（Grid の trusted フック。外の画像・ほかの DB の参照・凝った形式の画像を許す） */
+function trustedDb() { return !store.isUntrusted(state.dbName); }
+
 function gridHooks(kind) {
   const isTable = kind === 't';
   return {
-    externalImages: () => !store.isUntrusted(state.dbName),
+    trusted: trustedDb,
     onSelect: (s) => {
       // 「選んでいる」状態（スマホでは下をツールバーにする）は表のときだけ。カードの一覧ではシートのタブのまま
       document.body.classList.toggle('has-sel', !!s && !state.gallery);
@@ -5258,9 +5284,13 @@ function viewBlob(r, c, ctx = sheetCtx()) {
   const kind = k.mime.split('/')[0];
   if (!v.length) {
     body.append(el('p.muted', tr('空の BLOB です（0 バイト）')));
+  } else if (k.image && !previewable(v, true)) {
+    // 寸法を読めない・大きすぎる画像は描かない（メモリを食いつぶされないように）
+    showHex();
+    meta.textContent += tr('（寸法が大きすぎるか読めないので、画像としては表示しません）');
   } else if (k.image) {
-    // SVG も <img> で見せる（<img> の中ではスクリプトも外部の読み込みも動かない）
-    const img = el('img.blob-view-img', { src: objectUrl(), alt: '', title: tr('クリックで原寸 ↔ 画面に収める') });
+    // SVG も <img> で見せる（<img> の中ではスクリプトも外部の読み込みも動かない。URL は imageUrl() で data: にする）
+    const img = el('img.blob-view-img', { src: url = imageUrl(v), alt: '', title: tr('クリックで原寸 ↔ 画面に収める') });
     img.addEventListener('load', () => meta.textContent = `${k.label} · ${img.naturalWidth}×${img.naturalHeight} · ${fmtBytes(v.length)}`, { once: true });
     body.append(img);
     img.addEventListener('click', () => body.classList.toggle('actual'));
@@ -5270,10 +5300,8 @@ function viewBlob(r, c, ctx = sheetCtx()) {
     media.addEventListener('error', () => { showHex(); meta.textContent += tr('（このブラウザでは再生できません）'); }, { once: true });
     body.append(media);
   } else if (k.mime === 'application/pdf') {
-    // Chrome の PDF ビューアは sandbox 付きの iframe では動かないので付けない（中身は PDF で、ページのスクリプトには触れない）
-    body.classList.add('pdf');
-    body.append(el('iframe.blob-view-pdf', { src: objectUrl(), title: 'PDF' }),
-      el('p.muted', tr('表示されないときは「ダウンロード」で保存して開いてください')));
+    // PDF は画面の中で開かない。ビューアは大きく複雑で、細工した PDF でスクリプトが動いた例もある（Firefox の pdf.js、CVE-2024-4367）
+    body.append(el('p.muted', tr('PDF はこの画面では開きません。「ダウンロード」で保存して開いてください')));
   } else if (k.text) {
     const text = asText(v) ?? '';
     const max = 16384;
