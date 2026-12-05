@@ -7,9 +7,10 @@ import { Grid } from './grid.js';
 import { friendlyError } from './sources.js';
 
 export class SqlConsole {
-  constructor(host, { onSchemaMaybeChanged, onDataChanged, onDataRecorded }) {
+  /** trusted(): 開いている DB を信用しているか（結果の表で、凝った形式の画像を描くか） */
+  constructor(host, { onSchemaMaybeChanged, onDataChanged, onDataRecorded, trusted }) {
     this.host = host;
-    this.cb = { onSchemaMaybeChanged, onDataChanged, onDataRecorded };
+    this.cb = { onSchemaMaybeChanged, onDataChanged, onDataRecorded, trusted };
     this.history = loadHistory();
     this.hIdx = -1;
     this.log = [];
@@ -182,7 +183,7 @@ export class SqlConsole {
       widthKey: 'console',
       count: async () => rows.length,
       fetch: async (o, l) => rows.slice(o, o + l).map((values) => ({ values })),
-    }, { onInfo: (m) => toast(m), onError: (e) => toast(e.message, 'error') });
+    }, { onInfo: (m) => toast(m), onError: (e) => toast(e.message, 'error'), trusted: this.cb.trusted });
     g.reload();
   }
 

@@ -570,6 +570,7 @@ function buildChrome() {
     onDataChanged: async () => { undo.clear(); await state.grid?.reload(); },
     // データの変更を元に戻せる形で記録した（記録は消さない）
     onDataRecorded: async () => { await state.grid?.reload(); },
+    trusted: trustedDb,
   });
   undo.onChange(updateUndoButtons);
   // DB への書き込み（成功したもの）を最終更新として記録する。ローカルファイルは対象外
@@ -2887,7 +2888,7 @@ async function tableSourceFor(table, view) {
 async function hiddenGrid(page, source, onSelect, labelColumn) {
   page.source = source;
   page.gridHost = el('div.ref-grid', { hidden: true });
-  page.grid = new Grid(page.gridHost, source, { onSelect, onError: (e) => toast(friendlyError(e.message), 'error'), onUndo: doUndo, onRedo: doRedo });
+  page.grid = new Grid(page.gridHost, source, { onSelect, onError: (e) => toast(friendlyError(e.message), 'error'), onUndo: doUndo, onRedo: doRedo, trusted: trustedDb });
   await page.grid.reload({ keepSelection: false });
   page.labelColumn = labelColumn;
   return page;
@@ -4075,10 +4076,13 @@ function filterPopover(anchor, colName, index) {
 }
 
 // ---------- グリッドのフック ----------
+/** 開いている DB を信用しているか（Grid の trusted フック。外の画像・ほかの DB の参照・凝った形式の画像を許す） */
+function trustedDb() { return !store.isUntrusted(state.dbName); }
+
 function gridHooks(kind) {
   const isTable = kind === 't';
   return {
-    trusted: () => !store.isUntrusted(state.dbName),
+    trusted: trustedDb,
     onSelect: (s) => {
       // 「選んでいる」状態（スマホでは下をツールバーにする）は表のときだけ。カードの一覧ではシートのタブのまま
       document.body.classList.toggle('has-sel', !!s && !state.gallery);
