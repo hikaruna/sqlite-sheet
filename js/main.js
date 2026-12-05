@@ -3,7 +3,7 @@ import { t as tr, lang, LANGS, setLang, locale } from './i18n.js';
 import { db, q } from './db-client.js';
 import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, narrow, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
-import { Grid, CELL_FORMATS, NULL_LABEL, summaryKinds, cellText } from './grid.js';
+import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, cellText } from './grid.js';
 import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
@@ -2529,10 +2529,12 @@ async function renameSchema({ fromTable, toTable, cols }) {
       localStorage.removeItem(wk(fromTable));
       localStorage.setItem(wk(toTable), JSON.stringify(widths));
     }
-    // 見出しの高さと、見出しを折り返す列も新しい名前へ
-    const hk = (t) => `hh:${state.dbName}/${t}`, hwk = (t) => `hw:${state.dbName}/${t}`;
-    const hh = localStorage.getItem(hk(fromTable));
-    if (hh != null) { localStorage.removeItem(hk(fromTable)); localStorage.setItem(hk(toTable), hh); }
+    // 見出しと集計行の高さ、見出しを折り返す列も新しい名前へ
+    for (const { store } of Object.values(BANDS)) {
+      const k = (t) => `${store}${state.dbName}/${t}`, h = localStorage.getItem(k(fromTable));
+      if (h != null) { localStorage.removeItem(k(fromTable)); localStorage.setItem(k(toTable), h); }
+    }
+    const hwk = (t) => `hw:${state.dbName}/${t}`;
     const hw = JSON.parse(localStorage.getItem(hwk(fromTable)) || 'null');
     if (hw) {
       localStorage.removeItem(hwk(fromTable));
@@ -4030,14 +4032,16 @@ function gridHooks(kind) {
       const sheet = state.key;
       undo.push({ label: tr('「{0}」の列幅の変更', [sheet.slice(2)]), sheet, col: changes[0].name, undoFn: () => apply((x) => x.before), redoFn: () => apply((x) => x.after) });
     },
-    // 見出しの高さも元に戻せる。before / after: 高さ（null は既定）
-    onHeadHeight: (key, before, after) => {
+    // 見出しと集計行の高さも元に戻せる。band: 'head' | 'sum'、before / after: 高さ（null は既定）
+    onBandHeight: (band, key, before, after) => {
+      const { store } = BANDS[band];
       const apply = (h) => {
-        if (state.grid?.source.widthKey === key) { state.grid.setHeadHeight(h); return; }
-        try { if (h == null) localStorage.removeItem('hh:' + key); else localStorage.setItem('hh:' + key, String(h)); } catch { /* 無視 */ }
+        if (state.grid?.source.widthKey === key) { state.grid.setBandHeight(band, h); return; }
+        try { if (h == null) localStorage.removeItem(store + key); else localStorage.setItem(store + key, String(h)); } catch { /* 無視 */ }
       };
       const sheet = state.key;
-      undo.push({ label: tr('「{0}」の見出しの高さの変更', [sheet.slice(2)]), sheet, undoFn: () => apply(before), redoFn: () => apply(after) });
+      const label = band === 'head' ? tr('「{0}」の見出しの高さの変更', [sheet.slice(2)]) : tr('「{0}」の集計行の高さの変更', [sheet.slice(2)]);
+      undo.push({ label, sheet, undoFn: () => apply(before), redoFn: () => apply(after) });
     },
     // 見出しの折り返しも元に戻せる。before / after: 折り返す列の名前の配列
     onHeadWrap: (key, before, after) => {

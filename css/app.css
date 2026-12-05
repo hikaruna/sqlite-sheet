@@ -324,7 +324,7 @@ body.at-home .viewbar { display: none; }
 .gh-more:empty { display: none; }
 .gh-more > * { flex: none; margin-left: 4px; }
 .gh-cell:hover { background: var(--surface-3); }
-/* 集計行：見出しのすぐ下に固定する（top は見出しの高さに合わせて grid.js が上書きする）。見た目は行の集計の列（.gc.frozen）に合わせる。高さは grid.js の SH と同じ */
+/* 集計行：見出しのすぐ下に固定する（top は見出しの高さに合わせて grid.js が上書きする）。見た目は行の集計の列（.gc.frozen）に合わせる。高さは grid.js が決める（既定は SH） */
 .grid-sum {
   position: sticky; top: 34px; z-index: 4; isolation: isolate; display: flex; height: 30px;
   background: var(--surface-2); border-bottom: 1px solid var(--line-strong); color: var(--text-2);
@@ -335,6 +335,8 @@ body.at-home .viewbar { display: none; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .gs-cell.num { text-align: right; }
+/* 既定より高くした集計行：中身を折り返し、上から並べる */
+.grid-sum.tall .gs-cell { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; padding-top: 5px; padding-bottom: 4px; }
 .gs-cell.frozen { position: sticky; z-index: 2; background: var(--surface-2); border-right: 1px solid var(--line-strong); }
 .gh-name { text-overflow: ellipsis; white-space: nowrap; }
 /* 見出しの折り返し（列ごとの書式）：上下中央に置き、見出しの高さに入りきらない分は切る */

@@ -267,6 +267,8 @@ export default {
   "「{0}」のテキストの折り返し": "Text wrapping in \"{0}\"",
   "「{0}」の行の高さの変更": "Row height change in \"{0}\"",
   "「{0}」の見出しの高さの変更": "Header height change in \"{0}\"",
+  "「{0}」の集計行の高さの変更": "Summary row height change in \"{0}\"",
+  "ドラッグで集計行の高さを変更・ダブルクリックで中身に合わせる": "Drag to change the summary row height, double-click to fit the contents",
   "「{0}」の見出しの折り返し": "Header wrapping in \"{0}\"",
   "見出しを折り返す": "Wrap header",
   "ドラッグで見出しの高さを変更・ダブルクリックで中身に合わせる": "Drag to change the header height, double-click to fit the contents",

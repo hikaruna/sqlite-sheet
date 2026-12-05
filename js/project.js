@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, summary?, group?, viewKey?, sheetHidden? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, summary?, group?, viewKey?, sheetHidden? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
@@ -112,7 +112,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'sheetHidden']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'summary', 'group', 'viewKey', 'sheetHidden']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -157,6 +157,7 @@ export function cleanSheets(list) {
       const hw = s.headWrap.filter((n) => typeof n === 'string');
       if (hw.length) x.headWrap = hw;
     }
+    if (isPx(s.summaryHeight)) x.summaryHeight = s.summaryHeight;
     if (s.format && typeof s.format === 'object' && !Array.isArray(s.format)) {
       const f = {};
       for (const [k, cells] of Object.entries(s.format)) {
@@ -470,6 +471,8 @@ export function collectSheets(dbKey, keys, queries) {
     if (h.length) s.heights = h;
     const hh = Number(localStorage.getItem('hh:' + sk));
     if (Number.isFinite(hh) && hh > 0) s.headHeight = hh;
+    const sh = Number(localStorage.getItem('sh:' + sk));
+    if (Number.isFinite(sh) && sh > 0) s.summaryHeight = sh;
     const hw = readJson('hw:' + sk, []);
     if (Array.isArray(hw) && hw.length) s.headWrap = hw;
     const f = {};
@@ -515,6 +518,7 @@ export async function applySheets(dbKey, sheets, pkOf) {
     if (s.viewKey) writeViewKey(dbKey, key, s.viewKey);
     // 見出しの高さと折り返し（折り返しは列名だけ。無い列は使わないだけ）
     if (s.headHeight) try { localStorage.setItem('hh:' + sk, String(Math.round(s.headHeight))); } catch { /* 無視 */ }
+    if (s.summaryHeight) try { localStorage.setItem('sh:' + sk, String(Math.round(s.summaryHeight))); } catch { /* 無視 */ }
     if (s.headWrap) writeJson('hw:' + sk, s.headWrap);
     if (!s.widths && !s.heights && !s.format) continue;
     const pk = s.type === 'table' ? await pkOf(s.name) : null;

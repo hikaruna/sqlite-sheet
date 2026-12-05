@@ -11,14 +11,19 @@ export const TOUCH = matchMedia('(hover: none) and (pointer: coarse)').matches;
 const RH = TOUCH ? 34 : 28; // 行の高さ
 const LONG_PRESS = 500;
 const HH = 34;          // 見出しの既定の高さ（変えた高さは localStorage の 'hh:' に持つ）
-const MAX_HH = 300;     // 見出しの高さの上限
-const SH = 30;          // 集計行の高さ
+const MAX_HH = 300;     // 見出しと集計行の高さの上限
+const SH = 30;          // 集計行の既定の高さ（変えた高さは localStorage の 'sh:' に持つ）
 const RHW = 56;         // 行番号の幅
 const AGG_W = 80;       // 行の集計の列の既定の幅（変えた幅はグループの設定の aggWidth に持つ）
 const PAGE = 200;
 const DEFAULT_W = 150;
 const MIN_W = 20;        // 列幅の最小（1文字のデータに合わせても使えるように）
 const MIN_H = 18;        // 行の高さの最小
+/** 高さを1つだけ持つ横の帯：見出しの行と集計行。prop は Grid の持ち場、store は localStorage の接頭辞、def は既定の高さ、fit は中身に合わせるメソッド */
+export const BANDS = {
+  head: { prop: 'headHeight', store: 'hh:', def: HH, fit: 'autoFitHead' },
+  sum: { prop: 'sumHeight', store: 'sh:', def: SH, fit: 'autoFitSum' },
+};
 const MAX_WRAP_H = 600;  // 折り返した文字に合わせて伸ばす高さの上限
 const MAX_TEXT = 5000;   // セルに表示する文字数の上限（表示を軽くするため）
 const MAX_RESIZE_ROWS = 5000; // まとめて高さを変えられる行数の上限
@@ -82,7 +87,8 @@ export class Grid {
     this.editing = null;   // { mode: 'enter'|'edit', r, c, start（開いたときのフォームの文字列） }
     this.draft = null;     // 新しい行の下書き { values: [列ごとの文字列|null|undefined(未入力)], errors: {c: msg} }
     this.widths = this.loadWidths();
-    this.headHeight = this.loadHeadHeight(); // 見出しの高さ（変えていなければ null で既定の HH）
+    this.headHeight = this.loadBandHeight('head'); // 見出しの高さ（変えていなければ null で既定の HH）
+    this.sumHeight = this.loadBandHeight('sum');   // 集計行の高さ（変えていなければ null で既定の SH）
     this.headWrap = this.loadHeadWrap();     // 見出しを折り返す列の名前の Set
     this.heights = this.loadHeights(); // 保存してある行の高さ {行の見分け方(JSON): 高さ}
     this.manualHeights = new Map(); // 自分で決めた高さ {何行目: 高さ}
@@ -132,9 +138,11 @@ export class Grid {
     });
   }
   /** 見出し（と集計行）の高さ */
-  get headH() { return this.hh + (this.sumEl ? SH : 0); }
+  get headH() { return this.hh + (this.sumEl ? this.sh : 0); }
   /** 見出しの行だけの高さ */
   get hh() { return this.headHeight ?? HH; }
+  /** 集計行の高さ */
+  get sh() { return this.sumHeight ?? SH; }
 
   openDraft() {
     if (this.draft) return;
@@ -928,27 +936,8 @@ export class Grid {
 
   // ---------- 見出しの高さと折り返し ----------
   // 見出しは1行なので、高さは表（ビュー）ごとに1つ。折り返しは列ごと（列名で覚える）
-  loadHeadHeight() {
-    const h = Number(localStorage.getItem('hh:' + this.source.widthKey));
-    return Number.isFinite(h) && h > 0 ? h : null;
-  }
   loadHeadWrap() {
     try { return new Set(JSON.parse(localStorage.getItem('hw:' + this.source.widthKey) || '[]')); } catch { return new Set(); }
-  }
-  /** 見出しの高さを h にする（null で既定に戻す）。元に戻す・やり直すからも呼ぶ */
-  setHeadHeight(h) {
-    this.headHeight = h == null || h === HH ? null : h;
-    try {
-      if (this.headHeight == null) localStorage.removeItem('hh:' + this.source.widthKey);
-      else localStorage.setItem('hh:' + this.source.widthKey, String(this.headHeight));
-    } catch { /* 無視 */ }
-    this.renderHeader(); this.render(); this.placeSink();
-  }
-  /** 見出しの高さを変えて知らせる（元に戻すに積むため） */
-  commitHeadHeight(h) {
-    const before = this.headHeight;
-    this.setHeadHeight(h == null ? null : Math.min(MAX_HH, Math.max(MIN_H, Math.round(h))));
-    if (before !== this.headHeight) this.hooks.onHeadHeight?.(this.source.widthKey, before, this.headHeight);
   }
   /** 見出しを折り返す列を names にする。元に戻す・やり直すからも呼ぶ */
   setHeadWrap(names) {
@@ -973,28 +962,59 @@ export class Grid {
   autoFitHead() {
     const names = [...this.header.querySelectorAll('.gh-name')];
     const need = Math.max(HH, ...names.map((x) => Math.ceil(x.scrollHeight) + 8));
-    this.commitHeadHeight(Math.min(MAX_HH, need));
+    this.commitBandHeight('head', Math.min(MAX_HH, need));
   }
-  /** 見出しの下の境目のドラッグで高さを変える */
-  startHeadResize(e) {
+  /** 集計行の高さを、中身が全部見える高さに合わせる（境目のダブルクリック）。既定より低くはしない */
+  autoFitSum() {
+    // 高さを決めずに折り返して並べ、その高さを測る
+    const s = this.sumEl;
+    s.classList.add('tall'); s.style.height = 'auto';
+    const need = Math.max(SH, Math.ceil(s.getBoundingClientRect().height / this.z));
+    s.style.height = this.sh + 'px'; s.classList.toggle('tall', this.sh > SH);
+    this.commitBandHeight('sum', Math.min(MAX_HH, need));
+  }
+
+  // ---------- 見出しと集計行の高さ（どちらも表（ビュー）ごとに1つ） ----------
+  loadBandHeight(band) {
+    const h = Number(localStorage.getItem(BANDS[band].store + this.source.widthKey));
+    return Number.isFinite(h) && h > 0 ? h : null;
+  }
+  /** band（'head' | 'sum'）の高さを h にする（null で既定に戻す）。元に戻す・やり直すからも呼ぶ */
+  setBandHeight(band, h) {
+    const b = BANDS[band], v = h == null || h === b.def ? null : h;
+    this[b.prop] = v;
+    try {
+      if (v == null) localStorage.removeItem(b.store + this.source.widthKey);
+      else localStorage.setItem(b.store + this.source.widthKey, String(v));
+    } catch { /* 無視 */ }
+    this.renderHeader(); this.render(); this.placeSink();
+  }
+  /** band の高さを変えて知らせる（元に戻すに積むため） */
+  commitBandHeight(band, h) {
+    const prop = BANDS[band].prop, before = this[prop];
+    this.setBandHeight(band, h == null ? null : Math.min(MAX_HH, Math.max(MIN_H, Math.round(h))));
+    if (before !== this[prop]) this.hooks.onBandHeight?.(band, this.source.widthKey, before, this[prop]);
+  }
+  /** band の下の境目のドラッグで高さを変える。続けて2回押せば中身に合わせる */
+  startBandResize(e, band) {
     if (e.button !== 0) return;
     e.preventDefault(); e.stopPropagation();
-    const now = Date.now(), last = this.lastHeadDown;
-    this.lastHeadDown = now;
-    // ダブルクリックは押した間隔で判定する（1回目の後に見出しが描き直されると dblclick が届かないことがある）
-    if (last && now - last < 450) { this.lastHeadDown = null; this.autoFitHead(); return; }
-    const startY = e.clientY, start = this.headHeight, base = this.hh;
+    const b = BANDS[band], now = Date.now(), last = this.lastBandDown?.[band];
+    this.lastBandDown = { [band]: now };
+    // ダブルクリックは押した間隔で判定する（1回目の後に描き直されると dblclick が届かないことがある）
+    if (last && now - last < 450) { this.lastBandDown = null; this[b.fit](); return; }
+    const startY = e.clientY, start = this[b.prop], base = start ?? b.def;
     let h = base, moved = false;
     const onMove = (ev) => {
       moved = true;
       h = Math.min(MAX_HH, Math.max(MIN_H, Math.round(base + (ev.clientY - startY) / this.z)));
-      this.headHeight = h; this.renderHeader(); this.render();
+      this[b.prop] = h; this.renderHeader(); this.render();
     };
     const up = () => {
       removeEventListener('pointermove', onMove); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
-      this.headHeight = start;
+      this[b.prop] = start;
       if (!moved || h === base) { if (moved) { this.renderHeader(); this.render(); } return; }
-      this.commitHeadHeight(h);
+      this.commitBandHeight(band, h);
     };
     addEventListener('pointermove', onMove); addEventListener('pointerup', up); addEventListener('pointercancel', up);
   }
@@ -1010,7 +1030,7 @@ export class Grid {
     h.append(el('div.gh-corner', { style: { width: RHW + 'px' }, title: tr('すべて選択'), on: { mousedown: (e) => { e.preventDefault(); this.selectAll(); } } },
       // 見出しの下の境目（ドラッグで高さを変える・ダブルクリックで見出しの文字に合わせる）
       el('div.gh-hresize', { title: tr('ドラッグで見出しの高さを変更・ダブルクリックで中身に合わせる'), on: {
-        pointerdown: (e) => this.startHeadResize(e), mousedown: (e) => e.stopPropagation(), dblclick: (e) => { e.preventDefault(); e.stopPropagation(); },
+        pointerdown: (e) => this.startBandResize(e, 'head'), mousedown: (e) => e.stopPropagation(), dblclick: (e) => { e.preventDefault(); e.stopPropagation(); },
       } })));
     this.cols.forEach((col, c) => {
       if (this.isHidden(c)) return;
@@ -1098,7 +1118,14 @@ export class Grid {
     const s = this.sumEl;
     if (!s) return;
     s.style.width = this.totalW() + 'px';
-    s.replaceChildren(el('div.gs-corner', { style: { width: RHW + 'px' } }));
+    s.style.height = this.sh + 'px';
+    // 既定より高くしたら、入りきらない中身を折り返す
+    s.classList.toggle('tall', this.sh > SH);
+    // 左端の角の下の境目：ドラッグで高さを変える（見出しの角と同じ作り）
+    s.replaceChildren(el('div.gs-corner', { style: { width: RHW + 'px' } },
+      el('div.gh-hresize', { title: tr('ドラッグで集計行の高さを変更・ダブルクリックで中身に合わせる'), on: {
+        pointerdown: (e) => this.startBandResize(e, 'sum'), mousedown: (e) => e.stopPropagation(), dblclick: (e) => { e.preventDefault(); e.stopPropagation(); },
+      } })));
     const kinds = new Map(this.summarySpecs().map((x) => [x.col, x.kind]));
     this.cols.forEach((col, c) => {
       if (this.isHidden(c)) return;

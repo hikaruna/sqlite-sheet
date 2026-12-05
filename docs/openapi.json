@@ -145,6 +145,7 @@
           "heights": { "type": "array", "items": { "$ref": "#/components/schemas/RowHeight" }, "description": "行の高さ" },
           "headHeight": { "type": "number", "exclusiveMinimum": 0, "description": "列の見出しの行の高さ(px)。省けば既定の高さ", "example": 60 },
           "headWrap": { "type": "array", "items": { "type": "string" }, "description": "見出しを折り返す列の名前。見出しの高さに入りきらない分は切る。無い列は無視する", "example": ["説明"] },
+          "summaryHeight": { "type": "number", "exclusiveMinimum": 0, "description": "集計行の高さ(px)。省けば既定の高さ(30)。既定より高くすると、入りきらない中身を折り返す。集計行を出さないときは使わない", "example": 60 },
           "format": { "$ref": "#/components/schemas/CellFormats" },
           "labelColumn": { "type": "string", "description": "ラベル列。外部キーで参照されたときに、この行の名前として出す列。テーブルのときだけ効く。省けば自動（主キーでない最初の文字の列）。無い列なら自動に戻る", "example": "名前" },
           "sort": { "type": "array", "items": { "type": "string", "pattern": "^.+:(asc|desc)$" }, "description": "並べ替え。`列名:asc` か `列名:desc`。前ほど優先。無い列は開くときに無視する", "example": ["日付:desc"] },
