@@ -463,6 +463,7 @@ export default {
   "空の BLOB です（0 バイト）": "Empty BLOB (0 bytes)",
   "クリックで原寸 ↔ 画面に収める": "Click to toggle actual size ↔ fit to screen",
   "（このブラウザでは再生できません）": " (this browser can't play it)",
+  "（寸法が大きすぎるか読めないので、画像としては表示しません）": " (not shown as an image: its size is too large or unreadable)",
   "表示されないときは「ダウンロード」で保存して開いてください": "If nothing shows, save it with \"Download\" and open it",
   "⤒ 読み込む…": "⤒ Load…",
   "⤓ ダウンロード": "⤓ Download",

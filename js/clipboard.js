@@ -1,6 +1,6 @@
 // クリップボードの形式：TSV（text/plain）と HTML の表（text/html）
 // このアプリ同士では HTML の data 属性から型・NULL・BLOB まで元どおりに戻し、Excel・メモ帳などには TSV と表で渡す
-import { sniff } from './blob.js';
+import { sniff, toBase64, fromBase64 } from './blob.js';
 import { affinity } from './schema.js';
 import { convertInput } from './sources.js';
 
@@ -44,13 +44,6 @@ export function parseTsv(text) {
 // ---------- HTML の表 ----------
 
 const esc = (s) => s.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
-
-function toBase64(bytes) {
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
-}
-const fromBase64 = (s) => Uint8Array.from(atob(s), (ch) => ch.charCodeAt(0));
 
 /** セルの型の名前（数は整数かどうかで分ける。DB から返る値では 2.0 と 2 を見分けられない） */
 function typeOf(v) {

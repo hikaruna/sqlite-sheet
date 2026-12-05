@@ -1,7 +1,7 @@
 // スプレッドシート風グリッド：仮想スクロール、セル選択、編集、コピー＆ペースト
 import { t as tr } from './i18n.js';
 import { el, modKey, fmtBytes, icon } from './ui.js';
-import { sniff } from './blob.js';
+import { sniff, previewable, imageUrl, dataUrlPreviewable } from './blob.js';
 import { affinity } from './schema.js';
 import { convertInput, formText, form, defaultToForm, AGG_COL } from './sources.js';
 import { hasPicker, boolOf, inputModeOf, hintProblem } from './inputhint.js';
@@ -860,14 +860,18 @@ export class Grid {
    * どちらでもなければ null（BLOB と URL で同じ表示の仕組みを使う）
    */
   imageSrc(v, r, row, c) {
-    if (v instanceof Uint8Array) { const k = sniff(v); return k.image && v.length ? this.blobUrl(v, k.mime) : null; }
+    if (v instanceof Uint8Array) return previewable(v, this.trusted()) ? this.blobUrl(v) : null;
     const url = this.isFormat('image', r, row, c) ? imageUrlOf(v) : null;
-    // 外の URL は許可されたときだけ読む（値を URL に埋め込んで外へ送れてしまうため）。読まなければ文字で出す
-    return url && (/^data:/i.test(url) || this.hooks.externalImages?.() !== false) ? url : null;
+    if (!url) return null;
+    // data: の URL は BLOB と同じに中身を確かめる。外の URL は信用している DB だけ読む（値を URL に埋め込んで外へ送れてしまうため）。
+    // 読まなければ文字で出す
+    return (/^data:/i.test(url) ? dataUrlPreviewable(url, this.trusted()) : this.trusted()) ? url : null;
   }
+  /** 開いている DB を信用しているか（していなければ、外の画像・凝った形式の画像を描かない） */
+  trusted() { return this.hooks.trusted?.() !== false; }
   /** そのセルにプレビューを出すか（今は画像だけ：BLOB の画像と、画像で表示する URL） */
   hasPreview(v, r, row, c) {
-    if (v instanceof Uint8Array) return v.length > 0 && sniff(v).image;
+    if (v instanceof Uint8Array) return previewable(v, this.trusted());
     return imageUrlOf(v) != null && this.isFormat('image', r, row, c);
   }
   /** 選んでいるセルのうち、読み込み済みの行のもの（書式の対象）: [{r, row, c}] */
@@ -1548,11 +1552,11 @@ export class Grid {
     cell.replaceChildren(el('span.fk-val', cell.textContent), el('span.fk-label', String(label)));
   }
 
-  /** 画像の BLOB の Object URL。描画中に使ったものだけを残し、ほかは render() の終わりで解放する */
-  blobUrl(v, mime) {
+  /** 画像の BLOB の URL（imageUrl()）。描画中に使ったものだけを残し、ほかは render() の終わりで解放する */
+  blobUrl(v) {
     this.blobUrls ??= new Map();
     let url = this.blobUrls.get(v);
-    if (!url) { url = URL.createObjectURL(new Blob([v], { type: mime })); this.blobUrls.set(v, url); }
+    if (!url) { url = imageUrl(v); this.blobUrls.set(v, url); }
     this.blobUsed?.add(v);
     return url;
   }
