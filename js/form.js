@@ -6,7 +6,7 @@
 // 直した値はカードの中だけで持ち（edits）、「保存」でまとめて1回で書く。保存せずに離れるときは聞く
 import { t as tr } from './i18n.js';
 import { el, fmtBytes, modKey, isMac, icon, choiceDialog, menu } from './ui.js';
-import { sniff } from './blob.js';
+import { sniff, previewable, imageUrl } from './blob.js';
 import { formText, formOf } from './sources.js';
 import { hasPicker, boolOf, inputModeOf, hintProblem } from './inputhint.js';
 import { NULL_LABEL, cellText } from './grid.js';
@@ -410,8 +410,8 @@ export class FormView {
     if (!(v instanceof Uint8Array)) { btn.replaceChildren(el('span.muted', v == null ? NULL_LABEL : String(v))); return; }
     const k = sniff(v);
     const text = `${v.length ? k.label : 'BLOB'} ${fmtBytes(v.length)}`;
-    if (k.mime.startsWith('image/') && v.length) {
-      const url = URL.createObjectURL(new Blob([v], { type: k.mime }));
+    if (previewable(v, this.grid.trusted())) {
+      const url = imageUrl(v);
       this.urls.push(url);
       btn.replaceChildren(el('img', { src: url, alt: '' }), showInfo ? el('span.muted', text) : null);
     } else btn.replaceChildren(el('span', text));

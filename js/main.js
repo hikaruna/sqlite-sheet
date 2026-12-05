@@ -6,7 +6,7 @@ import { listObjects, readTable, createTableSql, migrationSql, constantDefault, 
 import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, cellText } from './grid.js';
 import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
-import { sniff, asText, hexDump } from './blob.js';
+import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
 import { parseTsv } from './clipboard.js';
 import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
@@ -4056,7 +4056,7 @@ function filterPopover(anchor, colName, index) {
 function gridHooks(kind) {
   const isTable = kind === 't';
   return {
-    externalImages: () => !store.isUntrusted(state.dbName),
+    trusted: () => !store.isUntrusted(state.dbName),
     onSelect: (s) => {
       // 「選んでいる」状態（スマホでは下をツールバーにする）は表のときだけ。カードの一覧ではシートのタブのまま
       document.body.classList.toggle('has-sel', !!s && !state.gallery);
@@ -5258,9 +5258,13 @@ function viewBlob(r, c, ctx = sheetCtx()) {
   const kind = k.mime.split('/')[0];
   if (!v.length) {
     body.append(el('p.muted', tr('空の BLOB です（0 バイト）')));
+  } else if (k.image && !previewable(v, true)) {
+    // 寸法を読めない・大きすぎる画像は描かない（メモリを食いつぶされないように）
+    showHex();
+    meta.textContent += tr('（寸法が大きすぎるか読めないので、画像としては表示しません）');
   } else if (k.image) {
-    // SVG も <img> で見せる（<img> の中ではスクリプトも外部の読み込みも動かない）
-    const img = el('img.blob-view-img', { src: objectUrl(), alt: '', title: tr('クリックで原寸 ↔ 画面に収める') });
+    // SVG も <img> で見せる（<img> の中ではスクリプトも外部の読み込みも動かない。URL は imageUrl() で data: にする）
+    const img = el('img.blob-view-img', { src: url = imageUrl(v), alt: '', title: tr('クリックで原寸 ↔ 画面に収める') });
     img.addEventListener('load', () => meta.textContent = `${k.label} · ${img.naturalWidth}×${img.naturalHeight} · ${fmtBytes(v.length)}`, { once: true });
     body.append(img);
     img.addEventListener('click', () => body.classList.toggle('actual'));
