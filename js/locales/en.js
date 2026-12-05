@@ -464,6 +464,7 @@ export default {
   "クリックで原寸 ↔ 画面に収める": "Click to toggle actual size ↔ fit to screen",
   "（このブラウザでは再生できません）": " (this browser can't play it)",
   "（寸法が大きすぎるか読めないので、画像としては表示しません）": " (not shown as an image: its size is too large or unreadable)",
+  "前回、表示している途中でページが落ちたので、ホームから始めました": "The page crashed last time while showing content, so it started from Home",
   "PDF はこの画面では開きません。「ダウンロード」で保存して開いてください": "PDFs are not opened here. Save it with \"Download\" and open it",
   "⤒ 読み込む…": "⤒ Load…",
   "⤓ ダウンロード": "⤓ Download",
