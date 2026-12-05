@@ -5627,6 +5627,7 @@ function updatePanel(focusCol) {
       if (key !== state.key) {
         const v = state.views.get(state.key); if (v) state.views.set(key, v);
         renameInOrder(state.key, key);
+        project.writeInputs(state.dbName, state.key, null); // 入力の補助はパネルが新しい名前で保存済み
       }
       await refreshObjects();
       const v = viewOf(key);
