@@ -1410,3 +1410,7 @@ textarea.form-input { resize: none; overflow: hidden; line-height: 20px; min-hei
 .grid-host.head-sel .gc.frozen.sel, .grid-host.head-sel .gc.frozen.cur { background: var(--surface-2); }
 .grid-host.head-sel .gr-head.hl { background: none; color: inherit; }
 .grid-host.head-sel .grid-sink:not(.editing) { opacity: 0; }
+.vin-rows { display: grid; gap: 10px; margin-top: 6px; }
+.vin-row { display: grid; gap: 2px; }
+.vin-row > div { overflow-wrap: anywhere; min-width: 0; }
+.vin-row select { width: 100%; min-width: 0; }

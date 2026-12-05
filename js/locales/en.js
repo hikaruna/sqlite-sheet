@@ -1010,6 +1010,6 @@ export default {
   "アプリの設定です。DB には保存せず、プロジェクトのファイルと URL に入ります。選ぶとすぐ効きます。": "App settings. They are not saved in the database but in the project file and URL. Changes apply right away.",
   "入力の補助": "Input type",
   "アプリの設定": "App settings",
-  "DB には保存しません・選ぶとすぐ効きます": "Not saved in the database; applies right away",
+  "DB には保存しません": "Not saved in the database",
   "自動なら CHECK 制約から決めます": "Auto uses the CHECK constraint",
 };

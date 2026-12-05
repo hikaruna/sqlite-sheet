@@ -5357,16 +5357,23 @@ function viewKeySection(key) {
 
 /** 列 name の入力の補助の設定を value（undefined は自動）にして、シートを開き直す（元に戻す・やり直すもできる） */
 async function setInput(key, name, value) {
-  const before = project.readInputs(state.dbName, key);
-  const next = { ...before };
+  const next = { ...project.readInputs(state.dbName, key) };
   if (value === undefined) delete next[name]; else next[name] = value;
+  await storeInputs(key, next, tr('「{0}」の入力の補助の変更', [name]));
+}
+
+/** シート key の入力の補助の設定をまるごと next にして、開き直す（元に戻せる）。表の設計パネルの下書きも合わせる */
+async function storeInputs(key, next, label) {
+  const before = project.readInputs(state.dbName, key);
+  if (JSON.stringify(before) === JSON.stringify(next)) return;
   const apply = async (v) => {
     project.writeInputs(state.dbName, key, v);
     if (state.key !== key) return;
     await showSheet(key, { keepView: true });
+    if (key[0] === 't' && state.panel?.model.name === key.slice(2)) state.panel.syncInputs(v);
     state.panel?.render();
   };
-  undo.push({ label: tr('「{0}」の入力の補助の変更', [name]), sheet: key, undoFn: () => apply(before), redoFn: () => apply(next) });
+  undo.push({ label, sheet: key, undoFn: () => apply(before), redoFn: () => apply(next) });
   await apply(next);
 }
 
@@ -5382,7 +5389,7 @@ function inputChoices(key, col) {
   return opts;
 }
 
-/** 設計パネルの、列の入力の補助を選ぶ欄。選ぶとすぐ効く */
+/** ビューの設計パネルの、列の入力の補助を選ぶ欄。選ぶとすぐ効く */
 function inputSelect(key, col) {
   const cur = project.readInputs(state.dbName, key)[col.name];
   return el('select.input', { on: { change: (e) => setInput(key, col.name, e.target.value || undefined) } },
@@ -5406,11 +5413,11 @@ function inputItem(col, anchor) {
 
 /** ビューの設計パネルの「入力の補助」の節 */
 function viewInputsSection(key) {
-  const rows = state.source.columns.filter((c) => !c.agg).map((c) => el('div.vi-row',
-    el('span.mono.sm', c.name),
-    el('span.muted.mono.sm', c.originInput ? `${c.originInput.table}.${c.originInput.def.name}` : '―'),
+  const rows = state.source.columns.filter((c) => !c.agg).map((c) => el('div.vin-row',
+    el('div', el('span.mono.sm', c.name), ' ',
+      el('span.muted.mono.sm', c.originInput ? `← ${c.originInput.table}.${c.originInput.def.name}` : '')),
     inputSelect(key, c)));
-  return [el('p.muted.sm', tr('アプリの設定です。DB には保存せず、プロジェクトのファイルと URL に入ります。選ぶとすぐ効きます。')), el('div.vi-rows', rows)];
+  return [el('p.muted.sm', tr('アプリの設定です。DB には保存せず、プロジェクトのファイルと URL に入ります。選ぶとすぐ効きます。')), el('div.vin-rows', rows)];
 }
 
 /** 元の列の制約と既定値を使うかを変えて、シートを開き直す（元に戻す・やり直すもできる） */
@@ -5593,8 +5600,10 @@ function updatePanel(focusCol) {
   }
   state.panel = new DesignPanel(panel, state.model, {
     tables: tableNames(),
-    // 列の入力の補助（アプリの設定）：確定を待たずにすぐ効く。シートにある列だけ
-    inputField: (name) => { const c = state.source?.columns.find((x) => !x.agg && x.name === name); return c?.inputDef ? inputSelect(state.key, c) : null; },
+    // 列の入力の補助（アプリの設定）：下書きに持ち、適用でほかの項目と一緒に保存する。シートにある列だけ
+    readInputs: (name) => project.readInputs(state.dbName, 't:' + name),
+    inputChoices: (name) => { const c = state.source?.columns.find((x) => !x.agg && x.name === name); return c?.inputDef ? inputChoices(state.key, c) : null; },
+    saveInputs: (name, x) => storeInputs('t:' + name, x, tr('「{0}」の入力の補助の変更', [name])),
     focusCol,
     tab: prev?.tab,
     onClose: () => togglePanel(false),
