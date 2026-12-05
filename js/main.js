@@ -59,8 +59,29 @@ async function boot() {
   }
   // ブラウザの DB（OPFS）は、一覧かブラウザの DB を開くときに初めて取る（メモリで開くだけのタブは取らない）
   restoreUrl();
+  if (crashedBefore() && location.pathname + location.search + location.hash !== BASE) {
+    history.replaceState(null, '', BASE);
+    toast(tr('前回、表示している途中でページが落ちたので、ホームから始めました'), 'info', 8000);
+  }
   addEventListener('popstate', route);
   await route();
+}
+
+/**
+ * 前回このタブが、画面を出している最中に落ちたか。開いた DB の中身で落ちたなら、同じ URL を開き直すとまた落ちるので、
+ * ホームから始めるのに使う。印は画面が見えている間だけ付ける（裏に回ったタブを OS が捨てて読み直すのは落ちたとみなさない）
+ */
+function crashedBefore() {
+  const KEY = 'showing';
+  try {
+    const crashed = sessionStorage.getItem(KEY) === '1';
+    const mark = () => { if (document.visibilityState === 'visible') sessionStorage.setItem(KEY, '1'); else sessionStorage.removeItem(KEY); };
+    mark();
+    addEventListener('visibilitychange', mark);
+    addEventListener('pagehide', () => sessionStorage.removeItem(KEY)); // 読み直し・ほかのページへ移るとき
+    addEventListener('pageshow', mark); // 戻る・進むのキャッシュから戻ったとき
+    return crashed;
+  } catch { return false; }
 }
 
 let swept = false;
