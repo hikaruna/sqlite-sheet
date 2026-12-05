@@ -62,6 +62,19 @@ export function summaryKinds(col) {
   return SUMMARY_KINDS.filter((k) => (!k.num || col.align === 'right') && (!blob || k.id === 'count' || k.id === 'fill'));
 }
 
+/** 列に合う既定の集計（キーは件数、外部キー・真偽は値ごと、数値は合計、日時は件数、ほかは埋まり率） */
+export function defaultSummaryKind(col) {
+  const ids = summaryKinds(col).map((k) => k.id);
+  const has = (cls) => (col.badges || []).some((b) => b.cls === cls);
+  const type = col.type || '';
+  let id = 'fill';
+  if (has('pk') || has('uq')) id = 'count';
+  else if (has('fk') || /BOOL/i.test(type)) id = 'values';
+  else if (col.align === 'right') id = 'sum';
+  else if (/DATE|TIME/i.test(type)) id = 'count';
+  return ids.includes(id) ? id : ids[0];
+}
+
 /**
  * source: {
  *   columns: [{name, type, badges:[], readonly, align}],

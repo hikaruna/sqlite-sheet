@@ -3,7 +3,7 @@ import { t as tr, lang, LANGS, setLang, locale } from './i18n.js';
 import { db, q } from './db-client.js';
 import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, narrow, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
-import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, cellText } from './grid.js';
+import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, cellText } from './grid.js';
 import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
@@ -3575,7 +3575,7 @@ async function columnsMenu(anchor) {
   const relsSnap = () => JSON.stringify(hiddenRels.map((r) => JSON.stringify(r)).sort());
   const cols0 = colsSnap(), rels0 = relsSnap(), hidden0 = hidden;
   // 集計のチェックを外しても、選んでいた種類はメニューを開いている間は覚えておく（入れ直すと戻る）
-  const kinds = Object.fromEntries(cols.map((c) => [c.name, summary[c.name] ?? summaryKinds(c)[0].id]));
+  const kinds = Object.fromEntries(cols.map((c) => [c.name, summary[c.name] ?? defaultSummaryKind(c)]));
   const setSummary = (name, on) => {
     const { [name]: _, ...rest } = summary;
     summary = on ? { ...rest, [name]: kinds[name] } : rest;
