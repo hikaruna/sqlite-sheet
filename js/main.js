@@ -3510,10 +3510,6 @@ function filterMenu(anchor) {
   ].filter(Boolean));
 }
 
-/**
- * グループ：キーの列（上ほど左の列）と行の集計を選ぶ。キーの列を先頭に動かし、キーの組み合わせが同じ行のセルを結合して見せる。
- * 行の集計は行番号の右の欄に出す（既定は行数）。キーを足すとき、並べ替えに同じ列があればその向きを写す
- */
 /** グループのキーに列を足す。向きは、その列で並べ替えていればその向き */
 function addGroupKey(v, col) {
   v.groups ??= [];
@@ -3526,34 +3522,57 @@ function dropAggIfNoGroups(v) {
   if (!v.groups?.length) { v.aggSort = null; v.aggFilter = null; v.groupOrder = null; }
 }
 
+/**
+ * グループ：キーの列（上ほど左の列）と行の集計を選ぶ。キーの列を先頭に動かし、キーの組み合わせが同じ行のセルを結合して見せる。
+ * 行の集計は行番号の右の欄に出す（既定は行数）。キーを足すとき、並べ替えに同じ列があればその向きを写す。
+ * 選んでいる間は下書き（d）だけを変え、OK を押したときにまとめて反映する（キャンセル・Esc・外を押して閉じたら捨てる）
+ */
 function groupMenu(anchor) {
-  const v = viewOf(state.key);
-  v.groups ??= [];
-  v.agg ??= { fn: 'count', col: null };
-  const apply = () => { dropAggIfNoGroups(v); return reloadSheet().then(() => groupMenu($('vb-group'))); };
+  const key = state.key, v = viewOf(key);
+  const d = { groups: (v.groups || []).map((g) => ({ ...g })), agg: { ...(v.agg ?? { fn: 'count', col: null }) }, aggOff: !!v.aggOff, sorts: v.sorts };
+  const snap = () => JSON.stringify([d.groups, d.agg, d.aggOff]);
+  const snap0 = snap();
   const cols = dataCols().filter((c) => !/BLOB/i.test(c.type || ''));
-  const list = el('div.sort-list');
-  list.replaceChildren(...v.groups.map((_, i) => orderRow(list, v.groups, i, { apply, onOrder: (order) => { v.groups = order; apply(); }, removeTitle: tr('このキーを外す'), noDir: true })));
-  const add = el('select.input.sort-add', { 'aria-label': tr('列を追加'), on: { change: () => { addGroupKey(v, add.value); apply(); } } });
-  fillAddSelect(add, cols.filter((c) => !isGroupKey(v, c.name)));
-  const clear = el('button.btn.danger-text', { type: 'button', hidden: !v.groups.length, on: { click: () => { v.groups = []; apply(); } } }, tr('すべて解除'));
-  // 行の集計：関数と対象（＊ は行数なので count のときだけ。count 以外に変えたら、対象は数の列を先に選ぶ）
-  // 「行の集計を出す」を外すと集計の列は消える。関数と対象は覚えておき、入れ直すと戻る（集計の値での並べ替え・絞り込みは外す）
-  const show = el('input', { type: 'checkbox', checked: !v.aggOff, on: { change: () => { v.aggOff = !show.checked; if (v.aggOff) { v.aggSort = null; v.aggFilter = null; } apply(); } } });
+  const body = el('div');
+  let ok = false;
+  const okBtn = el('button.btn.primary', { type: 'button', on: { click: () => { ok = true; closePopover(); } } }, tr('OK'));
+  const cancelBtn = el('button.btn', { type: 'button', on: { click: () => closePopover({ cancel: true }) } }, tr('キャンセル'));
   // 集計の対象の初期値：主キーでもグループのキーでもない、最初の数の列（無ければ最初の列）
   const defaultAggCol = () => {
-    const pk = state.model?.pk || [], free = cols.filter((c) => !pk.includes(c.name) && !isGroupKey(v, c.name));
+    const pk = state.model?.pk || [], free = cols.filter((c) => !pk.includes(c.name) && !isGroupKey(d, c.name));
     return (free.find((c) => c.align === 'right') ?? free[0] ?? cols[0])?.name ?? null;
   };
-  const fn = el('select.input', { 'aria-label': tr('集計の関数'), disabled: !!v.aggOff, on: { change: () => { v.agg = { fn: fn.value, col: fn.value === 'count' ? v.agg.col : v.agg.col ?? defaultAggCol() }; apply(); } } },
-    ...[['count', tr('count（件数）')], ['sum', tr('sum（合計）')], ['avg', tr('avg（平均）')], ['min', tr('min（最小）')], ['max', tr('max（最大）')]]
-      .map(([id, label]) => el('option', { value: id, selected: v.agg.fn === id }, label)));
-  const target = el('select.input', { 'aria-label': tr('集計の対象'), disabled: !!v.aggOff, on: { change: () => { v.agg = { fn: v.agg.fn, col: target.value || null }; apply(); } } },
-    v.agg.fn === 'count' ? el('option', { value: '', selected: !v.agg.col }, tr('＊（すべての行）')) : null,
-    ...cols.map((c) => el('option', { value: c.name, selected: v.agg.col === c.name }, c.name)));
+  /** 下書きから窓の中身を作り直す */
+  function render() {
+    const list = el('div.sort-list');
+    list.replaceChildren(...d.groups.map((_, i) => orderRow(list, d.groups, i, { apply: render, onOrder: (order) => { d.groups = order; render(); }, removeTitle: tr('このキーを外す'), noDir: true })));
+    const add = el('select.input.sort-add', { 'aria-label': tr('列を追加'), on: { change: () => { addGroupKey(d, add.value); render(); } } });
+    fillAddSelect(add, cols.filter((c) => !isGroupKey(d, c.name)));
+    const clear = el('button.btn.danger-text', { type: 'button', hidden: !d.groups.length, on: { click: () => { d.groups = []; render(); } } }, tr('すべて解除'));
+    // 行の集計：関数と対象（＊ は行数なので count のときだけ。count 以外に変えたら、対象は数の列を先に選ぶ）
+    // 「行の集計を出す」を外すと集計の列は消える。関数と対象は覚えておき、入れ直すと戻る
+    const show = el('input', { type: 'checkbox', checked: !d.aggOff, on: { change: () => { d.aggOff = !show.checked; render(); } } });
+    const fn = el('select.input', { 'aria-label': tr('集計の関数'), disabled: d.aggOff, on: { change: () => { d.agg = { fn: fn.value, col: fn.value === 'count' ? d.agg.col : d.agg.col ?? defaultAggCol() }; render(); } } },
+      ...[['count', tr('count（件数）')], ['sum', tr('sum（合計）')], ['avg', tr('avg（平均）')], ['min', tr('min（最小）')], ['max', tr('max（最大）')]]
+        .map(([id, label]) => el('option', { value: id, selected: d.agg.fn === id }, label)));
+    const target = el('select.input', { 'aria-label': tr('集計の対象'), disabled: d.aggOff, on: { change: () => { d.agg = { fn: d.agg.fn, col: target.value || null }; render(); } } },
+      d.agg.fn === 'count' ? el('option', { value: '', selected: !d.agg.col }, tr('＊（すべての行）')) : null,
+      ...cols.map((c) => el('option', { value: c.name, selected: d.agg.col === c.name }, c.name)));
+    body.replaceChildren(list, el('div.ask-actions', add, el('span.grow'), clear),
+      el('label.chk.agg-title', show, tr('行の集計を出す')), el('div.agg-row', fn, target));
+  }
+  /** OK で閉じ、変わっていれば反映する。集計を消したら集計の値での並べ替え・絞り込みも外す */
+  function commit() {
+    if (!ok || state.key !== key || snap() === snap0) return;
+    Object.assign(v, { groups: d.groups, agg: d.agg });
+    // 集計を出すときは aggOff を持たない（開く前と同じ形にし、元に戻すで余計な違いを出さない）
+    if (d.aggOff) { v.aggOff = true; v.aggSort = null; v.aggFilter = null; } else delete v.aggOff;
+    dropAggIfNoGroups(v);
+    reloadSheet();
+  }
+  render();
   popover(anchor, el('div.sort-pop', { tabindex: -1, autofocus: true },
-    el('div.ask-title', tr('グループ')), list, el('div.ask-actions', add, el('span.grow'), clear),
-    el('label.chk.agg-title', show, tr('行の集計を出す')), el('div.agg-row', fn, target)));
+    el('div.ask-title', tr('グループ')), body, el('div.ask-actions', el('span.grow'), cancelBtn, okBtn)), { onClose: commit });
 }
 
 /**
