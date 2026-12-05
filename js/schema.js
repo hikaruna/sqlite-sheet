@@ -17,7 +17,7 @@ export async function listObjects() {
 
 // ---------- CREATE TABLE の軽量パーサ（CHECK・COLLATE・生成列など pragma で取れない情報用） ----------
 
-function tokenize(sql) {
+export function tokenize(sql) {
   const out = [];
   let i = 0;
   while (i < sql.length) {
@@ -48,7 +48,7 @@ function tokenize(sql) {
   return out;
 }
 
-const unq = (v) => {
+export const unq = (v) => {
   if (/^["`]/.test(v)) return v.slice(1, -1).replaceAll(v[0] + v[0], v[0]);
   if (v[0] === '[') return v.slice(1, -1);
   return v;
@@ -68,7 +68,7 @@ function splitTop(tokens) {
   return items;
 }
 
-function parenEnd(tokens, i) {
+export function parenEnd(tokens, i) {
   let depth = 0;
   for (let j = i; j < tokens.length; j++) {
     if (tokens[j].v === '(') depth++;
