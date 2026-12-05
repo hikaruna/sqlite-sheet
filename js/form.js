@@ -8,7 +8,7 @@ import { t as tr } from './i18n.js';
 import { el, fmtBytes, modKey, isMac, icon, choiceDialog, menu } from './ui.js';
 import { sniff } from './blob.js';
 import { formText, formOf } from './sources.js';
-import { hasPicker, boolOf, inputModeOf } from './inputhint.js';
+import { hasPicker, boolOf, inputModeOf, hintProblem } from './inputhint.js';
 import { NULL_LABEL, cellText } from './grid.js';
 
 // 新しい行の下書きで、NULL・空文字をはっきり入れるときの式（何も入れなければ DEFAULT）。欄にもこの式のまま出る
@@ -253,6 +253,10 @@ export class FormView {
     this.fields.forEach((f, c) => {
       const v = row?.values[c];
       f.value.classList.toggle('is-null', v == null);
+      // 入力の補助の形に合わない値の印（表のセルと同じ）
+      const warn = hintProblem(g.cols[c].hint, v);
+      f.value.classList.toggle('warn', !!warn);
+      f.value.title = warn;
       if (v == null) { f.value.textContent = NULL_LABEL; return; }
       if (v instanceof Uint8Array) {
         const btn = el('button.form-blob', { on: { click: () => this.hooks.viewBlob?.(this.r, c) } });

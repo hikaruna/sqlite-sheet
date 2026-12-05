@@ -471,6 +471,11 @@ body.at-home .viewbar { display: none; }
   position: absolute; right: 3px; top: 4px; width: 20px; height: 20px; border: 0; border-radius: 4px;
   background: var(--accent-soft); color: var(--accent); font-size: 11px; line-height: 20px; padding: 0; z-index: 2;
 }
+/* 入力の補助の形に合わない値：下に波線（止めはしない。理由はツールチップ） */
+.gc.warn, .form-value.warn { text-decoration: wavy underline var(--warn); text-underline-offset: 3px; }
+/* 設計パネルのアプリの設定（DB の項目と分ける） */
+.dp-app { margin-bottom: 10px; padding: 8px 10px; border: 1px dashed var(--line-strong); border-radius: var(--radius); background: var(--bg); }
+.dp-app-head { display: flex; gap: 8px; align-items: baseline; font-weight: 600; font-size: 12px; margin-bottom: 4px; }
 /* チェックの列（CHECK が 0・1 だけ）：☑/☐ を真ん中に。押して切り替える */
 .gc.bool { text-align: center; }
 .bool-box { cursor: pointer; font-size: 15px; }

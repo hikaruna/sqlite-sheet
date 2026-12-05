@@ -4,7 +4,7 @@ import { el, modKey, fmtBytes, icon } from './ui.js';
 import { sniff } from './blob.js';
 import { affinity } from './schema.js';
 import { convertInput, formText, form, defaultToForm, AGG_COL } from './sources.js';
-import { hasPicker, boolOf, inputModeOf } from './inputhint.js';
+import { hasPicker, boolOf, inputModeOf, hintProblem } from './inputhint.js';
 import { toClipboard, fromHtml, parseTsv, fit, BLOB_LIMIT } from './clipboard.js';
 
 // タッチ端末（指で操作する）か。行を高くし、タップ・長押し・つまみで操作する
@@ -1507,6 +1507,9 @@ export class Grid {
     const err = row.errors?.[c];
     if (err) { cell.classList.add('err'); cell.title = err; }
     if (v === null || v === undefined) { cell.classList.add('null'); cell.textContent = NULL_LABEL; return; }
+    // 入力の補助の形に合わない値は、印を付けて知らせるだけ（CHECK のない列では DB が弾かないので、止めはしない）
+    const warn = hintProblem(col.hint, v);
+    if (warn) { cell.classList.add('warn'); if (!err) cell.title = warn; }
     if (col.hint?.kind === 'bool' && boolOf(v) != null) { this.fillBool(cell, v); return; }
     if (v instanceof Uint8Array) {
       const k = sniff(v);

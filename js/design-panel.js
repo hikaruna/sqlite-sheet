@@ -203,6 +203,8 @@ export class DesignPanel {
             },
           }, '⋯')),
         open ? el('div.dp-col-detail',
+          // アプリの設定は、よく触るので先頭に（点線の枠で DB の項目と分ける）
+          this.appFields(c),
           // セルのフォームと同じ書き方。触っていなければ元の DEFAULT 句をそのまま保つ
           field(tr('既定値（DEFAULT）'), el('input.input.mono', {
             value: c.dfltForm ?? defaultToForm(c.defaultSql), placeholder: tr('例: 0 / 文字列 / =CURRENT_TIMESTAMP'), spellcheck: false, disabled: !!c.generated, dataset: { k: 'defaultSql' },
@@ -239,6 +241,15 @@ export class DesignPanel {
       el('button.btn.add-row', { on: { click: () => this.addColumn() } }, tr('＋ 列を追加')),
       el('p.hint', tr('名前の変更や末尾への列追加は ALTER TABLE で、それ以外（型・キー・順序の変更など）はデータを保ったままテーブルを作り直して反映します。')),
     ];
+  }
+
+  /** 列のアプリの設定（DB の項目とは分け、確定を待たずにすぐ効く）。DB にまだない列には出さない */
+  appFields(c) {
+    const input = c.from != null && this.ctx.inputField?.(c.from);
+    if (!input) return null;
+    return el('div.dp-app',
+      el('div.dp-app-head', tr('アプリの設定'), el('span.muted.sm', tr('DB には保存しません・選ぶとすぐ効きます'))),
+      field(tr('入力の補助'), input, tr('自動なら CHECK 制約から決めます')));
   }
 
   addColumn() {

@@ -2,7 +2,7 @@
 import { t as tr } from './i18n.js';
 import { db, q, inline, lit } from './db-client.js';
 import { affinity, readTable } from './schema.js';
-import { inputHint, hintLabel } from './inputhint.js';
+import { columnHint, hintLabel } from './inputhint.js';
 import { pushChanges } from './undo.js';
 import { txMarks } from './txmarks.js';
 
@@ -288,9 +288,10 @@ function filterValue(f, type) {
 export class TableSource {
   /**
    * model: schema.readTable の結果、view: {sorts:[{col,dir}]（先頭が一番強い）, filters:[]}。
-   * view.via: {table, col, toCol, refCol, value} があれば、中間テーブル table で col = value の行の toCol が指す行（refCol）だけにする
+   * view.via: {table, col, toCol, refCol, value} があれば、中間テーブル table で col = value の行の toCol が指す行（refCol）だけにする。
+   * inputs: 列ごとの入力の補助の設定 { 列名: 種類 | 'none' }。効かない設定の列は badInputs に入れ、自動として扱う
    */
-  constructor(dbName, model, view, labelCols) {
+  constructor(dbName, model, view, labelCols, inputs = {}) {
     // グループにしているときは、その列を先頭にした写しで扱う（列の番号はこの並びで数える）
     // グループにしていれば、先頭に行の集計の列を置く（読み取り専用。値は SELECT のウィンドウ関数で出す）
     this.hasAgg = showsAgg(view);
@@ -310,6 +311,7 @@ export class TableSource {
     }
     this.labelCols = labelCols; // 列名 → 参照先の行のラベルの SQL 式（参照先の別名は __l0）
     const uniq = new Set(model.uniques.filter((u) => u.length === 1).map((u) => u[0]));
+    this.badInputs = [];
     this.columns = model.columns.map((c) => {
       if (c.agg) return aggColumn(view);
       const badges = [];
@@ -322,7 +324,10 @@ export class TableSource {
       if (c.notnull && !model.pk.includes(c.name)) badges.push({ text: tr('必須'), cls: 'nn', title: 'NOT NULL' });
       if (c.generated) badges.push({ text: 'ƒ', cls: 'gen', title: tr('生成列: {0}', [c.generated.expr]) });
       const a = affinity(c.type);
-      const hint = c.generated ? null : inputHint(c.name, c.check, model.checks, c.type);
+      const inputDef = { name: c.name, check: c.check, checks: model.checks, type: c.type, strict: !!model.strict };
+      let hint = columnHint(inputDef, inputs[c.name]);
+      if (hint === undefined) { this.badInputs.push(c.name); hint = columnHint(inputDef); }
+      if (c.generated) hint = null;
       return {
         name: c.name,
         type: c.type,
@@ -341,6 +346,7 @@ export class TableSource {
         sort: sortInfo(fullSorts(view), c.name),
         filtered: view.filters.some((f) => f.col === c.name),
         hint,
+        inputDef,
         title: [hintLabel(hint), c.check ? `CHECK (${c.check})` : ''].filter(Boolean).join('\n'),
       };
     });
@@ -974,14 +980,19 @@ async function parseFrom(from) {
  * 行はビューのキー（keyCols：自動で見つけたか人が決めた列）で見分ける。トリガーかキーが無ければ読み取り専用
  */
 export class ViewSource extends QuerySource {
-  /** byTrigger: 元の表の列の決まりを当てはめず、トリガーが値を決める列の名前 */
-  constructor(widthKey, name, view, ops, keyCols = [], byTrigger = []) {
+  /**
+   * byTrigger: 元の表の列の決まりを当てはめず、トリガーが値を決める列の名前。
+   * inputs: ビューの列ごとの入力の補助の設定、tableInputs(表の名前): 元の表の列ごとの設定
+   */
+  constructor(widthKey, name, view, ops, keyCols = [], byTrigger = [], inputs = {}, tableInputs = () => ({})) {
     super(widthKey, `SELECT * FROM ${q(name)}`, view);
     this.name = name;
     this.t = q(name);
     this.ops = ops;
     this.keyCols = keyCols;
     this.byTrigger = byTrigger;
+    this.inputs = inputs;
+    this.tableInputs = tableInputs;
     this.editable = keyCols.length > 0 && this.hasTriggers;
   }
 
@@ -1004,7 +1015,31 @@ export class ViewSource extends QuerySource {
       c.badges = [...(c.badges || []), { text: n > 1 ? `🔑${this.keyCols.indexOf(c.name) + 1}` : '🔑', cls: 'pk', title: tr('ビューのキー') }];
     }
     if (this.hasTriggers) await this.followOrigins();
+    this.assignHints();
     return this;
+  }
+
+  /**
+   * 入力の補助：ビューの列の設定 → 元の表の列の設定 → 元の表の CHECK からの推測、の順に、効くものを使う。
+   * 元をたどれない列（計算した列・トリガーが値を決める列）は、ビューの列の設定だけ（型で絞らない）。
+   * 効かないビューの設定の列は badInputs に入れる
+   */
+  assignHints() {
+    this.badInputs = [];
+    for (const c of this.columns) {
+      if (c.agg) continue;
+      const o = c.originInput;
+      c.inputDef = o?.def ?? { name: c.name, check: null, checks: [], type: c.type, strict: false };
+      let hint;
+      for (const [i, setting] of [this.inputs[c.name], o && this.tableInputs(o.table)[o.def.name]].entries()) {
+        if (!setting) continue;
+        hint = columnHint(c.inputDef, setting);
+        if (hint !== undefined) break;
+        if (i === 0) this.badInputs.push(c.name);
+      }
+      if (hint === undefined) hint = columnHint(c.inputDef);
+      Object.assign(c, { hint, title: hintLabel(hint) });
+    }
   }
 
   /**
@@ -1034,9 +1069,9 @@ export class ViewSource extends QuerySource {
       c.origin = { table: m.name, column: mc.name, dflt: mc.defaultSql ?? null, auto, notnull: !!mc.notnull,
         required: !!mc.notnull && mc.defaultSql == null && !auto };
       if (this.byTrigger.includes(c.name)) continue;
-      // 入力の補助も元の表の列の CHECK から（表の列と同じ関数で）
-      const hint = inputHint(mc.name, mc.check, m.checks, mc.type);
-      Object.assign(c, { dflt: c.origin.dflt, auto, notnull: c.origin.notnull, required: c.origin.required, hint, title: hintLabel(hint) });
+      // 入力の補助も元の表の列から（assignHints で、表の列と同じ関数で決める）
+      c.originInput = { table: m.name, def: { name: mc.name, check: mc.check, checks: m.checks, type: mc.type, strict: !!m.strict } };
+      Object.assign(c, { dflt: c.origin.dflt, auto, notnull: c.origin.notnull, required: c.origin.required });
       // 印はテーブルの列と同じく NOT NULL の列に付ける（主キー・自動採番の列は除く）
       if (c.notnull && !m.pk.includes(mc.name)) c.badges = [...(c.badges || []), { text: tr('必須'), cls: 'nn', title: tr('元の表（{0}）で空にできない列です', [m.name]) }];
     }
