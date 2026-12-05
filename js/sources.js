@@ -2,6 +2,7 @@
 import { t as tr } from './i18n.js';
 import { db, q, inline, lit } from './db-client.js';
 import { affinity, readTable } from './schema.js';
+import { inputHint, hintLabel } from './inputhint.js';
 import { pushChanges } from './undo.js';
 import { txMarks } from './txmarks.js';
 
@@ -56,6 +57,18 @@ export function formText(v) {
 
 /** フォームの値の印（DBの値と区別するため、書き込みではこの形で渡す） */
 export const form = (text) => ({ form: text });
+
+/**
+ * 選んだ値（DBの値）を、型を保ったまま書き込む値に。列の型で数に変わってしまう文字列（ANY の列の '1' など）は、
+ * SQL の文字列の式にして渡す（CHECK の IN ('1') に通るように）
+ */
+export function keepType(v, type) {
+  return typeof v === 'string' && convertInput(v, type) !== v ? form(`='${v.replaceAll("'", "''")}'`) : v;
+}
+
+/** keepType の値を、フォームの文字列に（新しい行の下書き・入力欄に入れる） */
+export const formOf = (w) => (isForm(w) ? w.form : w === '' ? "=''" : formText(w));
+
 /** バインドする値が同じか（バイト列は中身で比べる） */
 function sameValue(a, b) {
   if (a === b) return true;
@@ -309,6 +322,7 @@ export class TableSource {
       if (c.notnull && !model.pk.includes(c.name)) badges.push({ text: tr('必須'), cls: 'nn', title: 'NOT NULL' });
       if (c.generated) badges.push({ text: 'ƒ', cls: 'gen', title: tr('生成列: {0}', [c.generated.expr]) });
       const a = affinity(c.type);
+      const hint = c.generated ? null : inputHint(c.name, c.check, model.checks, c.type);
       return {
         name: c.name,
         type: c.type,
@@ -326,7 +340,8 @@ export class TableSource {
         fk: this.fkByCol.get(c.name) || null,
         sort: sortInfo(fullSorts(view), c.name),
         filtered: view.filters.some((f) => f.col === c.name),
-        title: c.check ? `CHECK (${c.check})` : '',
+        hint,
+        title: [hintLabel(hint), c.check ? `CHECK (${c.check})` : ''].filter(Boolean).join('\n'),
       };
     });
   }
@@ -1019,7 +1034,9 @@ export class ViewSource extends QuerySource {
       c.origin = { table: m.name, column: mc.name, dflt: mc.defaultSql ?? null, auto, notnull: !!mc.notnull,
         required: !!mc.notnull && mc.defaultSql == null && !auto };
       if (this.byTrigger.includes(c.name)) continue;
-      Object.assign(c, { dflt: c.origin.dflt, auto, notnull: c.origin.notnull, required: c.origin.required });
+      // 入力の補助も元の表の列の CHECK から（表の列と同じ関数で）
+      const hint = inputHint(mc.name, mc.check, m.checks, mc.type);
+      Object.assign(c, { dflt: c.origin.dflt, auto, notnull: c.origin.notnull, required: c.origin.required, hint, title: hintLabel(hint) });
       // 印はテーブルの列と同じく NOT NULL の列に付ける（主キー・自動採番の列は除く）
       if (c.notnull && !m.pk.includes(mc.name)) c.badges = [...(c.badges || []), { text: tr('必須'), cls: 'nn', title: tr('元の表（{0}）で空にできない列です', [m.name]) }];
     }

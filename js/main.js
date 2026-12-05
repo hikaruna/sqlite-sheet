@@ -8,8 +8,9 @@ import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump } from './blob.js';
 import { parseTsv } from './clipboard.js';
-import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
+import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
+import { inputModeOf } from './inputhint.js';
 import { DesignPanel } from './design-panel.js';
 import { SqlConsole } from './console.js';
 import { undo, tableSummary, pushChanges } from './undo.js';
@@ -2801,7 +2802,7 @@ async function openDetail({ focus = true } = {}) {
 function formHooks(page) {
   const ctx = () => (page ? { grid: page.grid, source: page.source, detail: page.form } : sheetCtx());
   return {
-    fkPick: (r, c, anchor) => fkPicker(r, c, anchor, ctx()),
+    pick: (r, c, anchor) => valuePicker(r, c, anchor, ctx()),
     blobMenu: (r, c, anchor) => blobMenu(r, c, anchor, ctx()),
     viewBlob: (r, c) => viewBlob(r, c, ctx()),
     // 広げた表示（PC だけ）：カードをシートの幅いっぱいに出す
@@ -4136,7 +4137,8 @@ function gridHooks(kind) {
       jumpToRef(col.fk, row.values[c]);
       return true;
     } : null,
-    onFkPick: isTable ? (r, c, anchor) => fkPicker(r, c, anchor) : null,
+    // 値を選ぶ（外部キー・入力の補助）。表でも書き込めるビューでも（出すかは Grid.canPick が決める）
+    onPick: (r, c, anchor) => valuePicker(r, c, anchor),
     onDeleteRows: isTable || (state.source?.editable && state.source?.ops?.delete) ? () => deleteSelectedRows() : null,
   };
 }
@@ -4154,6 +4156,7 @@ function updateFx(s) {
   }
   s ??= { r: g.cur.r, c: g.cur.c, row: g.rowAt(g.cur.r), isNew: g.cur.r === g.newRowIndex, col: g.cols[g.cur.c], range: g.range() };
   const col = s.col;
+  fx.inputMode = inputModeOf(col?.hint);
   const draft = s.isNew && g.hasDraft;
   ref.textContent = col ? (s.isNew ? (g.draft ? `✎ ${draft ? tr('未保存') : tr('新しい行')} · ${col.name}` : tr('＋ 行を追加（クリックか Enter）')) : tr('{0} · {1}行目', [col.label ?? col.name, s.r + 1])) : '';
   const v = s.isNew ? (g.draft ? g.draft.values[s.c] : undefined) : s.row?.values[s.c];
@@ -4804,15 +4807,9 @@ function fkPicker(r, c, anchor, ctx = sheetCtx()) {
   const labelName = fk.cols?.[0] ?? col.name;
   const labelX = ctx.source.labelCols.get(labelName);
   const labelC = ctx.source.columns.findIndex((x) => x.name === labelName);
-  const choose = async (vals, label) => {
+  const choose = (vals, label) => {
     closePopover();
-    const g = ctx.grid;
-    const changes = pairs.map(([ci], i) => ({ r, c: ci, value: vals[i] == null ? null : String(vals[i]) }));
-    if (r === g.newRowIndex) { pairs.forEach(([ci], i) => g.draftSet(ci, formText(vals[i]), ci === labelC ? label : null)); g.render(); g.emitSelect(); }
-    // カードでは保存するまで書かない
-    else if (ctx.detail) for (const ch of changes) await ctx.detail.stage(ch.c, ch.value, ch.c === c ? label : undefined);
-    else await g.write(changes, { reopen: !ctx.detail });
-    ctx.detail ? ctx.detail.focus(c) : g.focus();
+    return putValues(ctx, r, pairs.map(([ci], i) => ({ c: ci, value: vals[i], label: ci === labelC ? label : undefined })), c);
   };
   searchPopover(anchor, {
     title: pairs.length === 1 ? `→ ${fk.table}.${fk.refCol}` : `→ ${fk.table}(${pairs.map(([, rc]) => rc).join(', ')})`,
@@ -4827,6 +4824,93 @@ function fkPicker(r, c, anchor, ctx = sheetCtx()) {
     footer: col.readonly ? null : el('button.btn.sm.link', { on: { click: () => choose(pairs.map(() => null)) } }, tr('NULL にする')),
     onClose: () => (ctx.detail ? ctx.detail.focus(c) : ctx.grid?.focus()),
   });
+}
+
+/**
+ * 選んだ値をセルに入れる（外部キー・入力の補助で共通）。cells: [{ c, value, label }]（value は DB の値、label は参照先の行のラベル）。
+ * 新しい行は下書きへ、カードでは保存するまで持つだけ、それ以外はすぐ書く。値の型は保つ（keepType）。終わったら列 focusC へ
+ */
+async function putValues(ctx, r, cells, focusC) {
+  const g = ctx.grid;
+  const ws = cells.map((x) => ({ ...x, value: keepType(x.value, g.cols[x.c].type) }));
+  if (r === g.newRowIndex) { for (const x of ws) g.draftSet(x.c, formOf(x.value), x.label ?? null); g.render(); g.emitSelect(); }
+  else if (ctx.detail) for (const x of ws) await ctx.detail.stage(x.c, x.value, x.label);
+  else await g.write(ws.map((x) => ({ r, c: x.c, value: x.value })));
+  ctx.detail ? ctx.detail.focus(focusC) : g.focus();
+}
+
+/**
+ * 「値を選ぶ」の入口（セルの ▾・Alt+↓・カードの「選ぶ ▾」）。外部キーなら参照先から、
+ * 入力の補助（col.hint）があれば種類ごとの選び方を開く
+ */
+function valuePicker(r, c, anchor, ctx = sheetCtx()) {
+  const g = ctx.grid, col = g.cols[c];
+  if (col.fk) return fkPicker(r, c, anchor, ctx);
+  if (g.editing) g.cancelEdit();
+  // 今の値：カードは欄の文字、新しい行は下書きの文字、ほかはセルの値
+  const v = ctx.detail ? ctx.detail.fields[c]?.input?.value : r === g.newRowIndex ? g.draft?.values[c] : g.rowAt(r)?.values[c];
+  const cur = v == null || v instanceof Uint8Array ? '' : String(v);
+  const put = (value) => { closePopover(); return putValues(ctx, r, [{ c, value }], c); };
+  const back = () => (ctx.detail ? ctx.detail.focus(c) : g.focus());
+  const kind = col.hint?.kind;
+  if (kind === 'choice') {
+    searchPopover(anchor, {
+      title: col.label ?? col.name,
+      placeholder: tr('候補を検索'),
+      load: async (s) => col.hint.options.filter((o) => String(o).toLowerCase().includes(s.toLowerCase())).map((o) => ({ vals: [o], done: String(o) === cur })),
+      choose: ({ vals }) => put(vals[0]),
+      footer: col.notnull ? null : el('button.btn.sm.link', { on: { click: () => put(null) } }, tr('NULL にする')),
+      onClose: back,
+    });
+  } else if (kind === 'json') jsonEditor(col, cur, put, back);
+  else dateTimePicker(anchor, col, cur, put, back);
+}
+
+/**
+ * 日付・日時・時刻を選ぶポップオーバー（ブラウザの入力を使う）。値は SQLite の書式
+ * （YYYY-MM-DD・YYYY-MM-DD HH:MM:SS・HH:MM:SS）で入れる。秒のない入力には :00 を足す
+ */
+function dateTimePicker(anchor, col, cur, put, back) {
+  const kind = col.hint.kind;
+  const input = el('input.input', { type: kind === 'datetime' ? 'datetime-local' : kind, step: kind === 'date' ? undefined : 1, autofocus: true });
+  input.value = kind === 'datetime' ? cur.replace(' ', 'T') : cur; // 書式の合わない値は、ブラウザが空にする
+  const ok = () => {
+    const x = input.value;
+    if (!x) { input.focus(); return; }
+    put(kind === 'date' ? x : kind === 'time' ? (x + ':00').slice(0, 8) : (x.replace('T', ' ') + ':00').slice(0, 19));
+  };
+  popover(anchor, el('form.ask', { on: { submit: (e) => { e.preventDefault(); ok(); } } },
+    el('div.ask-title', col.label ?? col.name), input,
+    el('div.ask-actions', col.notnull ? null : el('button.btn', { type: 'button', on: { click: () => put(null) } }, tr('NULL にする')),
+      el('button.btn', { type: 'button', on: { click: () => closePopover() } }, tr('キャンセル')),
+      el('button.btn.primary', { type: 'submit' }, 'OK'))), { onClose: back });
+}
+
+/** JSON の列の編集の窓：整形して見せ、JSON として読めなければ誤りを出す。OK で詰めた形（json()）にして入れる */
+async function jsonEditor(col, cur, put, back) {
+  const pretty = cur ? (await db.query('SELECT json_pretty(?)', [cur]).catch(() => null))?.rows[0][0] ?? cur : '';
+  const area = el('textarea.input.json-edit', { spellcheck: false, value: pretty });
+  const err = el('div.field-error');
+  const check = () => {
+    try { JSON.parse(area.value); err.textContent = ''; return true; } catch (e) { err.textContent = tr('JSON の誤り：{0}', [e.message]); return false; }
+  };
+  const ok = async () => {
+    if (!check()) { area.focus(); return; }
+    const v = (await db.query('SELECT json(?)', [area.value])).rows[0][0];
+    m.close();
+    put(v);
+  };
+  area.addEventListener('input', check);
+  area.addEventListener('keydown', (e) => { if (e.key === 'Enter' && modKey(e)) { e.preventDefault(); ok(); } });
+  const m = modal([
+    el('h2', col.label ?? col.name), area, err,
+    el('div.modal-actions',
+      col.notnull ? null : el('button.btn', { on: { click: () => { m.close(); put(null); } } }, tr('NULL にする')),
+      el('button.btn', { on: { click: () => m.close() } }, tr('キャンセル')),
+      el('button.btn.primary', { title: `${MOD}Enter`, on: { click: ok } }, 'OK')),
+  ], { onClose: back });
+  if (pretty) check();
+  area.focus();
 }
 
 /**
