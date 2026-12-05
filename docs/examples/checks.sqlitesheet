@@ -1,0 +1,10 @@
+{
+  "format": "sqlite-sheet",
+  "version": 1,
+  "db": "checks.sqlite",
+  "sheets": [
+    { "type": "table", "name": "task" },
+    { "type": "table", "name": "tag" },
+    { "type": "view", "name": "v_task" }
+  ]
+}
