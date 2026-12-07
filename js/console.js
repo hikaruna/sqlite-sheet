@@ -26,11 +26,21 @@ export class SqlConsole {
   }
 
   build() {
-    this.input = el('textarea.console-input.mono', {
-      spellcheck: false, rows: 4,
-      placeholder: tr('SQL を入力（Ctrl+Enter で実行、Ctrl+↑↓ で履歴）\n例: CREATE INDEX … / CREATE VIEW … AS SELECT … / UPDATE … SET …'),
-      on: { keydown: (e) => this.onKey(e) },
-    });
+    const ph = tr('SQL を入力（Ctrl+Enter で実行、Ctrl+↑↓ で履歴）\n例: CREATE INDEX … / CREATE VIEW … AS SELECT … / UPDATE … SET …');
+    // まずは素の入力欄で使えるようにして、エディタ（CodeMirror）が読めたら差し替える。
+    // エディタを読めない（初めて開いたのがオフラインだったなど）ときも、素の入力欄のまま使える
+    const ta = el('textarea.console-ta.mono', { spellcheck: false, rows: 4, placeholder: ph, on: { keydown: (e) => this.onKey(e) } });
+    this.input = el('div.console-input.mono', ta);
+    this.editor = textareaEditor(ta);
+    import('./sql-editor.js').then(({ createSqlEditor }) => {
+      const text = this.editor.getValue();
+      const focused = document.activeElement === ta;
+      ta.remove();
+      this.editor = createSqlEditor(this.input, { placeholder: ph, onRun: () => this.run(), onHistory: (dir) => this.historyStep(dir) });
+      if (text) this.editor.setValue(text);
+      if (this.schema) this.editor.setSchema(this.schema);
+      if (focused) this.editor.focus();
+    }, (e) => console.warn('[console] エディタを読めないので、素の入力欄で使います', e));
     this.status = el('span.console-status');
     this.out = el('div.console-out', { on: { scroll: () => { if (this.atBottom()) this.setUnseen(0); } } });
     this.tabsEl = el('div.console-tabs');
@@ -65,34 +75,52 @@ export class SqlConsole {
     const show = force ?? this.host.hidden;
     this.host.hidden = !show;
     document.body.classList.toggle('console-open', show);
-    if (show) { this.input.focus(); this.renderOut(); }
+    if (show) { this.editor.focus(); this.renderOut(); }
     return show;
   }
 
   insert(text) {
     this.toggle(true);
-    this.input.value = text;
-    this.input.focus();
+    this.editor.setValue(text);
+    this.editor.focus();
   }
 
+  /** 補完に使う表・ビューと列を、開いている DB から読み直す（DB を開いたとき・スキーマが変わったとき） */
+  async refreshSchema() {
+    try {
+      const { rows } = await db.query(`SELECT m.name, p.name FROM sqlite_schema m JOIN pragma_table_info(m.name) p
+        WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY m.name, p.cid`);
+      const schema = {};
+      for (const [t, c] of rows) (schema[t] ??= []).push(c);
+      this.schema = schema;
+      this.editor.setSchema(schema);
+    } catch (e) { console.warn('[console] 補完の表を読めません', e); }
+  }
+
+  /** 入力の履歴をたどる。dir: -1 古い方へ / +1 新しい方へ。入れる文を返す（履歴がなければ undefined） */
+  historyStep(dir) {
+    if (!this.history.length) return undefined;
+    this.hIdx = dir < 0 ? Math.min(this.history.length - 1, this.hIdx + 1) : Math.max(-1, this.hIdx - 1);
+    return this.hIdx < 0 ? '' : this.history[this.history.length - 1 - this.hIdx];
+  }
+
+  /** 素の入力欄（エディタを読めないとき）のキー操作 */
   onKey(e) {
+    const ta = e.currentTarget;
     if (modKey(e) && e.key === 'Enter') { e.preventDefault(); this.run(); return; }
     if (modKey(e) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
-      if (!this.history.length) return;
-      if (e.key === 'ArrowUp') this.hIdx = Math.min(this.history.length - 1, this.hIdx + 1);
-      else this.hIdx = Math.max(-1, this.hIdx - 1);
-      this.input.value = this.hIdx < 0 ? '' : this.history[this.history.length - 1 - this.hIdx];
+      const text = this.historyStep(e.key === 'ArrowUp' ? -1 : 1);
+      if (text !== undefined) ta.value = text;
     }
     if (e.key === 'Tab') {
       e.preventDefault();
-      this.input.setRangeText('  ', this.input.selectionStart, this.input.selectionEnd, 'end');
+      ta.setRangeText('  ', ta.selectionStart, ta.selectionEnd, 'end');
     }
   }
 
   async run() {
-    const sql = (this.input.selectionStart !== this.input.selectionEnd
-      ? this.input.value.slice(this.input.selectionStart, this.input.selectionEnd) : this.input.value).trim();
+    const sql = (this.editor.getSelection() || this.editor.getValue()).trim();
     if (!sql) return;
     this.history = this.history.filter((h) => h !== sql);
     this.history.push(sql);
@@ -191,7 +219,7 @@ export class SqlConsole {
     return el('div.log-item', {
       class: [it.error ? 'err' : '', it.undone ? 'undone' : ''].join(' ').trim(),
       title: tr('クリックで入力欄にコピー'),
-      on: { click: () => { this.input.value = inline(it.sql, it.bind); this.input.focus(); } },
+      on: { click: () => { this.editor.setValue(inline(it.sql, it.bind)); this.editor.focus(); } },
     },
     el('span.log-src', { gui: 'GUI', console: 'SQL', undo: tr('元に戻す'), redo: tr('やり直し') }[it.source] || it.source),
     el('span.log-time', it.at.toLocaleTimeString()),
@@ -228,6 +256,17 @@ export class SqlConsole {
 }
 
 const LOG_LIMIT = 500;
+
+/** 素の入力欄を、エディタと同じ形で扱う */
+function textareaEditor(ta) {
+  return {
+    getValue: () => ta.value,
+    setValue: (text) => { ta.value = text; },
+    getSelection: () => ta.value.slice(ta.selectionStart, ta.selectionEnd),
+    focus: () => ta.focus(),
+    setSchema: () => {},
+  };
+}
 
 function loadHistory() { try { return JSON.parse(localStorage.getItem('sql-history') || '[]'); } catch { return []; } }
 function saveHistory(h) { try { localStorage.setItem('sql-history', JSON.stringify(h)); } catch { /* 無視 */ } }

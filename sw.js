@@ -10,7 +10,7 @@ const SHELL = [
   // 「サンプル」の中身（オフラインでも作れるように）
   ...['sample', 'met', 'images', 'views'].flatMap((f) => [`docs/examples/${f}.sqlitesheet`, `docs/examples/${f}.sqlite`]),
   ...['blob', 'console', 'db-client', 'db-worker', 'design-panel', 'files', 'grid', 'i18n', 'locales/en', 'main', 'project', 'protect',
-    'schema', 'sources', 'store', 'triggers', 'txmarks', 'ui', 'undo', 'version'].map((f) => `js/${f}.js`),
+    'schema', 'sources', 'sql-editor', 'store', 'triggers', 'txmarks', 'ui', 'undo', 'version'].map((f) => `js/${f}.js`),
 ];
 
 self.addEventListener('install', (e) => {

@@ -2192,6 +2192,7 @@ async function refreshObjects() {
   // シート全体が保護されている表（タブに 🔒 を出す）
   state.lockedSheets = new Set((await db.query(`SELECT tbl_name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'protect_[0-9]*_ins'`)).rows.map(([n]) => n));
   renderTabs();
+  sqlConsole?.refreshSchema(); // SQL コンソールの補完に出す表と列
 }
 
 // シートの並び順は端末ごとに保存（テーブルを作り直しても順番が変わらないように）
