@@ -4711,7 +4711,7 @@ function sizeItem(kind, targets, anchor) {
     if (v == null) return;
     if (col) g.setColsWidth(targets, +v); else await g.setRowsHeight(targets[0], +v);
   };
-  const fit = () => (col ? g.autoFit(targets[0]) : g.autoFitRows(targets[0]));
+  const fit = () => (col ? g.autoFit(targets[0], targets) : g.autoFitRows(targets[0]));
   return {
     label: col ? tr('列の幅を変更…') : tr('行の高さを変更…'), icon: col ? '↔' : '↕',
     // menu はクリックで閉じてから action を呼ぶので、次の描画で開き直す

@@ -621,11 +621,10 @@ export class Grid {
   }
 
   /**
-   * 列幅を中身に合わせる（境界線のダブルクリック・ダブルタップ）。選んだ列が複数ならそれぞれを合わせる。
+   * 列幅を中身に合わせる（境界線のダブルクリック・ダブルタップ・メニュー）。targets の列をそれぞれ合わせる。
    * 読み込み済みの行の値がすべて収まる幅にする（見出しは数えない。まだ読んでいない行も数えない）
    */
-  autoFit(c) {
-    const targets = this.resizeCols(c);
+  autoFit(c, targets = this.resizeCols(c)) {
     const befores = Object.fromEntries(targets.map((i) => [this.cols[i].name, this.widths[this.cols[i].name]]));
     for (const i of targets) this.widths[this.cols[i].name] = this.fitWidth(i);
     this.saveWidths(); this.renderHeader(); this.render(); this.afterWidthChange();
