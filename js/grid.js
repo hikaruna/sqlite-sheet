@@ -1115,6 +1115,8 @@ export class Grid {
     if (TOUCH) h.append(this.widthKnob = el('div.gh-knob', { hidden: true, title: tr('ドラッグで幅を変更・ダブルクリックで中身に合わせる'), on: {
       pointerdown: (e) => { this.lastTouch = Date.now(); this.startResize(e, this.range().c1, 'pointer'); },
     } }));
+    // 見出しのセルを選んでいるときの、右下の範囲を広げるつまみ（タッチ端末だけ）
+    if (TOUCH) h.append(this.headHandle = el('div.grid-handle', { hidden: true, on: { pointerdown: (e) => this.startHeadHandleDrag(e) } }));
     if (this.hooks.onAddColumn) {
       h.append(el('button.gh-add', { title: tr('列を追加'), on: { click: (e) => this.hooks.onAddColumn(e.currentTarget) } }, tr('＋')));
     }
@@ -1615,6 +1617,11 @@ export class Grid {
       this.heightKnob.hidden = !knobH;
       if (knobH) Object.assign(this.heightKnob.style, { left: RHW + 'px', top: this.rowY(r1 + 1) + 'px' }); // 左の欄の中に置く
     }
+    if (this.headHandle) {
+      const on = TOUCH && this.byTouch && !!this.headSel && !this.editing;
+      this.headHandle.hidden = !on;
+      if (on) { const { c1: hc } = this.headRange(); Object.assign(this.headHandle.style, { left: (this.shownX(hc) + this.colW(hc)) + 'px', top: this.hh + 'px' }); }
+    }
     if (this.widthKnob) {
       this.widthKnob.hidden = !knobW;
       if (knobW) this.widthKnob.style.left = (this.shownX(c1) + this.colW(c1)) + 'px';
@@ -1906,6 +1913,21 @@ export class Grid {
       if (!h || h.r >= this.rowCount || h.r === end) return;
       end = h.r;
       this.selectRows(Math.min(anchor, end), Math.max(anchor, end));
+    };
+    const up = () => {
+      removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
+      this.lastTouch = Date.now();
+    };
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  }
+
+  /** 見出しのセルの右下のつまみを横にドラッグして、選ぶ見出しのセルを広げる・狭める */
+  startHeadHandleDrag(e) {
+    e.preventDefault(); e.stopPropagation();
+    this.lastTouch = Date.now();
+    const move = (ev) => {
+      const cell = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.gh-cell');
+      if (cell && this.header.contains(cell) && this.headSel && +cell.dataset.c !== this.headSel.b) this.selectHead(+cell.dataset.c, true);
     };
     const up = () => {
       removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up);
