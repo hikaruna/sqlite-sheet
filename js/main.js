@@ -4634,6 +4634,7 @@ function columnDataMenu(c, anchor) {
     ...(names.length ? cellFormatItems() : []),
     ...cellSection('col'),
   ];
+  items.push('-', sizeItem('col', cols, anchor));
   if (isTable && names.length) items.push('-',
     { label: cols.length > 1 ? tr('{0} 列を保護…', [cols.length]) : tr('列を保護…'), icon: '🔒', action: () => protect({ kind: 'cols', cols: names }, at) });
   menu(anchor, [...items, ...linkItems()]);
