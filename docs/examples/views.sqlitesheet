@@ -8,6 +8,7 @@
     { "type": "table", "name": "review" },
     { "type": "view", "name": "v_item" },
     { "type": "view", "name": "v_join" },
+    { "type": "view", "name": "v_review" },
     { "type": "view", "name": "v_ro" }
   ]
 }
