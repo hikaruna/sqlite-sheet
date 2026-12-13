@@ -14,7 +14,7 @@
 - ホームの「✨ サンプル」のメニューに出す4つは `js/main.js` の `SAMPLES` に並べている
 - `docs/examples/sample.*`: 小さな商品の例
 - `docs/examples/images.*`: セルの画像・URL・長い文の見え方を確かめる例（外部の画像と、開けない URL の行はわざと入れている）
-- `docs/examples/views.*`: INSTEAD OF トリガーで編集できるビュー（`v_item`・`v_join`）と、トリガーのない `v_ro`。`review` は `item` を指す表で、ビューのカードの関連（`v_item`・`v_join` の `id` 列から `review` が出る）を確かめるためのもの
+- `docs/examples/views.*`: INSTEAD OF トリガーで編集できるビュー（`v_item`・`v_join`）と、トリガーのない `v_ro`（`category_id` は外部キーから来た列で、読み取り専用でもラベルとリンクが出るのを確かめる）。`review` は `item` を指す表で、ビューのカードの関連（`v_item`・`v_join` の `id` 列から `review` が出る）を確かめるためのもの。`v_review`（review JOIN item、UPDATE のトリガーつき）は、外部キーから来た列（`item_id`）に参照先のラベルとリンクが出るのを確かめるためのもの
 - `docs/examples/checks.*`: 入力の補助を確かめる例。CHECK からの推測（選択肢・チェック・日付・JSON・数）と、プロジェクトの `inputs` の設定（E メール・URL・電話番号、`公開` を数に）。表 `task`・STRICT の表 `tag`（ANY の列で文字の '1' と数の 3。`名前` の `number` は型に合わないので、開くと消える）・元の表をたどる書き込めるビュー `v_task`
 - `docs/examples/met.*`: メトロポリタン美術館のオープンアクセス（ハイライト作品・パブリックドメイン）から作った所蔵品の DB。`時代` の区分（古代〜近代と世紀）はこのサンプルでの決め事
   - 日本語の名前：作品・作者・タグは Wikidata の日本語ラベル（なければ英語のまま）。部門・素材・種類・役割はこのサンプルで付けた訳。元の英語は `原名`・`原題` 列に残す
