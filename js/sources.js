@@ -848,13 +848,15 @@ export async function detectViewKey(name) {
   const tail = /\s+(WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|WINDOW)\b/i.exec(rest);
   const tables = await parseFrom(tail ? rest.slice(0, tail.index) : rest);
   if (!tables) return null;
-  if (tables.some((t, i) => tables.findIndex((x) => sameName(x.name, t.name)) !== i)) return null;
+  // 同じ表を2回使っていると、その表の列は出どころ（表の名前だけ）でどちらの別名か見分けられない。
+  // その表の列は手がかりにしない（ほかの表の主キーでキーが決まるなら、それでよい）
+  const twice = (t) => tables.filter((x) => sameName(x.name, t.name)).length > 1;
 
   // ビューの列ごとの出どころ（開けないビューならキーなし）
   const origins = await db.columnOrigins(`SELECT * FROM ${q(name)}`).catch(() => null);
   if (!origins) return null;
   // 表 t の列 col が出ているビューの列名（出ていなければ null）
-  const direct = (t, col) => origins.find((o) => sameName(o.table, t.name) && sameName(o.column, col))?.name ?? null;
+  const direct = (t, col) => (!t || twice(t) ? null : origins.find((o) => sameName(o.table, t.name) && sameName(o.column, col))?.name ?? null);
   // 出ていなくても、INNER JOIN の ON で等しいと決まる列が出ていれば、その列で代わりにする
   const byAlias = (alias) => tables.find((x) => sameName(x.alias, alias));
   const outName = (t, col) => {
@@ -894,7 +896,7 @@ export async function detectViewKey(name) {
   }
 
   // 表 t の主キーの列が全部出ていれば、その出力の列名の配列（主キーのない表なら null）
-  const pkOut = (t) => (t.pk.length ? t.pk.map((c) => outName(t, c)) : null);
+  const pkOut = (t) => (t.pk.length && !twice(t) ? t.pk.map((c) => outName(t, c)) : null);
   // 2) 重ならない表（key-preserved）の主キー
   for (const t of tables.filter((x) => x.preserved)) {
     const out = unique(pkOut(t));
@@ -903,6 +905,15 @@ export async function detectViewKey(name) {
   // 3) 重ならない表がない（一の側を残す OUTER JOIN・多対多・キーでない列での JOIN）：すべての表の主キーの組
   const all = tables.map(pkOut);
   return all.every(Boolean) ? unique(all.flat()) : null;
+}
+
+/** 単純なビューの FROM・JOIN に出てくる表の名前（重なりなし）。読めなければ null */
+export async function viewFromTables(name) {
+  const rest = await simpleViewFrom(name).catch(() => null);
+  if (rest == null) return null;
+  const tail = /\s+(WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|WINDOW)\b/i.exec(rest);
+  const tables = await parseFrom(tail ? rest.slice(0, tail.index) : rest).catch(() => null);
+  return tables ? tables.map((t) => t.name).filter((n, i, a) => a.findIndex((x) => sameName(x, n)) === i) : null;
 }
 
 /** 表の主キーの列（複合なら全部、宣言の順）。主キーのない表（rowid だけ）は []、表が無い（ビューを含む）なら undefined */
@@ -1009,14 +1020,28 @@ export class ViewSource extends QuerySource {
     // 無い列をキーにしていたら、キーなし（読み取り専用）
     if (this.keyCols.some((k) => !this.columns.some((c) => !c.agg && c.name === k))) { this.keyCols = []; this.editable = false; }
     const n = this.keyCols.length;
-    // キーの印は、書き込みのトリガーがあるときだけ（トリガーがなければキーは使わない）
-    if (this.hasTriggers) for (const c of this.columns) {
+    // キーの印（キーは書き込みとカードの関連に使う）
+    for (const c of this.columns) {
       if (c.agg || !this.keyCols.includes(c.name)) continue;
       c.badges = [...(c.badges || []), { text: n > 1 ? `🔑${this.keyCols.indexOf(c.name) + 1}` : '🔑', cls: 'pk', title: tr('ビューのキー') }];
     }
-    if (this.hasTriggers) await this.followOrigins();
+    await this.followOrigins();
+    this.mainTable = this.findMainTable();
     this.assignHints();
     return this;
+  }
+
+  /**
+   * 主役の表：キーの列の出どころが全部同じ表で、その表の主キーをちょうど覆うなら、その表の名前。ほかは null。
+   * ビューの1行は主役の表の1行にあたる（カードの関連は、最初は主役の表のものだけ出す）
+   */
+  findMainTable() {
+    if (!this.keyCols.length) return null;
+    const os = this.keyCols.map((k) => this.columns.find((c) => !c.agg && c.name === k)?.origin);
+    if (os.some((o) => !o) || os.some((o) => o.table !== os[0].table)) return null;
+    const pk = this.originModels.get(os[0].table)?.pk || [];
+    const cols = os.map((o) => o.column.toLowerCase());
+    return pk.length === cols.length && pk.every((p) => cols.includes(p.toLowerCase())) ? os[0].table : null;
   }
 
   /**
@@ -1051,12 +1076,12 @@ export class ViewSource extends QuerySource {
    * byTrigger の列（トリガーが値を決める列）には当てはめない
    */
   async followOrigins() {
+    const models = (this.originModels = new Map());
     const from = await simpleViewFrom(this.name).catch(() => null);
     if (from == null || /\bGROUP\s+BY\b/i.test(from)) return;
     const origins = await db.columnOrigins(this.sql).catch(() => null);
     if (!origins) return;
     this.followed = true; // 単純なビュー（列ごとに元の表の列をたどった）
-    const models = new Map();
     for (const c of this.columns) {
       if (c.agg) continue;
       const o = origins.find((x) => x.name === c.name);
@@ -1068,7 +1093,8 @@ export class ViewSource extends QuerySource {
       const auto = m.rowidAlias === mc.name;
       c.origin = { table: m.name, column: mc.name, dflt: mc.defaultSql ?? null, auto, notnull: !!mc.notnull,
         required: !!mc.notnull && mc.defaultSql == null && !auto };
-      if (this.byTrigger.includes(c.name)) continue;
+      // 決まりを当てはめるのは書き込めるとき（トリガーがある）だけ。出どころは関連にも使うので、いつでも持つ
+      if (!this.hasTriggers || this.byTrigger.includes(c.name)) continue;
       // 入力の補助も元の表の列から（assignHints で、表の列と同じ関数で決める）
       c.originInput = { table: m.name, def: { name: mc.name, check: mc.check, checks: m.checks, type: mc.type, strict: !!m.strict } };
       Object.assign(c, { dflt: c.origin.dflt, auto, notnull: c.origin.notnull, required: c.origin.required });
