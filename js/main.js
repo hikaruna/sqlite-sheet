@@ -5595,15 +5595,15 @@ function viewWriteSection(key) {
 }
 
 /**
- * 設計パネルの「カードの関連」の節：行を開いたときにカードの下に出す関連を選ぶ（フラットな並び）。
- * 下に列の出どころの一覧があり、たどれない列には元の列を教えられる。選ぶとすぐ効く（元に戻せる）
+ * 設計パネルの「カードの関連」の節：行を開いたときにカードの下に出す関連を、ビューの列ごとの木で選ぶ。
+ * 木に出すのは、関連のある列（下に関連のチェック）と、出どころをたどれない列（元の列を選ぶ欄。選ぶと下に関連が出る）。
+ * 出どころが分かっていて関連もない列は、最後に1行でまとめる。選ぶとすぐ効く（元に戻せる）
  */
 function viewRelSection(key) {
   const s = state.source;
   if (!s) return [];
   const v = viewOf(key);
-  const list = el('div.vr-rows', el('p.muted.sm', tr('読み込み中…')));
-  const originsBox = el('div.vo-rows');
+  const tree = el('div.vr-tree', el('p.muted.sm', tr('読み込み中…')));
   const reset = el('button.btn.link.sm', { type: 'button', on: { click: () => {
     v.hiddenRelations = []; v.shownRelations = []; v.relOrigins = [];
     apply();
@@ -5624,42 +5624,42 @@ function viewRelSection(key) {
     else if (rel.on0 && !on) v.hiddenRelations = [...v.hiddenRelations, id];
     apply();
   };
-  // つながり：直接なら「相手の表.列 → ビューの列」、中間テーブル越しなら「中間テーブル 経由 → ビューの列」
-  const link = (rel) => (rel.via ? tr('{0} 経由 → {1}', [rel.table, rel.from]) : `${rel.table}.${rel.col} → ${rel.from}`);
+  /** たどれない列 c の元の列を選ぶ欄（選択肢は、外部キーで指されている列） */
+  const originSelect = (c, targets) => {
+    const cur = (v.relOrigins || []).find(([vc]) => vc === c.name);
+    return el('select.input.sm', { 'aria-label': tr('「{0}」の元の列', [c.name]), on: { change: (e) => {
+      const rest = (v.relOrigins || []).filter(([vc]) => vc !== c.name);
+      v.relOrigins = e.target.value ? [...rest, [c.name, ...JSON.parse(e.target.value)]] : rest;
+      apply();
+    } } },
+      el('option', { value: '' }, tr('たどれません（選ぶと関連に使えます）')),
+      ...targets.map(([t, col]) => el('option', { value: JSON.stringify([t, col]), selected: !!cur && cur[1] === t && cur[2] === col }, `${t}.${col}`)));
+  };
   async function draw() {
-    const token = (list._token = (list._token || 0) + 1);
+    const token = (tree._token = (tree._token || 0) + 1);
     let rels = [], targets = [];
     try { [rels, targets] = await Promise.all([viewRelations(s), fkTargets()]); } catch { /* 出せるものなし */ }
-    if (list._token !== token) return;
-    list.replaceChildren(...(rels.length ? rels.map((rel) => el('label.vr-row',
-      el('input', { type: 'checkbox', checked: viewRelOn(v, rel), on: { change: (e) => setRel(rel, e.target.checked) } }),
-      el('span', relTable(rel)), el('span.muted.mono.sm', link(rel))))
-      : [el('p.muted.sm', tr('このビューの列を指している表がありません。'))]));
+    if (tree._token !== token) return;
+    const nodes = [], quiet = [];
+    for (const c of s.columns.filter((x) => !x.agg)) {
+      const mine = rels.filter((r) => r.from === c.name);
+      if (!mine.length && c.origin) { quiet.push(`${c.name}（${c.origin.table}.${c.origin.column}）`); continue; }
+      nodes.push(el('div.vr-col', el('span.mono.sm', c.name),
+        c.origin ? el('span.muted.mono.sm', `${c.origin.table}.${c.origin.column}`) : originSelect(c, targets)));
+      // 子：相手の表と、相手のどの列でつながるか（中間テーブル越しなら、その中間テーブル）
+      for (const rel of mine) nodes.push(el('label.vr-row',
+        el('input', { type: 'checkbox', checked: viewRelOn(v, rel), on: { change: (e) => setRel(rel, e.target.checked) } }),
+        el('span', relTable(rel)), el('span.muted.sm', rel.via ? tr('{0} 経由', [rel.table]) : tr('{0} で', [rel.col]))));
+    }
+    if (!rels.length) nodes.unshift(el('p.muted.sm', tr('このビューの列を指している表がありません。')));
+    if (quiet.length) nodes.push(el('p.muted.sm.vr-quiet', tr('関連のない列：{0}', [quiet.join(tr('、'))])));
+    tree.replaceChildren(...nodes);
     reset.hidden = !(v.hiddenRelations || []).some((r) => r.length === 3) && !(v.shownRelations || []).length && !(v.relOrigins || []).length;
-    // 列の出どころ：たどれた列は「表.列」、たどれない列は元の列を選べる
-    originsBox.replaceChildren(...s.columns.filter((c) => !c.agg).map((c) => {
-      let right;
-      if (c.origin) right = el('span.muted.mono.sm', `${c.origin.table}.${c.origin.column}`);
-      else {
-        const cur = (v.relOrigins || []).find(([vc]) => vc === c.name);
-        right = el('select.input.sm', { 'aria-label': tr('「{0}」の元の列', [c.name]), on: { change: (e) => {
-          const rest = (v.relOrigins || []).filter(([vc]) => vc !== c.name);
-          v.relOrigins = e.target.value ? [...rest, [c.name, ...JSON.parse(e.target.value)]] : rest;
-          apply();
-        } } },
-          el('option', { value: '' }, tr('たどれません（選ぶと関連に使えます）')),
-          ...targets.map(([t, col]) => el('option', { value: JSON.stringify([t, col]), selected: !!cur && cur[1] === t && cur[2] === col }, `${t}.${col}`)));
-      }
-      return [el('span.mono.sm', c.name), right];
-    }).flat());
   }
   draw();
   return [
     el('div.vr-lead', el('p.muted.sm', tr('行を開いたとき、チェックした表をカードの下に出します。')), reset),
-    list,
-    el('div.dp-sub-wrap', el('h4.dp-sub', tr('列の出どころ'))),
-    el('p.muted.sm', tr('関連は、列の値で相手の表を探します。元の列をたどれない列（UNION や式の列）は、どの表の列の値かを選べます。')),
-    originsBox,
+    tree,
   ];
 }
 

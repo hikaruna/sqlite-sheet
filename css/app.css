@@ -1414,10 +1414,11 @@ textarea.form-input { resize: none; overflow: hidden; line-height: 20px; min-hei
 .vin-row { display: grid; gap: 2px; }
 .vin-row > div { overflow-wrap: anywhere; min-width: 0; }
 .vin-row select { width: 100%; min-width: 0; }
-/* 設計パネルの「カードの関連」：関連の並び（チェック・相手の表・つながり）と、列ごとの出どころ（列名・元の列） */
+/* 設計パネルの「カードの関連」：ビューの列（列名・元の列か選ぶ欄）の下に、その列からたどれる関連（チェック・相手の表・つながり） */
 .vr-lead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-.vr-rows { display: grid; gap: 2px; margin: 4px 0 8px; }
-.vr-row { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: baseline; padding: 3px 0; cursor: pointer; }
+.vr-tree { display: grid; gap: 2px; margin: 4px 0 8px; }
+.vr-col { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: baseline; padding-top: 6px; }
+.vr-col > * { overflow-wrap: anywhere; min-width: 0; }
+.vr-row { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: baseline; padding: 2px 0 2px 18px; cursor: pointer; }
 .vr-row > span { overflow-wrap: anywhere; min-width: 0; }
-.vo-rows { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; margin-top: 6px; }
-.vo-rows > span, .vo-rows > select { overflow-wrap: anywhere; min-width: 0; }
+.vr-quiet { margin-top: 8px; }
