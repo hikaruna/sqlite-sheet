@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, shownRelations?, summary?, group?, viewKey?, viewColumns?, inputs?, sheetHidden? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, shownRelations?, relOrigins?, summary?, group?, viewKey?, viewColumns?, inputs?, sheetHidden? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
@@ -113,7 +113,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'shownRelations', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'shownRelations', 'relOrigins', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -296,8 +296,9 @@ export function cleanSheetView(s) {
     if (hidden.length) out.hidden = hidden;
   }
   // 関連：表は [表, 列]、ビューは [ビューの列, 表, 列]。hiddenRelations は最初は出るものを隠したもの、
-  // shownRelations（ビューだけ）は最初は出ないものを出したもの
-  for (const [k, lens] of [['hiddenRelations', [2, 3]], ['shownRelations', [3]]]) {
+  // shownRelations（ビューだけ）は最初は出ないものを出したもの。
+  // relOrigins（ビューだけ）は、出どころをたどれない列に教えた元の列 [ビューの列, 表, 列]
+  for (const [k, lens] of [['hiddenRelations', [2, 3]], ['shownRelations', [3]], ['relOrigins', [3]]]) {
     if (!Array.isArray(s[k])) continue;
     const ok = s[k].filter((r) => Array.isArray(r) && lens.includes(r.length) && r.every((x) => typeof x === 'string' && x));
     const rels = [...new Map(ok.map((r) => [JSON.stringify(r), r])).values()];
@@ -310,7 +311,7 @@ export function cleanSheetView(s) {
   return Object.keys(out).length ? out : null;
 }
 
-/** シートの sort・filter・mode・hidden・hiddenRelations・shownRelations・summary → ビューの { sorts, filters, mode, hidden, hiddenRelations, shownRelations, summary } */
+/** シートの sort・filter・mode・hidden・hiddenRelations・shownRelations・relOrigins・summary → ビューの { sorts, filters, mode, hidden, hiddenRelations, shownRelations, relOrigins, summary } */
 export function sheetViewToView(sv) {
   return {
     sorts: (sv?.sort || []).map(parseGroupKey).filter(Boolean),
@@ -319,11 +320,12 @@ export function sheetViewToView(sv) {
     hidden: sv?.hidden || [],
     hiddenRelations: sv?.hiddenRelations || [],
     shownRelations: sv?.shownRelations || [],
+    relOrigins: sv?.relOrigins || [],
     summary: sv?.summary || {},
   };
 }
 
-/** ビュー → シートの sort・filter・mode・hidden・hiddenRelations・shownRelations・summary（どれも無ければ null） */
+/** ビュー → シートの sort・filter・mode・hidden・hiddenRelations・shownRelations・relOrigins・summary（どれも無ければ null） */
 export function viewToSheetView(v) {
   return cleanSheetView({
     sort: (v.sorts || []).map((x) => `${x.col}:${x.dir}`),
@@ -332,6 +334,7 @@ export function viewToSheetView(v) {
     hidden: v.hidden,
     hiddenRelations: v.hiddenRelations,
     shownRelations: v.shownRelations,
+    relOrigins: v.relOrigins,
     summary: v.summary,
   });
 }

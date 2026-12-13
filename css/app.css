@@ -1414,15 +1414,10 @@ textarea.form-input { resize: none; overflow: hidden; line-height: 20px; min-hei
 .vin-row { display: grid; gap: 2px; }
 .vin-row > div { overflow-wrap: anywhere; min-width: 0; }
 .vin-row select { width: 100%; min-width: 0; }
-/* 設計パネルの「行と列」：列ごとの出どころ（列名・元の表の列・印） */
-.vo-rows { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 10px; align-items: baseline; margin-top: 6px; }
-.vo-rows > span { overflow-wrap: anywhere; min-width: 0; }
-.vo-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.vo-tag { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 4px; color: var(--text-2); background: var(--surface-3); }
-.vo-tag.main { color: var(--accent); background: var(--accent-soft, var(--surface-3)); }
-.vo-tag.key { color: var(--accent); background: none; box-shadow: inset 0 0 0 1px var(--accent); }
-/* 列の表示と集計：ビューの関連は出発の列ごとにまとめる */
-.rel-group { display: flex; align-items: baseline; gap: 6px; padding: 8px 0 2px; font-size: 12px; }
-.rel-group .mono { font-family: var(--mono); }
-.cols-row.rel-in-group { padding-left: 14px; }
-.rel-hint { padding: 6px 0; }
+/* 設計パネルの「カードの関連」：関連の並び（チェック・相手の表・つながり）と、列ごとの出どころ（列名・元の列） */
+.vr-lead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.vr-rows { display: grid; gap: 2px; margin: 4px 0 8px; }
+.vr-row { display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: baseline; padding: 3px 0; cursor: pointer; }
+.vr-row > span { overflow-wrap: anywhere; min-width: 0; }
+.vo-rows { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; margin-top: 6px; }
+.vo-rows > span, .vo-rows > select { overflow-wrap: anywhere; min-width: 0; }

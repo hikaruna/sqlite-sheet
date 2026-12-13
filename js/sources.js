@@ -1020,28 +1020,15 @@ export class ViewSource extends QuerySource {
     // 無い列をキーにしていたら、キーなし（読み取り専用）
     if (this.keyCols.some((k) => !this.columns.some((c) => !c.agg && c.name === k))) { this.keyCols = []; this.editable = false; }
     const n = this.keyCols.length;
-    // キーの印（キーは書き込みとカードの関連に使う）
-    for (const c of this.columns) {
+    // キーの印は、書き込みのトリガーがあるときだけ（トリガーがなければキーは使わない）
+    if (this.hasTriggers) for (const c of this.columns) {
       if (c.agg || !this.keyCols.includes(c.name)) continue;
       c.badges = [...(c.badges || []), { text: n > 1 ? `🔑${this.keyCols.indexOf(c.name) + 1}` : '🔑', cls: 'pk', title: tr('ビューのキー') }];
     }
+    // 出どころはカードの関連にも使うので、トリガーがなくてもたどる
     await this.followOrigins();
-    this.mainTable = this.findMainTable();
     this.assignHints();
     return this;
-  }
-
-  /**
-   * 主役の表：キーの列の出どころが全部同じ表で、その表の主キーをちょうど覆うなら、その表の名前。ほかは null。
-   * ビューの1行は主役の表の1行にあたる（カードの関連は、最初は主役の表のものだけ出す）
-   */
-  findMainTable() {
-    if (!this.keyCols.length) return null;
-    const os = this.keyCols.map((k) => this.columns.find((c) => !c.agg && c.name === k)?.origin);
-    if (os.some((o) => !o) || os.some((o) => o.table !== os[0].table)) return null;
-    const pk = this.originModels.get(os[0].table)?.pk || [];
-    const cols = os.map((o) => o.column.toLowerCase());
-    return pk.length === cols.length && pk.every((p) => cols.includes(p.toLowerCase())) ? os[0].table : null;
   }
 
   /**
@@ -1076,12 +1063,12 @@ export class ViewSource extends QuerySource {
    * byTrigger の列（トリガーが値を決める列）には当てはめない
    */
   async followOrigins() {
-    const models = (this.originModels = new Map());
     const from = await simpleViewFrom(this.name).catch(() => null);
     if (from == null || /\bGROUP\s+BY\b/i.test(from)) return;
     const origins = await db.columnOrigins(this.sql).catch(() => null);
     if (!origins) return;
     this.followed = true; // 単純なビュー（列ごとに元の表の列をたどった）
+    const models = new Map();
     for (const c of this.columns) {
       if (c.agg) continue;
       const o = origins.find((x) => x.name === c.name);
