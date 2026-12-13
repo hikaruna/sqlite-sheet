@@ -1005,6 +1005,7 @@ export class ViewSource extends QuerySource {
     this.inputs = inputs;
     this.tableInputs = tableInputs;
     this.editable = keyCols.length > 0 && this.hasTriggers;
+    this.labelCols = new Map(); // 列名 → 参照先の行のラベルの SQL 式（TableSource と同じ。開く側が init の後に入れる）
   }
 
   /** 書き込みの INSTEAD OF トリガーがあるか */
@@ -1080,6 +1081,12 @@ export class ViewSource extends QuerySource {
       const auto = m.rowidAlias === mc.name;
       c.origin = { table: m.name, column: mc.name, dflt: mc.defaultSql ?? null, auto, notnull: !!mc.notnull,
         required: !!mc.notnull && mc.defaultSql == null && !auto };
+      // 出どころが1列の外部キーなら、表の列と同じく参照先を持つ（ラベル・参照先を開く・参照先から選ぶ）
+      const f = m.fks.find((x) => x.cols.length === 1 && sameName(x.cols[0], mc.name));
+      if (f) {
+        c.fk = { table: f.table, refCol: f.refCols[0], cols: [c.name], refCols: f.refCols };
+        c.badges = [...(c.badges || []), { text: '→', cls: 'fk', title: tr('外部キー → {0}({1})', [f.table, f.refCols.join(', ')]) }];
+      }
       // 決まりを当てはめるのは書き込めるとき（トリガーがある）だけ。出どころは関連にも使うので、いつでも持つ
       if (!this.hasTriggers || this.byTrigger.includes(c.name)) continue;
       // 入力の補助も元の表の列から（assignHints で、表の列と同じ関数で決める）
@@ -1099,6 +1106,22 @@ export class ViewSource extends QuerySource {
   async fetch(offset, limit) {
     const rows = await super.fetch(offset, limit);
     if (this.canWrite) for (const r of rows) r.key = this.keyOf(r.values);
+    return this.withLabels(rows);
+  }
+
+  /** 外部キーの列の、参照先の行のラベルを rows の labels に入れる（列ごとに、出てくる値をまとめて引く） */
+  async withLabels(rows) {
+    for (const r of rows) r.labels = {};
+    for (const [c, col] of this.columns.entries()) {
+      const lx = col.fk && this.labelCols.get(col.name);
+      if (!lx) continue;
+      const vals = [...new Set(rows.map((r) => r.values[c]).filter((v) => v != null && !(v instanceof Uint8Array)))];
+      if (!vals.length) continue;
+      // TableSource.labelSql と同じ比べ方（参照先の列の型・照合順序で比べる）で、渡した値ごとに引く
+      const res = await db.readQuery(`SELECT __v.column1, (SELECT ${lx} FROM ${q(col.fk.table)} AS __l0 WHERE __l0.${q(col.fk.refCol)} = __v.column1 LIMIT 1) FROM (VALUES ${vals.map(() => '(?)').join(', ')}) AS __v`, vals);
+      const byVal = new Map(res.rows);
+      for (const r of rows) if (r.values[c] != null) r.labels[c] = byVal.get(r.values[c]) ?? null;
+    }
     return rows;
   }
 
@@ -1132,7 +1155,7 @@ export class ViewSource extends QuerySource {
       if (!raw) return null;
       values = this.order.map((i) => (i < raw.length ? raw[i] : null));
     }
-    return { values, key: this.keyOf(values) };
+    return (await this.withLabels([{ values, key: this.keyOf(values) }]))[0];
   }
 
   /** 今の並べ替え・絞り込みで、その行が何行目か（0 始まり）。見えなければ null */

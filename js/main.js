@@ -2649,10 +2649,10 @@ function mapGroupCols(v, to) {
 }
 
 /** 外部キーの列ごとに、参照先の行のラベルの SQL 式（参照先の別名は __l0）。たどる先は labels.js */
-async function labelColumns(model) {
+async function labelColumns(fks) {
   const map = new Map(), cache = new Map();
   // 複合外部キーは組の最初の列にだけ出す（ほかの列にも同じラベルが並ぶとうるさい）
-  for (const f of model.fks) {
+  for (const f of fks) {
     if (map.has(f.cols[0])) continue;
     const x = await labelExpr(db, state.dbName, f.table, '__l0', f.refCols[0], { cache });
     if (x) map.set(f.cols[0], x);
@@ -2715,7 +2715,7 @@ async function showSheet(key, { keepView = true } = {}) {
       const has = (c) => state.model.columns.some((x) => x.name === c);
       view.sorts = view.sorts.filter((x) => has(x.col)); view.filters = view.filters.filter((x) => has(x.col));
       mapGroupCols(view, (c) => (has(c) ? c : null));
-      state.source = new TableSource(state.dbName, state.model, view, await labelColumns(state.model), project.readInputs(state.dbName, key));
+      state.source = new TableSource(state.dbName, state.model, view, await labelColumns(state.model.fks), project.readInputs(state.dbName, key));
       dropBadInputs(key, state.source);
       state.prots = readProtections(state.model);
       state.source.protect = protectionChecker(state.source.model, state.prots); // 列の番号はグリッドの並び（source.model）で数える
@@ -2727,6 +2727,8 @@ async function showSheet(key, { keepView = true } = {}) {
         // トリガーが無くても ViewSource にして、キーの列に印を付ける（書き込めるかは ViewSource が決める）
         state.source = await new ViewSource(`${state.dbName}/${key}`, name, view, await viewWriteOps(name), state.viewKey.cols,
           project.readViewColumns(state.dbName, key).byTrigger, project.readInputs(state.dbName, key), (t) => project.readInputs(state.dbName, 't:' + t)).init();
+        // 出どころが外部キーの列（col.fk）にも、表と同じく参照先のラベルを出す
+        state.source.labelCols = await labelColumns(state.source.columns.filter((c) => c.fk).map((c) => c.fk));
         dropBadInputs(key, state.source);
         state.source.onNotice = (m) => toast(m, 'info', 6000);
       } else {
@@ -2888,7 +2890,7 @@ function dropBadInputs(key, source) {
 /** 表 table の Source（ラベル列と保護つき） */
 async function tableSourceFor(table, view) {
   const model = await readTable(table);
-  const source = new TableSource(state.dbName, model, view, await labelColumns(model), project.readInputs(state.dbName, 't:' + table));
+  const source = new TableSource(state.dbName, model, view, await labelColumns(model.fks), project.readInputs(state.dbName, 't:' + table));
   dropBadInputs('t:' + table, source);
   const prots = readProtections(model);
   source.protect = protectionChecker(source.model, prots);
@@ -4261,12 +4263,13 @@ function gridHooks(kind) {
     onBlobEdit: (r, c) => blobMenu(r, c),
     onBlobView: (r, c) => viewBlob(r, c),
     onProtectedEdit: (prots) => toast(tr('🔒 {0}（{1}）', [prots[0].note || tr('保護されています'), describe(state.model, prots[0])])),
-    onCellCtrlClick: isTable ? (r, c, row) => {
+    // 外部キーの列（表の列と、出どころが外部キーのビューの列）なら参照先へ
+    onCellCtrlClick: (r, c, row) => {
       const col = state.source.columns[c];
-      if (!col.fk || row.values[c] == null) return false;
+      if (!col?.fk || row.values[c] == null) return false;
       jumpToRef(col.fk, row.values[c]);
       return true;
-    } : null,
+    },
     // 値を選ぶ（外部キー・入力の補助）。表でも書き込めるビューでも（出すかは Grid.canPick が決める）
     onPick: (r, c, anchor) => valuePicker(r, c, anchor),
     onDeleteRows: isTable || (state.source?.editable && state.source?.ops?.delete) ? () => deleteSelectedRows() : null,
@@ -5182,10 +5185,10 @@ async function cellMenu(pos, range) {
   if (isTable) {
     items.push(...rangeItems());
     if (r !== g.newRowIndex) items.push('-', { label: single ? tr('セルを保護…') : tr('範囲を保護…'), icon: '🔒', action: () => protectSelection(pos) }, ...unprotectHere());
-    const col = state.source.columns[c];
-    const v = g.rowAt(r)?.values[c];
-    if (single && col?.fk && v != null) items.push('-', { label: tr('参照先の行を開く（{0}）', [col.fk.table]), icon: '→', kbd: tr('{0}クリック', [MOD]), action: () => jumpToRef(col.fk, v) });
   }
+  const col = state.source.columns[c];
+  const v = g.rowAt(r)?.values[c];
+  if (single && col?.fk && v != null) items.push('-', { label: tr('参照先の行を開く（{0}）', [col.fk.table]), icon: '→', kbd: tr('{0}クリック', [MOD]), action: () => jumpToRef(col.fk, v) });
   items.push(...linkItems());
   menu(pos, items);
 }
