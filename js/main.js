@@ -2624,6 +2624,9 @@ async function renameSchema({ fromTable, toTable, cols }) {
     view.summary = Object.fromEntries(Object.entries(view.summary || {}).map(([c, k]) => [ren(c), k]));
     mapGroupCols(view, ren);
     saveView(toKey);
+    // 比べる元の形も新しい名前に（でないと、次の再表示で改名がビューの変更として記録される）
+    viewSnaps.delete(fromKey);
+    viewSnaps.set(toKey, viewSnap(view));
   }
   try {
     // この表が外部キーで指している表のシートの「隠す関連」も、新しい表の名前と列名へ
@@ -2666,6 +2669,21 @@ async function renameSchema({ fromTable, toTable, cols }) {
   } catch { /* 見た目の設定なので失敗しても続ける */ }
   await refreshObjects();
   if (wasOpen) await showSheet(toKey, { keepView: true });
+}
+
+/** 表や列の名前を変えて、元に戻すに積む（設計パネルと列見出しのメニューの両方から） */
+async function renameWithUndo(r) {
+  await renameSchema(r);
+  const back = { fromTable: r.toTable, toTable: r.fromTable, cols: r.cols.map(([a, b]) => [b, a]) };
+  undo.push({
+    label: r.cols.length
+      ? tr('「{0}」の列名の変更（{1}）', [r.toTable, r.cols.map(([a, b]) => `${a}→${b}`).join(tr('、'))])
+      : tr('テーブル「{0}」→「{1}」の名前の変更', [r.fromTable, r.toTable]),
+    undoSheet: 't:' + r.fromTable, redoSheet: 't:' + r.toTable,
+    undoCols: r.cols.map(([a]) => a), redoCols: r.cols.map(([, b]) => b),
+    undoFn: () => renameSchema(back),
+    redoFn: () => renameSchema(r),
+  });
 }
 
 async function deleteSheet(key) {
@@ -4899,14 +4917,9 @@ async function renameColumn(name, anchor) {
     validate: (v) => !v ? tr('名前を入力してください') : v !== name && state.model.columns.some((c) => c.name === v) ? tr('「{0}」は既にあります', [v]) : null,
   });
   if (!to || to === name) return;
+  const table = state.model.name;
   try {
-    await db.exec(`ALTER TABLE ${q(state.model.name)} RENAME COLUMN ${q(name)} TO ${q(to)}`);
-    const v = viewOf(state.key);
-    v.sorts.forEach((s) => { if (s.col === name) s.col = to; });
-    v.filters.forEach((f) => { if (f.col === name) f.col = to; });
-    mapGroupCols(v, (c) => (c === name ? to : c));
-    renameInput(state.key, name, to);
-    await reloadSheet();
+    await renameWithUndo({ fromTable: table, toTable: table, cols: [[name, to]] });
   } catch (e) { toast(friendlyError(e.message), 'error'); }
 }
 
@@ -5878,19 +5891,7 @@ function updatePanel(focusCol) {
     tab: prev?.tab,
     onClose: () => togglePanel(false),
     // 名前だけの変更は元に戻せる（それ以外の設計の変更は、今までどおり記録を消す）
-    onRename: async (r) => {
-      await renameSchema(r);
-      const back = { fromTable: r.toTable, toTable: r.fromTable, cols: r.cols.map(([a, b]) => [b, a]) };
-      undo.push({
-        label: r.cols.length
-          ? tr('「{0}」の列名の変更（{1}）', [r.toTable, r.cols.map(([a, b]) => `${a}→${b}`).join(tr('、'))])
-          : tr('テーブル「{0}」→「{1}」の名前の変更', [r.fromTable, r.toTable]),
-        undoSheet: 't:' + r.fromTable, redoSheet: 't:' + r.toTable,
-        undoCols: r.cols.map(([a]) => a), redoCols: r.cols.map(([, b]) => b),
-        undoFn: () => renameSchema(back),
-        redoFn: () => renameSchema(r),
-      });
-    },
+    onRename: renameWithUndo,
     onApplied: async (newName, opts) => {
       if (!opts?.quiet) undo.clear();
       const key = 't:' + newName;
