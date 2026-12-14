@@ -5,8 +5,12 @@ import { EditorView, keymap, placeholder, drawSelection } from '@codemirror/view
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import { indentOnInput, indentUnit, bracketMatching, syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, acceptCompletion } from '@codemirror/autocomplete';
-import { sql, SQLite } from '@codemirror/lang-sql';
+import { sql, SQLite, SQLDialect } from '@codemirror/lang-sql';
 import { tags as t } from '@lezer/highlight';
+
+// SQLite の方言を直したもの。補完で名前を囲む引用符を、正式な " にする（元は MySQL 互換の ` が先）。
+// また SQLite の名前は大文字小文字を区別しないので、大文字を含むだけの名前は囲まない
+const dialect = SQLDialect.define({ ...SQLite.spec, identifierQuotes: '"`', caseInsensitiveIdentifiers: true });
 
 // 色はアプリの変数から取るので、ダークモードにもそのまま合う
 const highlight = HighlightStyle.define([
@@ -43,7 +47,7 @@ const theme = EditorView.theme({
  */
 export function createSqlEditor(parent, { placeholder: ph, onRun, onHistory, onChange, columns, label = 'SQL' }) {
   const lang = new Compartment();
-  const langOf = (schema) => sql({ dialect: SQLite, schema, upperCaseKeywords: true });
+  const langOf = (schema) => sql({ dialect, schema, upperCaseKeywords: true });
   // 列の名前の補完。SQL の言語の補完は英数字の語でしか働かないので、かなや漢字の名前も拾えるよう自前で出す
   const colSource = (cx) => {
     const w = cx.matchBefore(/[\p{L}\p{N}_$]+/u);
