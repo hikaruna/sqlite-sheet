@@ -3,9 +3,9 @@ import { t as tr, lang, LANGS, setLang, locale } from './i18n.js';
 import { db, q } from './db-client.js';
 import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, narrow, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
-import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, cellText, titleText, rowTitle } from './grid.js';
+import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, titleText, rowTitle } from './grid.js';
 import { FormView } from './form.js';
-import { GalleryView } from './gallery.js';
+import { GalleryView, CardFace } from './gallery.js';
 import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
 import { parseTsv } from './clipboard.js';
 import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, viewFromTables, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
@@ -3393,8 +3393,8 @@ async function renderRelated(form, box, i) {
     const hiddenRels = viewOf('t:' + model.name).hiddenRelations || [];
     rels = rels.filter((rel) => !isRelHidden(hiddenRels, rel));
   }
-  const hosts = [];
-  box._cleanup = () => { for (const h of hosts) h.remove(); hosts.length = 0; };
+  const hosts = [], faces = [];
+  box._cleanup = () => { for (const h of hosts) h.remove(); for (const f of faces) f.release(); hosts.length = faces.length = 0; };
   const ones = [], cards = [];
   for (const rel of rels) {
     // 値はビューなら出発の列、表なら指されている列から
@@ -3424,14 +3424,20 @@ async function renderRelated(form, box, i) {
       ones.push(el('div.form-field.rel-one', el('div.form-label', el('span.form-name', ...relTitleEl(rel))), cell));
       continue;
     }
-    // 自分を指している外部キーの列は、どの行も今の行なので出さない
-    const shown = rg.cols.map((col, cc) => cc).filter((cc) => rel.via || rg.cols[cc].name !== rel.col);
-    const table = el('table.rel-table',
-      el('thead', el('tr', shown.map((cc) => el('th', rg.cols[cc].name)))),
-      el('tbody', rows.map((r, k) => el('tr', { on: { click: () => openRelatedRow(i, rel, value, k) } }, shown.map((cc) => el('td', cellText(r, cc)))))));
+    // has many：カードの一覧と同じ部品の、サムネイルと題名だけの見た目で並べる（自分を指している外部キーの列は、どの行も今の行なので出さない）
+    const face = new CardFace(rg, { design: 'compact', labelColumn: page.labelColumn, hideColumn: rel.via ? null : rel.col });
+    faces.push(face);
+    await face.pickColumns();
+    if (box._token !== token) return;
+    const used = new Set();
+    const list = el('div.rel-list', rows.map((_, k) => {
+      const card = el('button.g-card', { on: { click: () => openRelatedRow(i, rel, value, k) } });
+      face.fill(card, k, used);
+      return card;
+    }));
     cards.push(el('section.rel-card',
       el('div.rel-head', el('span.rel-title', ...relTitleEl(rel)), el('span.rel-count', String(n))),
-      n ? el('div.rel-scroll', table) : el('div.rel-empty.muted', tr('まだありません')),
+      n ? list : el('div.rel-empty.muted', tr('まだありません')),
       el('div.rel-actions',
         // AppSheet にならい、PC は Expand、スマホは View
         n > 0 ? el('button.btn.sm.link.rel-expand', { on: { click: () => openRelatedList(i, rel, value) } }, el('span.re-pc', tr('Expand')), el('span.re-sp', tr('View'))) : null,
