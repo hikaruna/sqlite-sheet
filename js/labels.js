@@ -24,6 +24,12 @@ async function tableInfo(db, table, cache) {
       const byId = new Map();
       for (const [id, from, t, to] of rows) (byId.get(id) || byId.set(id, []).get(id)).push({ from, t, to });
       for (const parts of byId.values()) {
+        // to が NULL（参照先の主キーを暗黙に指す）なら、参照先の主キーの順で補う
+        if (parts.some((p) => p.to == null)) {
+          const pk = (await db.query('SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk', [parts[0].t])).rows.map((r) => r[0]);
+          if (pk.length !== parts.length) continue;
+          parts.forEach((p, i) => { p.to = pk[i]; });
+        }
         const pairs = parts.map(({ from, to }) => ({ from, to }));
         for (const p of parts) if (!fks.has(p.from)) fks.set(p.from, { table: p.t, refCol: p.to, pairs });
       }
