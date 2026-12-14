@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, labelColumn?, sort?, filter?, mode?, hidden?, hiddenRelations?, shownRelations?, relOrigins?, summary?, group?, viewKey?, viewColumns?, inputs?, sheetHidden? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, label?, sort?, filter?, mode?, hidden?, hiddenRelations?, shownRelations?, relOrigins?, summary?, group?, viewKey?, viewColumns?, inputs?, sheetHidden? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
@@ -50,10 +50,12 @@ export function parseKey(k) {
   return path;
 }
 
-/** 値をそのまま（文字列で）書く所か。それ以外は JSON で書く */
+/** 値をそのまま（文字列で）書く所か。それ以外は JSON で書く（labelColumn は古い形。読むためだけに残す） */
 function isStringPath(path) {
   if (path.length === 1) return ['format', 'db', 'db_embed', 'project'].includes(path[0]);
-  return path.length === 3 && path[0] === 'sheets' && typeof path[1] === 'number' && ['type', 'name', 'sql', 'labelColumn', 'mode'].includes(path[2]);
+  if (path[0] !== 'sheets' || typeof path[1] !== 'number') return false;
+  if (path.length === 4) return path[2] === 'label' && ['column', 'sql'].includes(path[3]);
+  return path.length === 3 && ['type', 'name', 'sql', 'mode', 'labelColumn'].includes(path[2]);
 }
 
 /**
@@ -113,7 +115,7 @@ function keyOf(path) {
 export function sheetsToParams(sheets) {
   const out = [];
   sheets.forEach((s, i) => {
-    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'labelColumn', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'shownRelations', 'relOrigins', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden']) {
+    for (const k of ['type', 'name', 'sql', 'widths', 'heights', 'headHeight', 'headWrap', 'summaryHeight', 'format', 'label', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'shownRelations', 'relOrigins', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden']) {
       if (s[k] == null) continue;
       out.push([`sheets[${i}][${k}]`, typeof s[k] === 'string' ? s[k] : JSON.stringify(s[k])]);
     }
@@ -168,7 +170,9 @@ export function cleanSheets(list) {
       }
       if (Object.keys(f).length) x.format = f;
     }
-    if (typeof s.labelColumn === 'string' && s.labelColumn) x.labelColumn = s.labelColumn;
+    // ラベル：label（{ column } か { sql }）。古い形の labelColumn も読む
+    const lb = cleanLabel(s.label) ?? cleanLabel(typeof s.labelColumn === 'string' ? { column: s.labelColumn } : null);
+    if (lb) x.label = lb;
     const sv = cleanSheetView(s);
     if (sv) Object.assign(x, sv);
     const g = cleanGroup(s.group);
@@ -468,6 +472,27 @@ export function writeInputs(dbKey, key, v) {
   try { if (x) localStorage.setItem('inputs:' + sheetKey(dbKey, key), JSON.stringify(x)); else localStorage.removeItem('inputs:' + sheetKey(dbKey, key)); } catch { /* 無視 */ }
 }
 
+/** ラベルの設定 { column } か { sql }（どちらか1つ）。違う形なら null（自動） */
+export function cleanLabel(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  if (typeof v.sql === 'string' && v.sql.trim()) return { sql: v.sql.trim() };
+  if (typeof v.column === 'string' && v.column) return { column: v.column };
+  return null;
+}
+
+/** 端末に保存したラベル（label:<DB>/<シート>）。古い版は列名をそのまま入れていた */
+export function readLabel(dbKey, key) {
+  let raw;
+  try { raw = localStorage.getItem('label:' + sheetKey(dbKey, key)); } catch { return null; }
+  if (!raw) return null;
+  try { const v = JSON.parse(raw); if (v && typeof v === 'object') return cleanLabel(v); } catch { /* 古い形 */ }
+  return { column: raw };
+}
+export function writeLabel(dbKey, key, v) {
+  const x = cleanLabel(v);
+  try { if (x) localStorage.setItem('label:' + sheetKey(dbKey, key), JSON.stringify(x)); else localStorage.removeItem('label:' + sheetKey(dbKey, key)); } catch { /* 無視 */ }
+}
+
 /** 文字列の短い指紋（長いデータをそのままキーにしない） */
 export function fingerprint(str) {
   let h = 0x811c9dc5;
@@ -524,7 +549,8 @@ export function collectSheets(dbKey, keys, queries) {
       if (cells.length) f[name] = cells;
     }
     if (Object.keys(f).length) s.format = f;
-    try { const lc = localStorage.getItem('label:' + sk); if (lc) s.labelColumn = lc; } catch { /* 無視 */ }
+    const lb = readLabel(dbKey, key);
+    if (lb) s.label = lb;
     const sv = readSheetView(dbKey, key);
     if (sv) Object.assign(s, sv);
     const g = readGroup(dbKey, key);
@@ -542,7 +568,7 @@ export function collectSheets(dbKey, keys, queries) {
 
 /**
  * sheets を端末側の設定に入れる（読み込んだばかりの DB に使う。前の値は呼ぶ側で消しておく）。
- * クエリシートの一覧・シートの並びと非表示・列の幅・行の高さ・セルの書式・ラベル列。pkOf(テーブル名) は主キーの列名（無い表なら null）
+ * クエリシートの一覧・シートの並びと非表示・列の幅・行の高さ・セルの書式・ラベル。pkOf(テーブル名) は主キーの列名（無い表なら null）
  */
 export async function applySheets(dbKey, sheets, pkOf) {
   writeJson('queries:' + dbKey, sheets.filter((s) => s.type === 'query').map(({ name, sql }) => ({ name, sql })));
@@ -551,8 +577,8 @@ export async function applySheets(dbKey, sheets, pkOf) {
   if (hidden.length) writeJson('hidden:' + dbKey, hidden);
   for (const s of sheets) {
     const key = TYPES[s.type] + ':' + s.name, sk = sheetKey(dbKey, key);
-    // ラベル列は列名だけ（無い列なら使うときに自動に戻る）
-    if (s.labelColumn) try { localStorage.setItem('label:' + sk, s.labelColumn); } catch { /* 無視 */ }
+    // ラベルは列名か式だけ（無い列・エラーになる式なら使うときに自動に戻る）
+    if (s.label) writeLabel(dbKey, key, s.label);
     // グループも列名だけ（無い列は開くときに外す）
     if (s.group) writeGroup(dbKey, key, s.group);
     const sv = cleanSheetView(s);

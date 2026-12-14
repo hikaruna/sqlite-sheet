@@ -367,7 +367,8 @@ export class TableSource {
     const labels = this.columns.map((c, i) => { const l = this.labelSql(c); return l && `${l} AS __l${i}`; });
     this.labelIdx = labels.map((l) => !!l);
     const key = this.hasRowid ? [`${this.t}._rowid_`] : [];
-    return [...key, ...cols, ...labels.filter(Boolean)].join(', ');
+    // ラベルの式（titleSql）があれば、その値を最後に足す（row.title）
+    return [...key, ...cols, ...labels.filter(Boolean), ...(this.titleSql ? [`(${this.titleSql}) AS __title`] : [])].join(', ');
   }
 
   where() {
@@ -435,6 +436,7 @@ export class TableSource {
     let li = i + n;
     this.labelIdx.forEach((has, c) => { if (has) labels[c] = raw[li++]; });
     const row = { values, labels };
+    if (this.titleSql) row.title = raw[li];
     row.key = key || Object.fromEntries(this.model.pk.map((p) => [p, values[this.model.columns.findIndex((c) => c.name === p)]]));
     return row;
   }
@@ -763,8 +765,18 @@ export class QuerySource {
 
   async fetch(offset, limit) {
     const f = this.from();
-    const r = await db.readQuery(`SELECT *${f.sql}${this.orderBy()} LIMIT ? OFFSET ?`, [...f.bind, limit, offset]);
-    return r.rows.map((raw) => ({ values: this.order.map((i) => raw[i]) }));
+    const r = await db.readQuery(`SELECT *${this.titleCol()}${f.sql}${this.orderBy()} LIMIT ? OFFSET ?`, [...f.bind, limit, offset]);
+    return r.rows.map((raw) => this.toRow(raw));
+  }
+
+  /** ラベルの式（titleSql）の値を足す SELECT の列（無ければ空）。値は行の最後に来る */
+  titleCol() { return this.titleSql ? `, (${this.titleSql}) AS __title` : ''; }
+
+  /** SELECT * に titleCol を足した1行 → { values, title? } */
+  toRow(raw) {
+    const row = { values: this.order.map((i) => (i < raw.length - (this.titleSql ? 1 : 0) ? raw[i] : null)) };
+    if (this.titleSql) row.title = raw[raw.length - 1];
+    return row;
   }
 }
 
@@ -1147,15 +1159,12 @@ export class ViewSource extends QuerySource {
   /** 行を読み直す。集計の列があれば絞り込んだ中での集計（絞り込みから外れた行は、集計なしで読む） */
   async fetchByKey(key) {
     const kw = this.keyWhere(key), f = this.from();
-    let raw = (await db.readQuery(`SELECT * FROM (SELECT *${f.sql}) WHERE ${kw.sql} LIMIT 1`, [...f.bind, ...kw.bind])).rows[0];
-    let values;
-    if (raw) values = this.order.map((i) => raw[i]);
-    else {
-      raw = (await db.readQuery(`SELECT * FROM ${this.t} WHERE ${kw.sql} LIMIT 1`, kw.bind)).rows[0];
-      if (!raw) return null;
-      values = this.order.map((i) => (i < raw.length ? raw[i] : null));
-    }
-    return (await this.withLabels([{ values, key: this.keyOf(values) }]))[0];
+    // 絞り込みから外れた行は、集計なしで読む（集計の列は無いので null）
+    const raw = (await db.readQuery(`SELECT * FROM (SELECT *${this.titleCol()}${f.sql}) WHERE ${kw.sql} LIMIT 1`, [...f.bind, ...kw.bind])).rows[0]
+      ?? (await db.readQuery(`SELECT *${this.titleCol()} FROM ${this.t} WHERE ${kw.sql} LIMIT 1`, kw.bind)).rows[0];
+    if (!raw) return null;
+    const row = this.toRow(raw);
+    return (await this.withLabels([{ ...row, key: this.keyOf(row.values) }]))[0];
   }
 
   /** 今の並べ替え・絞り込みで、その行が何行目か（0 始まり）。見えなければ null */

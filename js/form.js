@@ -191,13 +191,14 @@ export class FormView {
     if (f?.input && !f.input.disabled) f.input.focus({ preventScroll: true });
   }
 
-  /** 行ラベル（シートのラベル列の値。外部キーなら参照先の名前）。新しい行は「新しい行」 */
+  /** 行ラベル（ラベルの式の値か、シートのラベル列の値。外部キーなら参照先の名前）。新しい行は「新しい行」 */
   rowLabel() {
     if (this.isNew) return tr('新しい行');
     const g = this.grid, row = this.row;
+    if (!row) return '';
     const c = g.cols.findIndex((col) => col.name === this.hooks.labelColumn);
-    if (c < 0 || !row) return '';
-    const v = row.labels?.[c] ?? row.values[c];
+    if (!('title' in row) && c < 0) return '';
+    const v = 'title' in row ? row.title : row.labels?.[c] ?? row.values[c];
     // NULL は表のセルと同じく「NULL」と出す（空文字は空のまま）
     return v == null ? NULL_LABEL : v instanceof Uint8Array ? 'BLOB' : String(v);
   }

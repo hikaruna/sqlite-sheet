@@ -160,18 +160,66 @@ addEventListener('keydown', (e) => {
 
 /** メニュー。items: [{label, icon, kbd, danger, disabled, action, remove?: {title, action}}] または '-'（remove は右端のごみ箱） */
 export function menu(anchor, items, opts) {
-  const list = el('div.menu', { role: 'menu' }, items.map((it) => {
-    if (it === '-') return el('div.menu-sep');
-    if (it.header) return el('div.menu-header', it.header);
-    const item = el('button.menu-item', {
-      class: it.danger ? 'danger' : '', disabled: it.disabled,
-      on: { click: () => { closePopover(); it.action?.(); } },
-    }, el('span.mi-icon', it.icon || ''), el('span.mi-label', it.label, it.desc ? el('span.mi-desc', it.desc) : null), it.kbd ? el('kbd', it.kbd) : null);
-    if (!it.remove) return item;
-    return el('div.menu-row', item, el('button.tb-btn.menu-x', { type: 'button', title: it.remove.title, 'aria-label': it.remove.title,
-      on: { click: () => { closePopover(); it.remove.action(); } } }, icon('trash')));
-  }));
-  return popover(anchor, list, opts);
+  return popover(anchor, menuList(items), opts);
+}
+
+/**
+ * メニューの一覧。項目 { label, icon, action, submenu?: () => 項目の配列, backLabel?: 戻るボタンの言葉（省けば label） } など。
+ * submenu の項目は、PC では横にもう1つの一覧を開く（マウスを乗せるか押す）。
+ * 狭い画面（下から出すシート）では、一覧の中身を入れ替え、上に「‹ 戻り先の名前」を出す
+ */
+function menuList(items, back) {
+  let sub = null, timer = 0;
+  const closeSub = () => { clearTimeout(timer); sub?.remove(); sub = null; list.querySelector('.menu-item.open')?.classList.remove('open'); };
+  const openSub = (it, item) => {
+    if (sub && item.classList.contains('open')) return;
+    closeSub();
+    const children = it.submenu();
+    if (narrow.matches) {
+      // シートでは中身を入れ替える（戻ると元の一覧）
+      const next = menuList(children, { label: it.backLabel ?? it.label, list });
+      if (list.classList.contains('sheet-scroll')) next.classList.add('sheet-scroll'); // シートでスクロールする所の印も引き継ぐ
+      list.replaceWith(next);
+      return;
+    }
+    item.classList.add('open');
+    sub = menuList(children);
+    sub.classList.add('menu-sub');
+    list.closest('.popover').append(sub);
+    // 項目の右に開く。入りきらなければ左に。下にはみ出すなら上へずらす
+    const r = item.getBoundingClientRect(), pr = list.closest('.popover').getBoundingClientRect();
+    let x = pr.right - 2;
+    if (x + sub.offsetWidth > innerWidth - 8) x = Math.max(8, pr.left - sub.offsetWidth + 2);
+    const y = Math.max(8, Math.min(r.top - 6, innerHeight - sub.offsetHeight - 8));
+    sub.style.left = x + 'px'; sub.style.top = y + 'px';
+  };
+  const list = el('div.menu', { role: 'menu' },
+    back ? el('button.menu-item.menu-back', { on: { click: () => list.replaceWith(back.list) } }, el('span.mi-icon', '‹'), el('span.mi-label', back.label)) : null,
+    back ? el('div.menu-sep') : null,
+    items.map((it) => {
+      if (it === '-') return el('div.menu-sep');
+      if (it.header) return el('div.menu-header', it.header);
+      if (it.submenu) {
+        const item = el('button.menu-item.has-sub', {
+          disabled: it.disabled, 'aria-haspopup': 'menu',
+          on: {
+            click: () => openSub(it, item),
+            // マウスを乗せて少し待ったら開く（通り過ぎただけでは開かない）
+            mouseenter: () => { clearTimeout(timer); timer = setTimeout(() => openSub(it, item), 150); },
+            mouseleave: () => clearTimeout(timer),
+          },
+        }, el('span.mi-icon', it.icon || ''), el('span.mi-label', it.label), el('span.mi-arrow', '›'));
+        return item;
+      }
+      const item = el('button.menu-item', {
+        class: it.danger ? 'danger' : '', disabled: it.disabled,
+        on: { click: () => { closePopover(); it.action?.(); }, mouseenter: () => { if (sub) { clearTimeout(timer); timer = setTimeout(closeSub, 150); } } },
+      }, el('span.mi-icon', it.icon || ''), el('span.mi-label', it.label, it.desc ? el('span.mi-desc', it.desc) : null), it.kbd ? el('kbd', it.kbd) : null);
+      if (!it.remove) return item;
+      return el('div.menu-row', item, el('button.tb-btn.menu-x', { type: 'button', title: it.remove.title, 'aria-label': it.remove.title,
+        on: { click: () => { closePopover(); it.remove.action(); } } }, icon('trash')));
+    }));
+  return list;
 }
 
 /** 1行入力のポップオーバー。Promise<string|null> */

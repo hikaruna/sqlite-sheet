@@ -4,7 +4,7 @@
 import { t as tr } from './i18n.js';
 import { el, fmtBytes, icon } from './ui.js';
 import { sniff, previewable, imageUrl } from './blob.js';
-import { NULL_LABEL, cellText } from './grid.js';
+import { NULL_LABEL, cellText, titleText } from './grid.js';
 
 const THUMB = 64;    // サムネイルの一辺
 const SUB = 2;       // 題名の下に出す列の数
@@ -12,7 +12,7 @@ const SAMPLE = 50;   // サムネイルの列を決めるために見る行の�
 const BAND = 36;     // グループの帯の高さ
 
 export class GalleryView {
-  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし） } */
+  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし。ラベルが式なら行の title を出す） } */
   constructor(host, grid, hooks = {}) {
     this.host = host;
     this.grid = grid;
@@ -165,7 +165,7 @@ export class GalleryView {
     if (!row) return card;
     if (thumb >= 0) card.append(el('div.g-thumb', this.thumb(row, r, thumb, used)));
     card.append(el('div.g-body',
-      el('div.g-title', title >= 0 ? cellText(row, title) : ''),
+      el('div.g-title', 'title' in row ? titleText(row) : title >= 0 ? cellText(row, title) : ''),
       sub.map((c) => el('div.g-sub', el('span.g-key', g.cols[c].name), el('span.g-val', cellText(row, c))))));
     // 外部キー（値のある最初の列）の参照先を開く「›」。カード自体がボタンなので、中は span で受ける
     const ref = this.hooks.onRef ? g.cols.findIndex((col, c) => col.fk && row.values[c] != null) : -1;

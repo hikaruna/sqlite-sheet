@@ -38,19 +38,30 @@ const theme = EditorView.theme({
 
 /**
  * 入力欄を作る。
- * onRun(): 実行（Ctrl/⌘+Enter）。onHistory(dir): 履歴の前後（-1 古い / +1 新しい）の文を返す（なければ undefined）
+ * onRun(): 実行（Ctrl/⌘+Enter）。onHistory(dir): 履歴の前後（-1 古い / +1 新しい）の文を返す（なければ undefined。省けば履歴なし）。
+ * onChange(): 中身が変わったら呼ぶ。columns: 表の名前を書かずに使う列の名前（日本語の名前も、打ちかけたところから補完する）
  */
-export function createSqlEditor(parent, { placeholder: ph, onRun, onHistory }) {
+export function createSqlEditor(parent, { placeholder: ph, onRun, onHistory, onChange, columns, label = 'SQL' }) {
   const lang = new Compartment();
   const langOf = (schema) => sql({ dialect: SQLite, schema, upperCaseKeywords: true });
+  // 列の名前の補完。SQL の言語の補完は英数字の語でしか働かないので、かなや漢字の名前も拾えるよう自前で出す
+  const colSource = (cx) => {
+    const w = cx.matchBefore(/[\p{L}\p{N}_$]+/u);
+    if (!w && !cx.explicit) return null;
+    return { from: w ? w.from : cx.pos, options: columns.map((c) => ({ label: c, type: 'property', boost: 1,
+      // 空白や記号の入った名前は " で囲んで入れる
+      apply: /^[\p{L}_][\p{L}\p{N}_$]*$/u.test(c) ? c : `"${c.replace(/"/g, '""')}"` })), validFor: /^[\p{L}\p{N}_$]*$/u };
+  };
   const view = new EditorView({
     parent,
     state: EditorState.create({
       extensions: [
         Prec.highest(keymap.of([
           { key: 'Mod-Enter', run: () => { onRun(); return true; } },
-          { key: 'Mod-ArrowUp', run: () => { recall(-1); return true; } },
-          { key: 'Mod-ArrowDown', run: () => { recall(1); return true; } },
+          ...(onHistory ? [
+            { key: 'Mod-ArrowUp', run: () => { recall(-1); return true; } },
+            { key: 'Mod-ArrowDown', run: () => { recall(1); return true; } },
+          ] : []),
         ])),
         history(),
         drawSelection(),
@@ -62,11 +73,13 @@ export function createSqlEditor(parent, { placeholder: ph, onRun, onHistory }) {
         autocompletion({ icons: true }),
         syntaxHighlighting(highlight),
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', 'aria-label': 'SQL' }),
+        EditorView.contentAttributes.of({ spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', 'aria-label': label }),
+        EditorView.updateListener.of((u) => { if (u.docChanged) onChange?.(); }),
         placeholder(ph),
         // Tab：補完の候補が出ていれば選ぶ。出ていなければ字下げ
         keymap.of([{ key: 'Tab', run: acceptCompletion }, ...closeBracketsKeymap, ...completionKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
         lang.of(langOf({})),
+        ...(columns ? [EditorState.languageData.of(() => [{ autocomplete: colSource }])] : []),
         theme,
       ],
     }),

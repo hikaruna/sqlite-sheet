@@ -46,6 +46,13 @@ export function cellText(row, c) {
   return label != null ? el('span.fk-text', el('span.fk-val', String(v)), el('span.fk-label', String(label))) : String(v);
 }
 
+/** ラベルの式の値（row.title）を、セルと同じ見え方で */
+export function titleText(row) {
+  const v = row.title;
+  if (v == null) return el('span.g-null', NULL_LABEL);
+  return v instanceof Uint8Array ? 'BLOB' : String(v);
+}
+
 /** 集計行の集計の種類（シートの設定の summary の値）。num は数の列だけで選べる */
 export const SUMMARY_KINDS = [
   { id: 'count', label: '件数' },

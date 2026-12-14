@@ -147,7 +147,8 @@
           "headWrap": { "type": "array", "items": { "type": "string" }, "description": "見出しを折り返す列の名前。見出しの高さに入りきらない分は切る。無い列は無視する", "example": ["説明"] },
           "summaryHeight": { "type": "number", "exclusiveMinimum": 0, "description": "集計行の高さ(px)。省けば既定の高さ(30)。既定より高くすると、入りきらない中身を折り返す。集計行を出さないときは使わない", "example": 60 },
           "format": { "$ref": "#/components/schemas/CellFormats" },
-          "labelColumn": { "type": "string", "description": "ラベル列。外部キーで参照されたときに、この行の名前として出す列。テーブルのときだけ効く。省けば自動（主キーでない最初の文字の列）。無い列なら自動に戻る", "example": "名前" },
+          "label": { "$ref": "#/components/schemas/Label" },
+          "labelColumn": { "type": "string", "deprecated": true, "description": "古い形のラベル列。`{ \"column\": 列名 }` の `label` と同じに読む。`label` があればそちらを使う。アプリは書き出さない" },
           "sort": { "type": "array", "items": { "type": "string", "pattern": "^.+:(asc|desc)$" }, "description": "並べ替え。`列名:asc` か `列名:desc`。前ほど優先。無い列は開くときに無視する", "example": ["日付:desc"] },
           "filter": { "type": "array", "items": { "$ref": "#/components/schemas/Filter" }, "description": "絞り込み。すべて満たす行に絞る。無い列は開くときに無視する" },
           "mode": { "type": "string", "enum": ["table", "gallery"], "description": "見せ方。`table`：表、`gallery`：カード。省けば表" },
@@ -195,6 +196,15 @@
         "description": "列ごとの入力の補助。`{ 列名: 種類 }`。DB には保存しないアプリの設定で、セル・数式バー・カードの入力のしかたを変える。書かない列は自動（列の CHECK 制約の典型的な形から決める。`IN (…)` は選択肢、`IN (0, 1)` はチェック、`date(列) IS 列` は日付、`json_valid(列)` は JSON、`列 >= 0` は数など）\n\n- `none`：補助を使わない\n- `choice`：CHECK の `列 IN (…)` の値から選ぶ。CHECK に IN がなければ効かない\n- `bool`：☑/☐ で 1 と 0 を切り替える\n- `number`：数字のキーボード（CHECK の下限があれば、それも見る）\n- `date`・`datetime`・`time`：日付・日時・時刻を選ぶ。`YYYY-MM-DD`・`YYYY-MM-DD HH:MM:SS`・`HH:MM:SS` で入れる\n- `json`：整形して見せ、誤りを示す窓で編集する\n- `email`・`url`・`tel`：それぞれの入力のキーボード\n- STRICT の表では、列の型に合う種類だけが効く（ANY の列はどれでも）。ほかの表ではどれでも効く\n- 効かない設定（型に合わない・選択肢なのに CHECK に IN がない）は、開いたときに消して自動に戻す。無い列は無視する\n- 形に合わない値には印を付けて知らせるだけで、入力は止めない（止めるのは DB の CHECK だけ）\n- ビューの列は、ビューの設定 → 元の表の列の設定 → 元の表の CHECK の順に使う（元の表の列をたどれるのは `viewColumns` と同じ列）",
         "additionalProperties": { "type": "string", "enum": ["none", "choice", "bool", "number", "date", "datetime", "time", "json", "email", "url", "tel"] },
         "example": { "状態": "choice", "メール": "email", "数量": "none" }
+      },
+      "Label": {
+        "type": "object",
+        "description": "ラベル。シートの行を何と呼ぶか。テーブルなら外部キーで参照されたときにこの行の名前として出し、どのシートでもカードの題名にする。`column` か `sql` のどちらか1つを書く。省けば自動（主キーでない最初の文字の列）\n\n- `column`：ラベルにする列。外部キーの列なら、参照先の行のラベルをたどる。無い列なら自動に戻る\n- `sql`：ラベルにする SQL の式。行ごとの値を出す式で、列の名前はそのまま書く（表の名前を付けて書くことはできない）。クエリシートではクエリの結果の列名を使う。集計の関数は使えない。エラーになる式なら自動に戻る（式は残す）",
+        "properties": {
+          "column": { "type": "string", "description": "ラベルにする列の名前", "example": "名前" },
+          "sql": { "type": "string", "description": "ラベルにする SQL の式", "example": "姓 || ' ' || 名" }
+        },
+        "oneOf": [{ "required": ["column"] }, { "required": ["sql"] }]
       },
       "Group": {
         "type": "object",
@@ -249,7 +259,7 @@
   "x-sections": [
     {
       "title": "ブラケット記法",
-      "body": "URL のキーは、JSON でのたどり方をそのまま書いたものです。`sheets[1].widths.名前` は `sheets[1][widths][名前]` です。\n\n- 配列の要素は番号 `[n]`（0 以上の整数）で指します。**番号は並び順に使うだけ**なので、飛んでいてもかまいません（`sheets[0]`・`sheets[5]`・`sheets[10]` は、この順の3つの要素）。番号のない `[]` は使えません\n- オブジェクトのメンバーは名前 `[名前]` で指します。名前に `[` や `]` が入るときや、数字だけの名前は、JSON の文字列にして書きます：`sheets[0][widths][\"a[1]\"]=120`\n- 読むときは、`[` `]` がそのままでも `%5B` `%5D` にエンコードされていても受け付けます。アプリが作る URL では、そのまま書きます\n\n値の書き方：\n\n- **型が文字列のキー**（`type`・`name`・`sql`・`labelColumn`・`mode`・`db`・`db_embed`・`project`・`format`）の値は、そのまま書きます（URL のエンコードだけをします）\n- **それ以外**（数値・配列・オブジェクト）は JSON で書きます\n- 道筋はどの深さで止めてもかまいません。止めた所から下は、まとめて JSON で書きます。次の2行は同じ意味です\n\n```\nsheets[0][heights][0]=[[42],96]&sheets[0][heights][1]=[[43],60]\nsheets[0][heights]=[[[42],96],[[43],60]]\n```\n\n- 同じ所を2通りに書いたとき（`sheets[0][widths]=…` と `sheets[0][widths][名前]=…` の両方など）や、同じキーを2回書いたときはエラーにします\n- アプリの共有ダイアログが作る URL では、短くするために `format`・`version` と、見た目の細かい設定（`widths`・`heights`・`headHeight`・`headWrap`・`format`（書式）・`labelColumn`）を省きます。また、含めないことにしたクエリシートは入りません。省かずに手で書いたものも、そのとおりに読みます"
+      "body": "URL のキーは、JSON でのたどり方をそのまま書いたものです。`sheets[1].widths.名前` は `sheets[1][widths][名前]` です。\n\n- 配列の要素は番号 `[n]`（0 以上の整数）で指します。**番号は並び順に使うだけ**なので、飛んでいてもかまいません（`sheets[0]`・`sheets[5]`・`sheets[10]` は、この順の3つの要素）。番号のない `[]` は使えません\n- オブジェクトのメンバーは名前 `[名前]` で指します。名前に `[` や `]` が入るときや、数字だけの名前は、JSON の文字列にして書きます：`sheets[0][widths][\"a[1]\"]=120`\n- 読むときは、`[` `]` がそのままでも `%5B` `%5D` にエンコードされていても受け付けます。アプリが作る URL では、そのまま書きます\n\n値の書き方：\n\n- **型が文字列のキー**（`type`・`name`・`sql`・`mode`・`label` の `column` と `sql`・`labelColumn`（古い形）・`db`・`db_embed`・`project`・`format`）の値は、そのまま書きます（URL のエンコードだけをします）\n- **それ以外**（数値・配列・オブジェクト）は JSON で書きます\n- 道筋はどの深さで止めてもかまいません。止めた所から下は、まとめて JSON で書きます。次の2行は同じ意味です\n\n```\nsheets[0][heights][0]=[[42],96]&sheets[0][heights][1]=[[43],60]\nsheets[0][heights]=[[[42],96],[[43],60]]\n```\n\n- 同じ所を2通りに書いたとき（`sheets[0][widths]=…` と `sheets[0][widths][名前]=…` の両方など）や、同じキーを2回書いたときはエラーにします\n- アプリの共有ダイアログが作る URL では、短くするために `format`・`version` と、見た目の細かい設定（`widths`・`heights`・`headHeight`・`headWrap`・`format`（書式））を省きます。また、含めないことにしたクエリシートは入りません。省かずに手で書いたものも、そのとおりに読みます"
     },
     {
       "title": "一緒に書けるキー",

@@ -1,19 +1,11 @@
-// ラベル列：シートの行を何と呼ぶか（外部キーで参照されたときに出す名前）
-// シートごとに列を1つ選ぶ（端末側 label:<DB>/<シート>）。選んでいなければ自動（主キーでない最初の文字の列）。
+// ラベル：シートの行を何と呼ぶか（外部キーで参照されたときの名前・カードの題名）
+// シートごとに、列を1つ選ぶか（{ column }）、SQL の式を書く（{ sql }）。どちらも無ければ自動（主キーでない最初の文字の列）。
+// 端末側は label:<DB>/<シート>（読み書きは project.js）。無い列・エラーになる式なら自動に戻る。
 // 外部キーの列を選んだら、参照先の行のラベルをたどる。たどり先は副問い合わせにして、行を読む SELECT の中に入れる
 import { q } from './db-client.js';
+import { t as tr } from './i18n.js';
 import { affinity } from './schema.js';
-
-const keyOf = (dbName, table) => `label:${dbName}/${table}`;
-
-/** 選んだラベル列の名前（自動なら null） */
-export function getLabelColumn(dbName, table) {
-  try { return localStorage.getItem(keyOf(dbName, table)) || null; } catch { return null; }
-}
-
-export function setLabelColumn(dbName, table, col) {
-  try { col ? localStorage.setItem(keyOf(dbName, table), col) : localStorage.removeItem(keyOf(dbName, table)); } catch { /* 無視 */ }
-}
+import { readLabel } from './project.js';
 
 /** 表の列の情報：{ cols: [{name, type, pk}], fks: Map(列名 → {table, refCol}) } */
 async function tableInfo(db, table, cache) {
@@ -41,22 +33,44 @@ export function autoLabel(cols, except) {
 }
 
 /**
- * 表 table のラベル列の名前（設定が無いか、無い列なら自動）。except は自動のときに避ける列
+ * ラベルの式 sql のエラー（使えれば null）。from は行を読む FROM（' FROM …'）。
+ * 式は行ごとの値を出すものだけ（集計の関数で1行にまとめるものは使えない）
  */
-export async function labelColumnOf(db, dbName, table, except, cache = new Map()) {
+export async function labelSqlError(db, sql, from) {
+  try { await db.readQuery(`SELECT (${sql})${from} LIMIT 0`); } catch (e) { return String(e?.message ?? e); }
+  // 集計の関数（count など）は LIMIT 0 でも通るので、GROUP BY の形で確かめる
+  try { await db.readQuery(`SELECT 1${from} GROUP BY (${sql}) LIMIT 0`); } catch { return tr('集計の関数（count・sum など）は使えません'); }
+  return null;
+}
+
+/**
+ * 表 table のラベル { col: 列の名前, sql: 式 }（どちらか1つ。どちらも無ければ null）。
+ * 選んだ列が無い・式がエラーなら自動。except は自動のときに避ける列
+ */
+export async function labelOf(db, dbName, table, except, cache = new Map()) {
   const info = await tableInfo(db, table, cache);
   if (!info) return null;
-  const set = getLabelColumn(dbName, table);
-  return set && info.cols.some((c) => c.name === set) ? set : autoLabel(info.cols, except);
+  const set = readLabel(dbName, 't:' + table);
+  if (set?.sql) {
+    const k = 'sql:' + table;
+    if (!cache.has(k)) cache.set(k, await labelSqlError(db, set.sql, ` FROM ${q(table)} AS __lv`));
+    if (!cache.get(k)) return { sql: set.sql };
+  }
+  if (set?.column && info.cols.some((c) => c.name === set.column)) return { col: set.column };
+  const col = autoLabel(info.cols, except);
+  return col ? { col } : null;
 }
 
 /**
  * 表 table の行のラベルの SQL 式。alias はその表の別名（式はこの別名の列を指す）。
- * except は参照してきた列（自動のときに避ける）。たどれなければ null
+ * except は参照してきた列（自動のときに避ける）。たどれなければ null。
+ * 式のラベルは、そのまま括弧で包む（列の名前は、そのすぐ外の FROM の表の別名 alias の列になる）
  */
 export async function labelExpr(db, dbName, table, alias, except, { cache = new Map(), seen = new Set(), depth = 0 } = {}) {
-  const col = await labelColumnOf(db, dbName, table, except, cache);
-  if (!col) return null;
+  const lb = await labelOf(db, dbName, table, except, cache);
+  if (!lb) return null;
+  if (lb.sql) return `(${lb.sql})`;
+  const col = lb.col;
   const own = `${alias}.${q(col)}`;
   const fk = (await tableInfo(db, table, cache))?.fks.get(col);
   // 外部キーなら参照先のラベルへ。循環したら（または深すぎたら）値そのもの
