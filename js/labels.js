@@ -8,7 +8,10 @@ import { t as tr } from './i18n.js';
 import { affinity } from './schema.js';
 import { readLabel } from './project.js';
 
-/** 表の列の情報：{ cols: [{name, type, pk}], fks: Map(列名 → {table, refCol}) }。pk は主キーの中の順（1から。主キーでなければ 0） */
+/**
+ * 表の列の情報：{ cols: [{name, type, pk}], fks: Map(列名 → {table, refCol, pairs}) }。pk は主キーの中の順（1から。主キーでなければ 0）。
+ * 複合外部キーは組のどの列からも引け、pairs に組の列すべて [{ from, to }] を持つ
+ */
 async function tableInfo(db, table, cache) {
   if (cache.has(table)) return cache.get(table);
   let info = null;
@@ -20,7 +23,10 @@ async function tableInfo(db, table, cache) {
       const rows = (await db.query('SELECT id, "from", "table", "to" FROM pragma_foreign_key_list(?)', [table])).rows;
       const byId = new Map();
       for (const [id, from, t, to] of rows) (byId.get(id) || byId.set(id, []).get(id)).push({ from, t, to });
-      for (const parts of byId.values()) if (parts.length === 1) fks.set(parts[0].from, { table: parts[0].t, refCol: parts[0].to });
+      for (const parts of byId.values()) {
+        const pairs = parts.map(({ from, to }) => ({ from, to }));
+        for (const p of parts) if (!fks.has(p.from)) fks.set(p.from, { table: p.t, refCol: p.to, pairs });
+      }
       info = { cols, fks };
     }
   } catch { /* 無い表 */ }
@@ -92,7 +98,9 @@ export async function labelExpr(db, dbName, table, alias, except, { cache = new 
     const sub = `__l${depth + 1}`;
     const inner = await labelExpr(db, dbName, fk.table, sub, fk.refCol, { cache, seen: new Set([...seen, table]), depth: depth + 1 });
     if (!inner) return own;
-    return `COALESCE((SELECT ${inner} FROM ${q(fk.table)} AS ${sub} WHERE ${sub}.${q(fk.refCol)} = ${own} LIMIT 1), ${own})`;
+    // 複合外部キーは組の列すべてで突き合わせる
+    const where = fk.pairs.map(({ from, to }) => `${sub}.${q(to)} = ${alias}.${q(from)}`).join(' AND ');
+    return `COALESCE((SELECT ${inner} FROM ${q(fk.table)} AS ${sub} WHERE ${where} LIMIT 1), ${own})`;
   };
   if (lb.col) return colExpr(lb.col);
   if (lb.keys.length === 1) return colExpr(lb.keys[0]);
