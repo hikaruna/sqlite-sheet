@@ -760,7 +760,10 @@
   },
   {
    "type": "table",
-   "name": "作者"
+   "name": "作者",
+   "label": {
+    "sql": "名前 || IFNULL('（' || 生年 || '〜' || IFNULL(没年, '') || '）', '')"
+   }
   },
   {
    "type": "table",
