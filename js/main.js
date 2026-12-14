@@ -3,7 +3,7 @@ import { t as tr, lang, LANGS, setLang, locale } from './i18n.js';
 import { db, q } from './db-client.js';
 import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, narrow, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
-import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, cellText, titleText } from './grid.js';
+import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, cellText, titleText, rowTitle } from './grid.js';
 import { FormView } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
@@ -3413,9 +3413,9 @@ async function renderRelated(form, box, i) {
       // has one：外部キーの欄と同じ形（1件ならラベル＋「›」、0件なら「なし」＋「＋ 追加」）
       const cell = el('div.form-value');
       if (rows[0]) {
-        // 相手の行のラベル（式の値か、ラベル列の値。どちらも無ければキー）
+        // 相手の行の題名（無ければキー）
         const lc = rg.cols.findIndex((x) => x.name === page.labelColumn);
-        cell.append('title' in rows[0] ? titleText(rows[0]) : lc >= 0 ? cellText(rows[0], lc) : String(rows[0].key ?? ''),
+        cell.append(rowTitle(rows[0], lc) ?? String(rows[0].key ?? ''),
           el('button.form-ref', { title: tr('開く'), 'aria-label': tr('開く'), on: { click: () => openRelatedRow(i, rel, value, 0) } }, icon('ref')));
       } else {
         cell.append(el('span.muted', tr('なし')),

@@ -53,6 +53,12 @@ export function titleText(row) {
   return v instanceof Uint8Array ? 'BLOB' : String(v);
 }
 
+/** 行の題名：ラベルの式の値（row.title）か、ラベル列 c の値。どちらも無ければ null */
+export function rowTitle(row, c) {
+  if ('title' in row) return titleText(row);
+  return c >= 0 ? cellText(row, c) : null;
+}
+
 /** 集計行の集計の種類（シートの設定の summary の値）。num は数の列だけで選べる */
 export const SUMMARY_KINDS = [
   { id: 'count', label: '件数' },

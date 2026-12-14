@@ -4,20 +4,96 @@
 import { t as tr } from './i18n.js';
 import { el, fmtBytes, icon } from './ui.js';
 import { sniff, previewable, imageUrl } from './blob.js';
-import { NULL_LABEL, cellText, titleText } from './grid.js';
+import { NULL_LABEL, cellText, rowTitle } from './grid.js';
 
 const THUMB = 64;    // サムネイルの一辺
-const SUB = 2;       // 題名の下に出す列の数
 const SAMPLE = 50;   // サムネイルの列を決めるために見る行の数
 const BAND = 36;     // グループの帯の高さ
 
+// カードの見た目：sub は題名の下に出す列の数
+const DESIGNS = {
+  full: { sub: 2 },   // サムネイル・題名・その下の列（カードの一覧）
+  compact: { sub: 0 }, // サムネイルと題名だけ（カードの関連）
+};
+
+/**
+ * 行をカードにしたときの中身（左にサムネイル、題名・いくつかの列）。カードの一覧と、カードの関連のリストで使う。
+ * opts: { design: 見た目（DESIGNS の名前。省けば full）, labelColumn: 題名にする列の名前, hideColumn: 出さない列の名前, onRef(r, c): 外部キーの参照先を開く }
+ */
+export class CardFace {
+  constructor(grid, opts = {}) {
+    this.grid = grid;
+    this.opts = opts;
+    this.design = DESIGNS[opts.design] ?? DESIGNS.full;
+    this.urls = new Map(); // BLOB → Object URL（描いたカードの分だけ残す）
+    this.pick = null;
+  }
+
+  /** カードの中身にする列：サムネイル・題名・その下の列 */
+  async pickColumns() {
+    const g = this.grid, cols = g.cols;
+    const n = Math.min(g.rowCount, SAMPLE);
+    const rows = n ? (await g.rowsBetween(0, n - 1)).filter(Boolean) : [];
+    const isBlobCol = (col) => /BLOB/i.test(col.type || '');
+    // 表で隠している列は、カードにも出さない（題名のラベル列は除く）
+    let thumb = cols.findIndex((col, c) => !g.isHidden(c) && rows.some((row, r) => g.hasPreview(row.values[c], r, row, c)));
+    // まだ行がなくても、BLOB の列があればサムネイルの枠を取っておく
+    if (thumb < 0 && !rows.length) thumb = cols.findIndex((col, c) => !g.isHidden(c) && isBlobCol(col));
+    const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !g.isHidden(c) && !isBlobCol(cols[c]) && !cols[c].auto && !cols[c].agg && cols[c].name !== this.opts.hideColumn);
+    // 題名はシートのラベル列（自動の選び方も含めてラベル列に任せる。外部キーなら参照先のラベルが出る）
+    const title = cols.findIndex((col) => col.name === this.opts.labelColumn);
+    this.pick = { thumb, title, sub: usable.filter((c) => c !== title).slice(0, this.design.sub) };
+  }
+
+  /** カードの高さ */
+  get height() {
+    const text = 12 + 22 + this.pick.sub.length * 20 + 12;
+    return Math.max(text, this.pick.thumb >= 0 ? THUMB + 20 : 0);
+  }
+
+  /** card に r 行目の中身を入れる。出した BLOB は used に足す */
+  fill(card, r, used) {
+    const g = this.grid, row = g.rowAt(r), { thumb, title, sub } = this.pick;
+    if (!row) return;
+    if (thumb >= 0) card.append(el('div.g-thumb', this.thumb(row, r, thumb, used)));
+    card.append(el('div.g-body',
+      el('div.g-title', rowTitle(row, title) ?? ''),
+      sub.map((c) => el('div.g-sub', el('span.g-key', g.cols[c].name), el('span.g-val', cellText(row, c))))));
+    // 外部キー（値のある最初の列）の参照先を開く「›」。カード自体がボタンなので、中は span で受ける
+    const ref = this.opts.onRef ? g.cols.findIndex((col, c) => col.fk && row.values[c] != null) : -1;
+    if (ref >= 0) {
+      card.append(el('span.g-ref', { role: 'button', title: tr('参照先を開く（{0}）', [g.cols[ref].fk.table]),
+        on: { click: (e) => { e.stopPropagation(); this.opts.onRef(r, ref); } } }, icon('ref')));
+    }
+  }
+
+  thumb(row, r, c, used) {
+    const g = this.grid, v = row.values[c];
+    if (v instanceof Uint8Array) {
+      if (!previewable(v, g.trusted())) return el('span.muted', v.length ? `${sniff(v).label} ${fmtBytes(v.length)}` : '');
+      used.add(v);
+      let url = this.urls.get(v);
+      if (!url) { url = imageUrl(v); this.urls.set(v, url); }
+      return el('img', { src: url, alt: '', loading: 'lazy' });
+    }
+    // 「画像で表示」にしている URL（外の URL は許可されているときだけ。判断は Grid に任せる）
+    const src = v == null ? null : g.imageSrc(v, r, row, c);
+    return src ? el('img', { src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }) : el('span.muted', v == null ? '' : String(v));
+  }
+
+  /** used に無い画像を解放する（省けば全部） */
+  release(used = new Set()) {
+    for (const [v, u] of this.urls) if (!used.has(v)) { URL.revokeObjectURL(u); this.urls.delete(v); }
+  }
+}
+
 export class GalleryView {
-  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし。ラベルが式なら行の title を出す） } */
+  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし。ラベルが式なら行の title を出す）。カードの中身の指定（CardFace の opts：design・hideColumn・onRef）も hooks で渡す } */
   constructor(host, grid, hooks = {}) {
     this.host = host;
     this.grid = grid;
     this.hooks = hooks;
-    this.urls = new Map(); // BLOB → Object URL（描いたカードの分だけ残す）
+    this.face = new CardFace(grid, hooks);
     this.layout = null;
     this.inner = el('div.gallery-inner');
     this.list = el('div.g-list', { tabIndex: 0, on: { scroll: () => this.render(), keydown: (e) => this.onKey(e) } }, this.inner);
@@ -45,8 +121,7 @@ export class GalleryView {
 
   destroy() {
     this.ro.disconnect();
-    for (const u of this.urls.values()) URL.revokeObjectURL(u);
-    this.urls.clear();
+    this.face.release();
     this.root.remove();
     if (!this.hooks.embedded) {
       this.host.classList.remove('gallery-mode');
@@ -55,27 +130,6 @@ export class GalleryView {
   }
 
   focus() { this.list.focus({ preventScroll: true }); }
-
-  /** カードの中身にする列：サムネイル・題名・その下の列 */
-  async pickColumns() {
-    const g = this.grid, cols = g.cols;
-    const n = Math.min(g.rowCount, SAMPLE);
-    const rows = n ? (await g.rowsBetween(0, n - 1)).filter(Boolean) : [];
-    const isBlobCol = (col) => /BLOB/i.test(col.type || '');
-    // 表で隠している列は、カードにも出さない（題名のラベル列は除く）
-    let thumb = cols.findIndex((col, c) => !g.isHidden(c) && rows.some((row, r) => g.hasPreview(row.values[c], r, row, c)));
-    // まだ行がなくても、BLOB の列があればサムネイルの枠を取っておく
-    if (thumb < 0 && !rows.length) thumb = cols.findIndex((col, c) => !g.isHidden(c) && isBlobCol(col));
-    const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !g.isHidden(c) && !isBlobCol(cols[c]) && !cols[c].auto && !cols[c].agg && cols[c].name !== this.hooks.hideColumn);
-    // 題名はシートのラベル列（自動の選び方も含めてラベル列に任せる。外部キーなら参照先のラベルが出る）
-    const title = cols.findIndex((col) => col.name === this.hooks.labelColumn);
-    return { thumb, title, sub: usable.filter((c) => c !== title).slice(0, SUB) };
-  }
-
-  measure() {
-    const text = 12 + 22 + this.pick.sub.length * 20 + 12;
-    this.layout = { ch: Math.max(text, this.pick.thumb >= 0 ? THUMB + 20 : 0) };
-  }
 
   get count() { return this.grid.rowCount; }
 
@@ -115,17 +169,17 @@ export class GalleryView {
   }
 
   /** 書式が変わったとき：サムネイルにする列から決め直して描き直す */
-  refresh() { this.pick = null; this.picking = null; this.layout = null; return this.render(); }
+  refresh() { this.face.pick = null; this.picking = null; this.layout = null; return this.render(); }
 
   async render() {
     const g = this.grid;
-    if (!this.pick) {
+    if (!this.face.pick) {
       // スクロールや選択の変化で続けて呼ばれても、列を決めるのは1回だけ
-      this.picking ??= this.pickColumns().then((p) => { this.pick = p; this.layout = null; });
+      this.picking ??= this.face.pickColumns().then(() => { this.layout = null; });
       await this.picking;
       if (!this.root.isConnected) return;
     }
-    if (!this.layout) this.measure();
+    this.layout ??= { ch: this.face.height };
     const { ch } = this.layout;
     const total = this.count;
     this.countEl.textContent = tr('{0} 行', [total]);
@@ -155,24 +209,13 @@ export class GalleryView {
     }
     this.inner.replaceChildren(...cards);
     // 描かなくなったカードの画像を解放する
-    for (const [v, u] of this.urls) if (!used.has(v)) { URL.revokeObjectURL(u); this.urls.delete(v); }
+    this.face.release(used);
   }
 
   card(r, style, used) {
-    const g = this.grid, row = g.rowAt(r), { thumb, title, sub } = this.pick;
-    const on = r === g.cur.r && !g.none;
+    const g = this.grid, on = r === g.cur.r && !g.none;
     const card = el('button.g-card', { style, class: on ? 'on' : '', dataset: { r }, on: { click: () => this.open(r) } });
-    if (!row) return card;
-    if (thumb >= 0) card.append(el('div.g-thumb', this.thumb(row, r, thumb, used)));
-    card.append(el('div.g-body',
-      el('div.g-title', 'title' in row ? titleText(row) : title >= 0 ? cellText(row, title) : ''),
-      sub.map((c) => el('div.g-sub', el('span.g-key', g.cols[c].name), el('span.g-val', cellText(row, c))))));
-    // 外部キー（値のある最初の列）の参照先を開く「›」。カード自体がボタンなので、中は span で受ける
-    const ref = this.hooks.onRef ? g.cols.findIndex((col, c) => col.fk && row.values[c] != null) : -1;
-    if (ref >= 0) {
-      card.append(el('span.g-ref', { role: 'button', title: tr('参照先を開く（{0}）', [g.cols[ref].fk.table]),
-        on: { click: (e) => { e.stopPropagation(); this.hooks.onRef(r, ref); } } }, icon('ref')));
-    }
+    this.face.fill(card, r, used);
     return card;
   }
 
@@ -184,20 +227,6 @@ export class GalleryView {
       parts.push(v == null ? el('span.g-null', NULL_LABEL) : el('span.g-band-val', v instanceof Uint8Array ? `${sniff(v).label} ${fmtBytes(v.length)}` : String(v)));
     });
     return el('div.g-band', { style }, ...parts, el('span.g-band-n', String(run.n)));
-  }
-
-  thumb(row, r, c, used) {
-    const g = this.grid, v = row.values[c];
-    if (v instanceof Uint8Array) {
-      if (!previewable(v, g.trusted())) return el('span.muted', v.length ? `${sniff(v).label} ${fmtBytes(v.length)}` : '');
-      used.add(v);
-      let url = this.urls.get(v);
-      if (!url) { url = imageUrl(v); this.urls.set(v, url); }
-      return el('img', { src: url, alt: '', loading: 'lazy' });
-    }
-    // 「画像で表示」にしている URL（外の URL は許可されているときだけ。判断は Grid に任せる）
-    const src = v == null ? null : g.imageSrc(v, r, row, c);
-    return src ? el('img', { src, alt: '', loading: 'lazy', referrerPolicy: 'no-referrer' }) : el('span.muted', v == null ? '' : String(v));
   }
 
   /**
