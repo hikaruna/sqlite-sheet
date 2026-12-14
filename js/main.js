@@ -20,7 +20,7 @@ import { APP_VERSION } from './version.js';
 import * as files from './files.js';
 import * as project from './project.js';
 import { readProtections, protectSql, unprotectSql, protectionChecker, canProtectRows, describe, KIND_ICON as PROT_ICON } from './protect.js';
-import { labelExpr, autoLabel, labelOf, labelSqlError } from './labels.js';
+import { labelExpr, autoLabel, autoKeys, KEY_SEP, labelOf, labelSqlError } from './labels.js';
 
 const MOD = isMac ? '⌘' : 'Ctrl+';
 
@@ -1942,10 +1942,10 @@ function cellFormatItems() {
 /** 今のシートの、データの列（行の集計の列を除く） */
 const dataCols = () => (state.source?.columns || []).filter((c) => !c.agg);
 
-/** 今のシートの列の情報（自動のラベル列を決めるため） */
+/** 今のシートの列の情報（自動のラベルを決めるため）。pk は主キーの中の順（1から。主キーでなければ 0） */
 function sheetCols() {
   const pk = state.model?.pk || [];
-  return dataCols().map((c) => ({ name: c.name, type: c.type, pk: pk.includes(c.name) }));
+  return dataCols().map((c) => ({ name: c.name, type: c.type, pk: pk.indexOf(c.name) + 1 }));
 }
 
 /**
@@ -1967,14 +1967,20 @@ function sheetAutoLabel(cols = sheetCols()) {
   return autoLabel(cols.filter((c) => !keys.has(c.name))) ?? autoLabel(cols);
 }
 
+/** 自動のラベルの名前（メニューに出す）：選ぶ列か、それが無い表なら主キーをつなぐ列。どちらも無ければ null */
+function sheetAutoLabelName() {
+  return sheetAutoLabel() ?? (state.source instanceof TableSource ? autoKeys(sheetCols())?.join(KEY_SEP) ?? null : null);
+}
+
 /** source の行を、絞り込みなしで読む FROM（ラベルの式を確かめるため） */
 const plainFrom = (source) => (source instanceof TableSource ? ` FROM ${source.t} AS __lv` : ` FROM (${source.sql}\n)`);
 
-/** 今のシートのラベルの式を確かめ、使えれば source に入れる（state.labelSql に結果） */
+/** 今のシートのラベルの式を確かめ、使えれば source に入れる（state.labelSql に結果）。自動で列が決まらない表は、主キーをつなぐ式にする */
 async function applyLabelSql(source) {
   const sql = project.readLabel(state.dbName, state.key)?.sql;
   state.labelSql = sql ? { sql, error: await labelSqlError(db, sql, plainFrom(source)) } : null;
   if (sql && !state.labelSql.error) source.titleSql = sql;
+  else if (source instanceof TableSource && !sheetLabel().col) source.titleSql = await labelExpr(db, state.dbName, source.model.name, source.t);
 }
 
 /** ラベルを変える（{ column } か { sql }、null で自動） */
@@ -2056,7 +2062,7 @@ function labelSqlDialog() {
 function labelItems() {
   if (!state.source?.columns?.length) return [];
   const { sql, error, set } = sheetLabel();
-  const auto = sheetAutoLabel();
+  const auto = sheetAutoLabelName();
   const colLabel = (c) => (c.fk ? tr('{0} → {1} のラベル', [c.name, c.fk.table]) : c.name);
   const picked = !sql && set ? state.source.columns.find((c) => c.name === set) : null;
   return [
@@ -2989,13 +2995,14 @@ function dropBadInputs(key, source) {
   project.writeInputs(state.dbName, key, x);
 }
 
-/** 表 table の Source（ラベル列と保護つき） */
-async function tableSourceFor(table, view) {
+/** 表 table の Source（ラベル列と保護つき）。except はラベルを自動で決めるときに避ける列 */
+async function tableSourceFor(table, view, except) {
   const model = await readTable(table);
   const source = new TableSource(state.dbName, model, view, await labelColumns(model.fks), project.readInputs(state.dbName, 't:' + table));
-  // ラベルが式なら、カードの題名はその値（エラーなら labelOf が自動の列にする）
-  source.label = await labelOf(db, state.dbName, table);
-  if (source.label?.sql) source.titleSql = source.label.sql;
+  // ラベルが列でなければ（式か、主キーをつなぐもの）、カードの題名はその式の値（式がエラーなら labelOf が自動にする）
+  const cache = new Map();
+  source.label = await labelOf(db, state.dbName, table, except, cache);
+  if (source.label && !source.label.col) source.titleSql = await labelExpr(db, state.dbName, table, source.t, except, { cache });
   dropBadInputs('t:' + table, source);
   const prots = readProtections(model);
   source.protect = protectionChecker(source.model, prots);
@@ -3014,9 +3021,9 @@ async function hiddenGrid(page, source, onSelect) {
   return page;
 }
 
-/** 表 table を、列 col = value で絞り込んだ表（見えないところに置く Grid）を作る */
+/** 表 table を、列 col = value で絞り込んだ表（見えないところに置く Grid）を作る。col はどの行も同じ値なので、自動のラベルでは避ける */
 async function filteredGrid(page, table, col, value, onSelect) {
-  const source = await tableSourceFor(table, { sorts: [], filters: [{ col, op: 'eq', value: String(value) }] });
+  const source = await tableSourceFor(table, { sorts: [], filters: [{ col, op: 'eq', value: String(value) }] }, col);
   return hiddenGrid(page, source, onSelect);
 }
 
