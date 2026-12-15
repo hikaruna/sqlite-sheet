@@ -15,6 +15,18 @@ import { NULL_LABEL, cellText } from './grid.js';
 const DRAFT_NULL = '=NULL';
 const DRAFT_EMPTY = "=''";
 
+/**
+ * カード・一覧のページのタイトル：crumbs があれば「テーブル名 > たどってきた行 > label」（go のある段は押すとそこへ戻る）、
+ * なければ label だけ
+ */
+export function fillTitle(titleEl, crumbs, label) {
+  if (crumbs) {
+    titleEl.replaceChildren(...crumbs.flatMap((x) => [
+      x.go ? el('button.form-crumb', { on: { click: x.go } }, x.text) : el('span', x.text), el('span.form-crumb-sep', ' > ')]), el('span', label));
+  } else titleEl.textContent = label;
+  titleEl.title = titleEl.textContent;
+}
+
 export class FormView {
   /**
    * hooks: {
@@ -207,12 +219,7 @@ export class FormView {
     if (!this.titleEl) return;
     const label = this.rowLabel();
     // 広げた表示は「テーブル名 > たどってきた行 > 行ラベル」。行ラベルが空でも > は残す。途中の行は押すとそこへ戻る
-    if (this.hooks.expanded?.() && this.mode === 'show') {
-      const crumbs = this.hooks.crumbs?.() ?? [{ text: this.hooks.sheetName }];
-      this.titleEl.replaceChildren(...crumbs.flatMap((x) => [
-        x.go ? el('button.form-crumb', { on: { click: x.go } }, x.text) : el('span', x.text), el('span.form-crumb-sep', ' > ')]), el('span', label));
-    } else this.titleEl.textContent = label;
-    this.titleEl.title = this.titleEl.textContent;
+    fillTitle(this.titleEl, this.hooks.expanded?.() && this.mode === 'show' ? this.hooks.crumbs?.() ?? [{ text: this.hooks.sheetName }] : null, label);
   }
 
   /** 欄を選んだら知らせる。名前の右クリック・長押しで列メニュー（iPhone は長押しで contextmenu が来ないので自分で測る） */

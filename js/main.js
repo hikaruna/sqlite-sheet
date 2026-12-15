@@ -4,7 +4,7 @@ import { db, q } from './db-client.js';
 import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, narrow, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
 import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, titleText, rowTitle } from './grid.js';
-import { FormView } from './form.js';
+import { FormView, fillTitle } from './form.js';
 import { GalleryView, CardFace } from './gallery.js';
 import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
 import { parseTsv } from './clipboard.js';
@@ -3246,13 +3246,7 @@ async function openRelatedList(from, rel, values) {
       addButton: rel.via ? { label: tr('編集'), title: tr('編集'), icon: '✎' } : undefined,
       onOpen: (r) => openRelatedRow(pageIndex(page), rel, values, r),
     });
-    page.updateTitle = () => {
-      const i = pageIndex(page);
-      if (state.expanded && !phone.matches) {
-        page.titleEl.replaceChildren(...detailCrumbs(i).flatMap((x) => [
-          x.go ? el('button.form-crumb', { on: { click: x.go } }, x.text) : el('span', x.text), el('span.form-crumb-sep', ' > ')]), el('span', relTitle(rel)));
-      } else page.titleEl.textContent = relTitle(rel);
-    };
+    page.updateTitle = () => fillTitle(page.titleEl, state.expanded && !phone.matches ? detailCrumbs(pageIndex(page)) : null, relTitle(rel));
     return true;
   });
 }
