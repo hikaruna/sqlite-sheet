@@ -1,1 +1,4 @@
-.claude/
+.claude/*
+# このプロジェクトのフック（クラウドのセッションでも効かせるため、リポジトリに入れる）
+!.claude/settings.json
+!.claude/hooks/
