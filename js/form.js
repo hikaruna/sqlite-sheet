@@ -45,7 +45,8 @@ export class FormView {
     this.host = host;
     this.grid = grid;
     this.hooks = hooks;
-    this.urls = [];
+    this.urls = new Map();       // BLOB の画像の URL：描いた要素 → URL（描き直す・閉じるときに返す）
+    this.painted = new WeakMap(); // 要素 → その中身を描いたときの材料（paint を見る）
     this.row = null;   // 出している行（新しい行の下書きは null）
     this.r = -1;       // その行が一覧の何行目か（一覧に出ていなければ -1、新しい行は grid.newRowIndex）
     this.isNew = false;
@@ -88,7 +89,25 @@ export class FormView {
     return 'value' in e ? e.value : e.text;
   }
 
-  releaseUrls() { for (const u of this.urls) URL.revokeObjectURL(u); this.urls = []; }
+  releaseUrls() { for (const u of this.urls.values()) URL.revokeObjectURL(u); this.urls.clear(); }
+
+  /** owner の中に描いた画像の URL を返す */
+  dropUrl(owner) {
+    const u = this.urls.get(owner);
+    if (u) { URL.revokeObjectURL(u); this.urls.delete(owner); }
+  }
+
+  /**
+   * owner の中身を、見え方を決める材料（parts）が前と変わったときだけ draw で描き直す。
+   * 同じなら DOM に触らない：更新のたびに作り直すと、押している途中のボタンが入れ替わってクリックが届かない
+   */
+  paint(owner, parts, draw) {
+    const prev = this.painted.get(owner);
+    if (prev && prev.length === parts.length && prev.every((x, i) => x === parts[i])) return;
+    this.painted.set(owner, parts);
+    this.dropUrl(owner);
+    draw();
+  }
 
   /** 表示中の行の値。新しい行は下書き（フォームの文字列）、それ以外は読み込んだ値 */
   valueAt(c) {
@@ -219,7 +238,9 @@ export class FormView {
     if (!this.titleEl) return;
     const label = this.rowLabel();
     // 広げた表示は「テーブル名 > たどってきた行 > 行ラベル」。行ラベルが空でも > は残す。途中の行は押すとそこへ戻る
-    fillTitle(this.titleEl, this.hooks.expanded?.() && this.mode === 'show' ? this.hooks.crumbs?.() ?? [{ text: this.hooks.sheetName }] : null, label);
+    const crumbs = this.hooks.expanded?.() && this.mode === 'show' ? this.hooks.crumbs?.() ?? [{ text: this.hooks.sheetName }] : null;
+    // 押して戻る先（go）はページの位置で決まるので、文字と押せるかが同じなら描き直さない
+    this.paint(this.titleEl, [label, ...(crumbs ?? []).flatMap((x) => [x.text, !!x.go])], () => fillTitle(this.titleEl, crumbs, label));
   }
 
   /** 欄を選んだら知らせる。名前の右クリック・長押しで列メニュー（iPhone は長押しで contextmenu が来ないので自分で測る） */
@@ -255,38 +276,47 @@ export class FormView {
     return { box, value, note: el('div') };
   }
 
-  /** show の値を入れる（表のセルと同じ見せ方：NULL は薄く、空文字は何も出さない、外部キーは値に参照先の名前を添える） */
+  /** show の値を入れる。欄ごとに、見え方が変わったときだけ描き直す */
   fillShow() {
-    const g = this.grid, row = this.row;
-    this.fields.forEach((f, c) => {
-      const v = row?.values[c];
-      f.value.classList.toggle('is-null', v == null);
-      // 入力の補助の形に合わない値の印（表のセルと同じ）
-      const warn = hintProblem(g.cols[c].hint, v);
-      f.value.classList.toggle('warn', !!warn);
-      f.value.title = warn;
-      if (v == null) { f.value.textContent = NULL_LABEL; return; }
-      if (v instanceof Uint8Array) {
-        const btn = el('button.form-blob', { on: { click: () => this.hooks.viewBlob?.(this.r, c) } });
-        this.fillBlob(btn, v, g.isFormat('info', this.r, row, c));
-        f.value.replaceChildren(btn);
-        return;
-      }
-      // 画像で表示する URL：表のセルと同じく画像を出し、下に URL を添える
-      const src = typeof v === 'string' ? g.imageSrc(v, this.r, row, c) : null;
-      if (src) {
-        // URL の文字は付加情報：表のセルと同じく「プレビューだけ」なら出さず、折り返さないなら1行で切る
-        const info = g.isFormat('info', this.r, row, c) ? el('span.muted', { class: g.isFormat('wrap', this.r, row, c) ? '' : 'nowrap' }, v) : null;
-        f.value.replaceChildren(el('div.form-url-img', el('img', { src, alt: '' }), info));
-        return;
-      }
-      // チェックの列は ☑/☐（切り替えは「編集」で）
-      if (g.cols[c].hint?.kind === 'bool' && boolOf(v) != null) { f.value.textContent = boolOf(v) ? '☑' : '☐'; return; }
-      f.value.replaceChildren(cellText(row, c));
-      // 外部キー：参照先の行の show を開く「›」
-      const fk = g.cols[c].fk;
-      if (fk && this.hooks.onRef) f.value.append(el('button.form-ref', { title: tr('参照先を開く（{0}）', [fk.table]), 'aria-label': tr('参照先を開く（{0}）', [fk.table]), on: { click: () => this.hooks.onRef(fk, v) } }, icon('ref')));
-    });
+    this.fields.forEach((f, c) => this.paint(f.value, this.showParts(c), () => this.drawShow(f, c)));
+  }
+
+  /** show の欄 c の見え方を決める材料（drawShow が読むものすべて） */
+  showParts(c) {
+    const g = this.grid, row = this.row, r = this.r, v = row?.values[c];
+    return [r, v, row?.labels?.[c], g.cols[c].hint, g.cols[c].fk, g.trusted(),
+      g.isFormat('info', r, row, c), g.isFormat('wrap', r, row, c), typeof v === 'string' ? g.imageSrc(v, r, row, c) : null];
+  }
+
+  /** show の欄 c を描く（表のセルと同じ見せ方：NULL は薄く、空文字は何も出さない、外部キーは値に参照先の名前を添える） */
+  drawShow(f, c) {
+    const g = this.grid, row = this.row, v = row?.values[c];
+    f.value.classList.toggle('is-null', v == null);
+    // 入力の補助の形に合わない値の印（表のセルと同じ）
+    const warn = hintProblem(g.cols[c].hint, v);
+    f.value.classList.toggle('warn', !!warn);
+    f.value.title = warn;
+    if (v == null) { f.value.textContent = NULL_LABEL; return; }
+    if (v instanceof Uint8Array) {
+      const btn = el('button.form-blob', { on: { click: () => this.hooks.viewBlob?.(this.r, c) } });
+      this.fillBlob(btn, v, g.isFormat('info', this.r, row, c), f.value);
+      f.value.replaceChildren(btn);
+      return;
+    }
+    // 画像で表示する URL：表のセルと同じく画像を出し、下に URL を添える
+    const src = typeof v === 'string' ? g.imageSrc(v, this.r, row, c) : null;
+    if (src) {
+      // URL の文字は付加情報：表のセルと同じく「プレビューだけ」なら出さず、折り返さないなら1行で切る
+      const info = g.isFormat('info', this.r, row, c) ? el('span.muted', { class: g.isFormat('wrap', this.r, row, c) ? '' : 'nowrap' }, v) : null;
+      f.value.replaceChildren(el('div.form-url-img', el('img', { src, alt: '' }), info));
+      return;
+    }
+    // チェックの列は ☑/☐（切り替えは「編集」で）
+    if (g.cols[c].hint?.kind === 'bool' && boolOf(v) != null) { f.value.textContent = boolOf(v) ? '☑' : '☐'; return; }
+    f.value.replaceChildren(cellText(row, c));
+    // 外部キー：参照先の行の show を開く「›」
+    const fk = g.cols[c].fk;
+    if (fk && this.hooks.onRef) f.value.append(el('button.form-ref', { title: tr('参照先を開く（{0}）', [fk.table]), 'aria-label': tr('参照先を開く（{0}）', [fk.table]), on: { click: () => this.hooks.onRef(fk, v) } }, icon('ref')));
   }
 
   /** show と edit を切り替える。c を渡せば edit でその欄へ */
@@ -357,7 +387,7 @@ export class FormView {
   /** 欄に今の値を入れる（入力中の欄はそのまま） */
   refresh() {
     this.updateTitle();
-    if (this.mode === 'show') { this.releaseUrls(); this.fillShow(); return; }
+    if (this.mode === 'show') { this.fillShow(); return; }
     const g = this.grid, row = this.row;
     this.fields.forEach((f, c) => {
       const col = g.cols[c];
@@ -367,7 +397,11 @@ export class FormView {
       f.box.classList.remove('invalid');
       const err = this.isNew ? g.draft?.errors?.[c] : edit?.failed ? tr('保存できませんでした。値を直してください') : null;
       if (err) { f.box.classList.add('invalid'); f.note.textContent = err; }
-      if (f.preview) { this.fillBlob(f.preview, this.shownValue(c)); return; }
+      if (f.preview) {
+        const shown = this.shownValue(c);
+        this.paint(f.preview, [shown, this.grid.trusted()], () => this.fillBlob(f.preview, shown));
+        return;
+      }
       const src = row && typeof v === 'string' ? g.imageSrc(v, this.r, row, c) : null;
       f.img.hidden = !src;
       if (src && f.img.firstChild.getAttribute('src') !== src) f.img.firstChild.src = src;
@@ -413,14 +447,14 @@ export class FormView {
     input.dispatchEvent(new Event('input'));
   }
 
-  /** showInfo: 画像の下に種類と大きさ（付加情報）を出すか */
-  fillBlob(btn, v, showInfo = true) {
+  /** showInfo: 画像の下に種類と大きさ（付加情報）を出すか。画像の URL は owner の持ち物にする（dropUrl で返す） */
+  fillBlob(btn, v, showInfo = true, owner = btn) {
     if (!(v instanceof Uint8Array)) { btn.replaceChildren(el('span.muted', v == null ? NULL_LABEL : String(v))); return; }
     const k = sniff(v);
     const text = `${v.length ? k.label : 'BLOB'} ${fmtBytes(v.length)}`;
     if (previewable(v, this.grid.trusted())) {
       const url = imageUrl(v);
-      this.urls.push(url);
+      this.urls.set(owner, url);
       btn.replaceChildren(el('img', { src: url, alt: '' }), showInfo ? el('span.muted', text) : null);
     } else btn.replaceChildren(el('span', text));
   }
