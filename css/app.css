@@ -943,7 +943,10 @@ body.at-home .topbar > :not(.home-btn, .home-only), body.at-home .bottombar { di
 /* 選択肢のダイアログ：説明つきの選択肢は縦に並べ、説明をボタンの中の2行目に */
 .choice-actions:has(.btn-hint) { flex-direction: column-reverse; align-items: stretch; }
 .choice-actions:has(.btn-hint) .btn {
-  display: grid; justify-items: start; gap: 2px; height: auto; padding: 8px 14px; text-align: left; line-height: 1.3;
+  /* .btn の justify-content: center のままだと、列が文字の幅に縮んで真ん中に寄るので、列を全幅にして左に揃える */
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch; justify-items: start;
+  gap: 2px; height: auto; padding: 8px 14px; text-align: left; line-height: 1.3;
+  white-space: normal; overflow-wrap: anywhere; /* スマホの幅では説明を折り返す（.btn は折り返さない） */
 }
 .btn-hint { font-size: 12px; font-weight: 400; opacity: .85; }
 @media (max-width: 560px) {
