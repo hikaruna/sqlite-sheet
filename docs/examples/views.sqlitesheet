@@ -9,6 +9,12 @@
     { "type": "view", "name": "v_item" },
     { "type": "view", "name": "v_join" },
     { "type": "view", "name": "v_review" },
-    { "type": "view", "name": "v_ro" }
+    { "type": "view", "name": "v_ro" },
+    { "type": "table", "name": "授業" },
+    { "type": "table", "name": "先生" },
+    { "type": "table", "name": "担当" },
+    { "type": "table", "name": "履修" },
+    { "type": "table", "name": "シラバス" },
+    { "type": "view", "name": "v_授業" }
   ]
 }

@@ -2635,16 +2635,18 @@ async function renameSchema({ fromTable, toTable, cols }) {
     viewSnaps.set(toKey, viewSnap(view));
   }
   try {
-    // この表が外部キーで指している表のシートの「隠す関連」も、新しい表の名前と列名へ
+    // この表が外部キーで指している表のシートの「隠す関連」も、新しい表の名前と列名へ（列は組のこともある）
+    const renCol = (c) => cols.find(([a]) => a === c)?.[1] ?? c;
+    const renCols = (c) => (Array.isArray(c) ? c.map(renCol) : renCol(c));
     const refs = (await db.query('SELECT DISTINCT "table" FROM pragma_foreign_key_list(?)', [toTable])).rows;
     for (const [t] of refs) {
       const v = viewOf('t:' + t);
       if (!v.hiddenRelations?.some(([rt]) => rt === fromTable)) continue;
-      v.hiddenRelations = v.hiddenRelations.map(([rt, c]) => (rt === fromTable ? [toTable, cols.find(([a]) => a === c)?.[1] ?? c] : [rt, c]));
+      v.hiddenRelations = v.hiddenRelations.map(([rt, c]) => (rt === fromTable ? [toTable, renCols(c)] : [rt, c]));
       saveView('t:' + t);
     }
     // ビューのシートの関連の設定・教えた出どころ [ビューの列, 表, 列] も
-    const fixRel = ([vc, rt, c]) => (rt === fromTable ? [vc, toTable, cols.find(([a]) => a === c)?.[1] ?? c] : [vc, rt, c]);
+    const fixRel = ([vc, rt, c]) => (rt === fromTable ? [vc, toTable, renCols(c)] : [vc, rt, c]);
     for (const vk of state.objects.filter((o) => o.type !== 'table').map((o) => 'v:' + o.name)) {
       const v = viewOf(vk);
       const hit = (list) => list?.some((r) => r.length === 3 && r[1] === fromTable);
@@ -2995,7 +2997,7 @@ function dropBadInputs(key, source) {
   project.writeInputs(state.dbName, key, x);
 }
 
-/** 表 table の Source（ラベル列と保護つき）。except はラベルを自動で決めるときに避ける列 */
+/** 表 table の Source（ラベル列と保護つき）。except はラベルを自動で決めるときに避ける列（名前か、その配列） */
 async function tableSourceFor(table, view, except) {
   const model = await readTable(table);
   const source = new TableSource(state.dbName, model, view, await labelColumns(model.fks), project.readInputs(state.dbName, 't:' + table));
@@ -3021,17 +3023,21 @@ async function hiddenGrid(page, source, onSelect) {
   return page;
 }
 
-/** 表 table を、列 col = value で絞り込んだ表（見えないところに置く Grid）を作る。col はどの行も同じ値なので、自動のラベルでは避ける */
-async function filteredGrid(page, table, col, value, onSelect) {
-  const source = await tableSourceFor(table, { sorts: [], filters: [{ col, op: 'eq', value: String(value) }] }, col);
+/**
+ * 表 table を、列の組 cols = 値の組 values で絞り込んだ表（見えないところに置く Grid）を作る。
+ * cols はどの行も同じ値なので、自動のラベルでは避ける
+ */
+async function filteredGrid(page, table, cols, values, onSelect) {
+  const filters = cols.map((col, k) => ({ col, op: 'eq', value: String(values[k]) }));
+  const source = await tableSourceFor(table, { sorts: [], filters }, cols);
   return hiddenGrid(page, source, onSelect);
 }
 
-/** Related の行の表：rel.table を rel.col = value で絞り込む。中間テーブル越し（rel.via）なら、その先の表を中間テーブルで絞り込む */
-async function relatedGrid(page, rel, value, onSelect) {
+/** Related の行の表：rel.table を rel.cols = values で絞り込む。中間テーブル越し（rel.via）なら、その先の表を中間テーブルで絞り込む */
+async function relatedGrid(page, rel, values, onSelect) {
   const v = rel.via;
-  if (!v) return filteredGrid(page, rel.table, rel.col, value, onSelect);
-  const source = await tableSourceFor(v.table, { sorts: [], filters: [], via: { table: rel.table, col: rel.col, toCol: v.col, refCol: v.refCol, value } });
+  if (!v) return filteredGrid(page, rel.table, rel.cols, values, onSelect);
+  const source = await tableSourceFor(v.table, { sorts: [], filters: [], via: { table: rel.table, cols: rel.cols, toCols: v.cols, refCols: v.refCols, values } });
   return hiddenGrid(page, source, onSelect);
 }
 
@@ -3074,7 +3080,7 @@ async function openRef(from, fk, value) {
   if (value == null) return;
   const page = { table: fk.table };
   await pushPage(from, page, async () => {
-    await filteredGrid(page, fk.table, fk.refCol, value, () => page.form?.render());
+    await filteredGrid(page, fk.table, [fk.refCol], [value], () => page.form?.render());
     if (!page.grid.rowCount) { toast(tr('参照先の行が見つかりません（{0}.{1} = {2}）', [fk.table, fk.refCol, value])); return false; }
     rowPageForm(page, 0);
     return true;
@@ -3082,25 +3088,25 @@ async function openRef(from, fk, value) {
 }
 
 /** Related の行（relatedGrid の r 行目）の show を、ページ from の次に開く */
-async function openRelatedRow(from, rel, value, r) {
+async function openRelatedRow(from, rel, values, r) {
   const page = { table: relTable(rel) };
   await pushPage(from, page, async () => {
-    await relatedGrid(page, rel, value, () => page.form?.render());
+    await relatedGrid(page, rel, values, () => page.form?.render());
     if (r >= page.grid.rowCount) return false;
     rowPageForm(page, r);
     return true;
   });
 }
 
-/** Related の「Add」：rel.table の新しい行を、外部キー rel.col = value を入れた状態で edit で開く。保存かやめるで元のページへ */
-async function openRelatedAdd(from, rel, value) {
+/** Related の「Add」：rel.table の新しい行を、外部キーの列の組 rel.cols = values を入れた状態で edit で開く。保存かやめるで元のページへ */
+async function openRelatedAdd(from, rel, values) {
   const page = { table: rel.table };
   await pushPage(from, page, async () => {
-    await filteredGrid(page, rel.table, rel.col, value, () => page.form?.render());
+    await filteredGrid(page, rel.table, rel.cols, values, () => page.form?.render());
     if (!page.grid.canInsert) { toast(tr('このビューには行を追加できません')); return false; }
     const g = page.grid;
     g.openDraft();
-    g.draftSet(g.cols.findIndex((c) => c.name === rel.col), formText(value));
+    rel.cols.forEach((col, k) => g.draftSet(g.cols.findIndex((c) => c.name === col), formText(values[k])));
     const back = async () => { dropRefs(pageIndex(page) - 1); await refreshPages(); };
     rowPageForm(page, g.newRowIndex, { onSavedNew: back, onCancelNew: back, onClose: back });
     return true;
@@ -3108,10 +3114,10 @@ async function openRelatedAdd(from, rel, value) {
 }
 
 /** Related の「Expand」：relatedGrid の行を全部、縦のリストで見せる */
-async function openRelatedList(from, rel, value) {
+async function openRelatedList(from, rel, values) {
   const page = { table: relTable(rel), label: () => relTitle(rel) };
   await pushPage(from, page, async () => {
-    await relatedGrid(page, rel, value, () => page.gallery?.render());
+    await relatedGrid(page, rel, values, () => page.gallery?.render());
     page.titleEl = el('span.form-title');
     const close = el('button.btn.sm.form-close', { title: tr('閉じる'), 'aria-label': tr('閉じる'), on: { click: () => closePage(pageIndex(page)) } },
       el('span.fc-pc', '✕'), el('span.fc-sp', icon('back')));
@@ -3121,10 +3127,10 @@ async function openRelatedList(from, rel, value) {
     page.gallery = new GalleryView(listHost, page.grid, {
       embedded: true,
       labelColumn: page.labelColumn,
-      hideColumn: rel.via ? null : rel.col, // 自分を指している外部キーの列は出さない
-      onAdd: await relAddAction(pageIndex(page), rel, value, page.grid),
+      hideColumns: rel.via ? [] : rel.cols, // 自分を指している外部キーの列は出さない
+      onAdd: await relAddAction(pageIndex(page), rel, values, page.grid),
       addButton: rel.via ? { label: tr('編集'), title: tr('編集'), icon: '✎' } : undefined,
-      onOpen: (r) => openRelatedRow(pageIndex(page), rel, value, r),
+      onOpen: (r) => openRelatedRow(pageIndex(page), rel, values, r),
     });
     page.updateTitle = () => {
       const i = pageIndex(page);
@@ -3138,24 +3144,32 @@ async function openRelatedList(from, rel, value) {
 }
 
 /** Related の「Add」の動き（できなければ null）：中間テーブル越しなら関連づける相手を選び、ほかは新しい行を作る */
-async function relAddAction(from, rel, value, grid) {
-  if (rel.via) { const j = await junctionSource(rel); return j.editable ? (anchor) => linkPicker(anchor, rel, value, j) : null; }
-  return grid.canInsert ? () => openRelatedAdd(from, rel, value) : null;
+async function relAddAction(from, rel, values, grid) {
+  if (rel.via) { const j = await junctionSource(rel); return j.editable ? (anchor) => linkPicker(anchor, rel, values, j) : null; }
+  return grid.canInsert ? () => openRelatedAdd(from, rel, values) : null;
 }
 
 /** 中間テーブル rel.table の Source（書けるか・相手のラベルの式を見る） */
 const junctionSource = (rel) => tableSourceFor(rel.table, { sorts: [], filters: [] });
 
 /**
- * 中間テーブル rel.table の行（rel.col = value）を、相手のキー → 関連づけるか（want）のとおりに足す・消す。
+ * 中間テーブル rel.table の行（列の組 rel.cols = values）を、want（相手のキーの組 → { vals, on }）のとおりに足す・消す。
  * 足すのは1つの INSERT、消すのは1つの DELETE にまとめ、1回の操作として元に戻せる（元に戻してもカードの表に留まる）
  */
-async function saveLinks(rel, value, want) {
-  const t = q(rel.table), a = q(rel.col), c = q(rel.via.col);
-  const adds = [...want].filter(([, on]) => on).map(([b]) => b), dels = [...want].filter(([, on]) => !on).map(([b]) => b);
+async function saveLinks(rel, values, want) {
+  const t = q(rel.table), mine = rel.cols, theirs = rel.via.cols;
+  const list = [...want.values()];
+  const adds = list.filter((x) => x.on).map((x) => x.vals), dels = list.filter((x) => !x.on).map((x) => x.vals);
+  const marks = (n) => `(${Array(n).fill('?').join(', ')})`;
   const stmts = [
-    adds.length && { sql: `INSERT INTO ${t} (${a}, ${c}) VALUES ${adds.map(() => '(?, ?)').join(', ')}`, bind: adds.flatMap((b) => [value, b]) },
-    dels.length && { sql: `DELETE FROM ${t} WHERE ${a} = ? AND ${c} IN (${dels.map(() => '?').join(', ')})`, bind: [value, ...dels] },
+    adds.length && {
+      sql: `INSERT INTO ${t} (${[...mine, ...theirs].map(q).join(', ')}) VALUES ${adds.map(() => marks(mine.length + theirs.length)).join(', ')}`,
+      bind: adds.flatMap((b) => [...values, ...b]),
+    },
+    dels.length && {
+      sql: `DELETE FROM ${t} WHERE ${mine.map((c) => `${q(c)} = ?`).join(' AND ')} AND (${theirs.map(q).join(', ')}) IN (VALUES ${dels.map(() => marks(theirs.length)).join(', ')})`,
+      bind: [...values, ...dels.flat()],
+    },
   ].filter(Boolean);
   if (!stmts.length) return false;
   pushChanges(tr('「{0}」の{1}', [rel.table, tr('関連の変更')]), state.key, await db.batchTracked(stmts));
@@ -3170,31 +3184,40 @@ let linkSaving = null;
  * 関連づいている相手に ✓ が付き、押すたびに付け外しする。書き込むのは閉じたとき（saveLinks。Esc なら書かない）。
  * j は中間テーブルの Source（相手のラベルの式を引く）
  */
-function linkPicker(anchor, rel, value, j) {
-  const v = rel.via, ref = `__l0.${q(v.refCol)}`;
-  const labelX = j.labelCols.get(v.col);
-  const linked = `EXISTS (SELECT 1 FROM ${q(rel.table)} WHERE ${q(rel.col)} = ?2 AND ${q(v.col)} = ${ref})`;
-  const want = new Map(); // 相手のキー → 関連づけるか（今の DB と違うものだけ）
+function linkPicker(anchor, rel, values, j) {
+  const v = rel.via, refs = v.refCols.map((rc) => `__l0.${q(rc)}`), n = refs.length;
+  // ラベルは組の最初の列に付いている（labelColumns）
+  const labelX = j.labelCols.get(v.cols[0]);
+  // ?1 は検索の言葉、?2 からが今の行の値の組
+  const mine = rel.cols.map((c, k) => `${q(c)} = ?${k + 2}`);
+  const linked = `EXISTS (SELECT 1 FROM ${q(rel.table)} WHERE ${[...mine, ...v.cols.map((c, k) => `${q(c)} = ${refs[k]}`)].join(' AND ')})`;
+  const want = new Map(); // 相手のキーの組（JSON）→ { vals, on }：関連づけるか（今の DB と違うものだけ）
+  const id = (vals) => JSON.stringify(vals);
   searchPopover(anchor, {
     title: tr('{0} を関連づける', [v.table]),
     placeholder: tr('{0} を検索', [v.table]),
     load: async (s) => {
       await linkSaving; // 前に閉じたチェックリストの書き込みが済んでから読む
-      const where = s ? ` WHERE CAST(${ref} AS TEXT) LIKE ?1${labelX ? ` OR (${labelX}) LIKE ?1` : ''}` : '';
+      const conds = [...refs.map((x) => `CAST(${x} AS TEXT) LIKE ?1`), ...(labelX ? [`(${labelX}) LIKE ?1`] : [])];
+      const where = s ? ` WHERE ${conds.join(' OR ')}` : '';
       // 関連づいている相手を先に並べる（100 件で切っても、外したい相手が見える）
-      const res = await db.query(`SELECT ${ref}, ${labelX ?? 'NULL'}, ${linked} FROM ${q(v.table)} AS __l0${where} ORDER BY 3 DESC, 1 LIMIT 100`, [`%${s}%`, value]);
-      return res.rows.map(([b, label, on]) => ({ vals: [b], label, linked: !!on, done: want.get(b) ?? !!on }));
+      const order = [`${n + 2} DESC`, ...refs.map((_, k) => String(k + 1))].join(', ');
+      const res = await db.query(`SELECT ${refs.join(', ')}, ${labelX ?? 'NULL'}, ${linked} FROM ${q(v.table)} AS __l0${where} ORDER BY ${order} LIMIT 100`, [`%${s}%`, ...values]);
+      return res.rows.map((row) => {
+        const vals = row.slice(0, n), on = !!row[n + 1];
+        return { vals, label: row[n], linked: on, done: want.get(id(vals))?.on ?? on };
+      });
     },
     choose: (it) => {
       it.done = !it.done;
-      if (it.done === it.linked) want.delete(it.vals[0]); else want.set(it.vals[0], it.done);
+      if (it.done === it.linked) want.delete(id(it.vals)); else want.set(id(it.vals), { vals: it.vals, on: it.done });
     },
     // Esc で閉じたら取り消し、それ以外（外を押す・別のポップオーバーを開く）で閉じたら確定
     onClose: ({ cancel }) => {
       if (cancel) return;
       linkSaving = (async () => {
         try {
-          if (await saveLinks(rel, value, want)) toast(tr('関連を変更しました（{0}Z で元に戻せます）', [MOD]));
+          if (await saveLinks(rel, values, want)) toast(tr('関連を変更しました（{0}Z で元に戻せます）', [MOD]));
           await refreshPages();
         } catch (e) { toast(friendlyError(e.message), 'error'); }
       })();
@@ -3243,26 +3266,36 @@ async function refreshDetailAfterUndo() {
 
 // ---------- Related：この行を外部キーで指している行 ----------
 /**
- * 表 table を外部キー（1列）で指している関係の一覧：[{ table, col, refCol, one, via, dup }]（DB を開いている間はキャッシュ）。
- * table が純粋な中間テーブルなら、via にその先の表 { table, col, refCol } を入れる（junctionVia）
+ * 表 t の外部キーを、宣言の順に列の組で：[{ table（参照先）, cols（t の列）, refCols（参照先の列） }]。
+ * 組にまとめるのと参照先の列を主キーで補うのは readTable に任せ、補えなかったもの（参照先の表が無いなど）は除く
+ */
+async function fkGroups(t) {
+  return (await readTable(t)).fks.filter((f) => f.refCols.length === f.cols.length && f.refCols.every(Boolean));
+}
+
+/** 列の組 a と b が同じか（順も同じ） */
+const sameCols = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
+/** 関連の列の組の見せ方（年度・科目コード） */
+const colsText = (cols) => cols.join('・');
+
+/**
+ * 表 table を外部キー（列の組）で指している関係の一覧：[{ table, cols, refCols, one, via, dup }]（DB を開いている間はキャッシュ）。
+ * cols は指している表の列、refCols は table の列（1列の外部キーは長さ1の組）。
+ * table が純粋な中間テーブルなら、via にその先の表 { table, cols, refCols } を入れる（junctionVia）
  */
 async function relationsTo(table) {
   state.relCache ??= new Map();
   if (state.relCache.has(table)) return state.relCache.get(table);
-  const rows = (await db.query(`SELECT m.name, f.id, f."from", f."to" FROM sqlite_master m, pragma_foreign_key_list(m.name) f
-    WHERE m.type = 'table' AND f."table" = ?1 COLLATE NOCASE ORDER BY m.name, f.id`, [table])).rows;
-  const byFk = new Map();
-  for (const [t, id, from, to] of rows) (byFk.get(`${t}\u0000${id}`) || byFk.set(`${t}\u0000${id}`, []).get(`${t}\u0000${id}`)).push({ t, from, to });
-  let pk = null;
+  const names = (await db.query(`SELECT DISTINCT m.name FROM sqlite_master m, pragma_foreign_key_list(m.name) f
+    WHERE m.type = 'table' AND f."table" = ?1 COLLATE NOCASE ORDER BY m.name`, [table])).rows.map(([t]) => t);
   const rels = [];
-  for (const parts of byFk.values()) {
-    if (parts.length !== 1) continue; // 複数列の外部キーは扱わない
-    const { t, from, to } = parts[0];
-    // 参照先の列を書いていなければ主キー
-    const refCol = to ?? (pk ??= (await readTable(table)).pk[0]);
-    if (!refCol) continue;
-    const one = await isUniqueCol(t, from);
-    rels.push({ table: t, col: from, refCol, one, via: one ? null : await junctionVia(t, from) });
+  for (const t of names) {
+    const fks = await fkGroups(t);
+    for (const fk of fks) {
+      if (fk.table.toLowerCase() !== table.toLowerCase()) continue;
+      const one = await isUniqueCols(t, fk.cols);
+      rels.push({ table: t, cols: fk.cols, refCols: fk.refCols, one, via: one ? null : await junctionVia(t, fk, fks) });
+    }
   }
   for (const r of rels) r.dup = rels.filter((x) => x.table === r.table).length > 1;
   state.relCache.set(table, rels);
@@ -3270,37 +3303,37 @@ async function relationsTo(table) {
 }
 
 /**
- * 表 t が純粋な多対多の中間テーブル（1列の外部キーがちょうど2本で、ほかの列は1列だけの主キーのほかに無い）なら、
- * col でない方の外部キーの行き先 { table, col（t の列）, refCol（行き先の列） }。そうでなければ null
+ * 表 t が純粋な多対多の中間テーブル（外部キーがちょうど2本で、2本が列を分け合わず、
+ * ほかの列は1列だけの主キーのほかに無い）なら、fk でない方の外部キー { table, cols（t の列）, refCols（行き先の列） }。
+ * そうでなければ null。fks は t の外部キーすべて（fkGroups）
  */
-async function junctionVia(t, col) {
+async function junctionVia(t, fk, fks) {
   try {
-    const fks = (await db.query('SELECT id, "from", "table", "to" FROM pragma_foreign_key_list(?)', [t])).rows;
-    if (fks.length !== 2 || fks[0][0] === fks[1][0]) return null; // 複合外部キーは扱わない
-    const other = fks.find((f) => f[1] !== col);
-    if (!other) return null;
+    if (fks.length !== 2) return null;
+    const other = fks.find((f) => f !== fk);
+    if (other.cols.some((c) => fk.cols.includes(c))) return null; // 列を分け合う2本は、付け外しの値が決まらない
     const cols = (await db.query('SELECT name, pk FROM pragma_table_xinfo(?)', [t])).rows;
-    const rest = cols.map((c) => c[0]).filter((name) => name !== col && name !== other[1]);
+    const rest = cols.map((c) => c[0]).filter((name) => !fk.cols.includes(name) && !other.cols.includes(name));
     const pk = cols.filter((c) => c[1]).map((c) => c[0]);
     // ほかに許すのは1列だけの主キー（id）。並び順・役割のような列があれば、中間テーブルそのものを出す
     if (rest.length && !(rest.length === 1 && pk.length === 1 && pk[0] === rest[0])) return null;
-    const refCol = other[3] ?? (await readTable(other[2])).pk[0];
-    return refCol ? { table: other[2], col: other[1], refCol } : null;
+    return other;
   } catch { return null; }
 }
 
 /**
- * 列 col が表 t の中で単独で一意か（has one の見分け）：1列だけの UNIQUE（制約・一意のインデックス）か、その列だけの主キー。
+ * 列の組 cols が表 t の中で一意か（has one の見分け）：その列ちょうど（順は問わない）の UNIQUE（制約・一意のインデックス）か主キー。
  * 条件付き（WHERE 付き）の一意インデックスは一意と言い切れないので数えない
  */
-async function isUniqueCol(t, col) {
+async function isUniqueCols(t, cols) {
+  const same = (names) => names.length === cols.length && names.every((x) => cols.includes(x));
   try {
     const pk = (await db.query('SELECT name FROM pragma_table_info(?) WHERE pk > 0', [t])).rows;
-    if (pk.length === 1 && pk[0][0] === col) return true;
+    if (same(pk.map(([x]) => x))) return true;
     const idx = (await db.query('SELECT name FROM pragma_index_list(?) WHERE "unique" = 1 AND partial = 0', [t])).rows;
     for (const [name] of idx) {
-      const cols = (await db.query('SELECT name FROM pragma_index_info(?)', [name])).rows;
-      if (cols.length === 1 && cols[0][0] === col) return true;
+      const ic = (await db.query('SELECT name FROM pragma_index_info(?)', [name])).rows;
+      if (same(ic.map(([x]) => x))) return true;
     }
   } catch { /* 調べられなければ has many として扱う */ }
   return false;
@@ -3313,23 +3346,30 @@ const relTable = (rel) => rel.via?.table ?? rel.table;
  * 同じ表どうしをつなぐ中間テーブル（親子など）は、並べる相手の側の列を添える（「親子.子」なら子が並ぶ）
  */
 const relNote = (rel) => {
-  let by = rel.dup ? (rel.via ? `${rel.table}.${rel.via.col}` : rel.col) : null;
+  let by = rel.dup ? (rel.via ? `${rel.table}.${colsText(rel.via.cols)}` : colsText(rel.cols)) : null;
   // ビューの関連は、どのビューの列から出発したかも添える（作者ID と 監修者ID から同じ表が並ぶとき）
-  if (by && rel.from) by = `${rel.from} → ${by}`;
+  if (by && rel.from) by = `${colsText(rel.from)} → ${by}`;
   return rel.via ? tr('{0} 経由', [by ?? rel.table]) : by;
 };
 const relTitle = (rel) => (relNote(rel) ? tr('{0}（{1}）', [relTable(rel), relNote(rel)]) : relTable(rel));
 /** カード・欄の見出し：表の名前の横に relNote を薄く添える */
 const relTitleEl = (rel) => (relNote(rel) ? [relTable(rel), el('span.rel-via', relNote(rel))] : [relTable(rel)]);
 
+/**
+ * 関連の設定に書く列の組：1列なら列の名前そのもの、組なら名前の配列（1列の書き方は前の版のまま）。
+ * 読むときは idToCols で配列に戻す
+ */
+const colsToId = (cols) => (cols.length === 1 ? cols[0] : cols);
+const idToCols = (x) => (Array.isArray(x) ? x : [x]);
 /** 隠す関連の [表, 列] が rel のものか */
-const sameRel = ([t, c], rel) => t === rel.table && c === rel.col;
+const sameRel = ([t, c], rel) => t === rel.table && sameCols(idToCols(c), rel.cols);
 const isRelHidden = (hiddenRels, rel) => hiddenRels.some((r) => sameRel(r, rel));
 
 // ---------- ビューの Related：ビューの列の出どころ（元の表の列）を指している行 ----------
 /**
- * ビューの関連の候補。出どころ（自動でたどれた元の列か、シートの relOrigins で教えた元の列）のあるビューの列ごとに、
- * その元の列を外部キーで指している関係を並べる。各候補は relationsTo の関係に from（ビューの列）・
+ * ビューの関連の候補。出どころ（自動でたどれた元の列か、シートの relOrigins で教えた元の列）のあるビューの列から、
+ * その元の列を外部キーで指している関係を並べる。複合外部キーは、参照先の列の組すべてがビューの列に出ているときだけ。
+ * 各候補は relationsTo の関係に from（ビューの列の組。refCols と同じ順）・
  * on0（最初から有効か）を足したもの。最初から有効にしないのは、ビューの中の表に戻ってくる関連
  * （相手の表、中間テーブル越しなら経由か行き先が、ビューの FROM にある。元の表そのものは数えない）。
  * Source ごとに覚え、教えた出どころが変われば調べ直す
@@ -3342,19 +3382,31 @@ function viewRelations(source) {
   source.relations = (async () => {
     const from = (await viewFromTables(source.name)) || [];
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
-    const out = [];
+    // 出どころのあるビューの列 [ビューの列, 元の表, 元の列]（ビューの列の順）
+    const origins = [];
     for (const c of source.columns) {
       if (c.agg) continue;
       const t = taught.find(([vc]) => vc === c.name);
       const o = c.origin ?? (t ? { table: t[1], column: t[2] } : null);
-      if (!o) continue;
-      const inView = (x) => !same(x, o.table) && from.some((y) => same(y, x));
-      for (const rel of await relationsTo(o.table).catch(() => [])) {
-        if (!same(rel.refCol, o.column)) continue;
+      if (o) origins.push([c.name, o.table, o.column]);
+    }
+    const out = [], seen = [];
+    for (const [, table] of origins) {
+      if (seen.some((x) => same(x, table))) continue;
+      seen.push(table);
+      const inView = (x) => !same(x, table) && from.some((y) => same(y, x));
+      // 元の表の列 → それが出ているビューの列（同じ元の列が2つ出ていれば先の方）
+      const viewCol = (col) => origins.find(([, t, oc]) => same(t, table) && same(oc, col))?.[0];
+      for (const rel of await relationsTo(table).catch(() => [])) {
+        const fromCols = rel.refCols.map(viewCol);
+        if (!fromCols.every(Boolean)) continue;
         const back = inView(rel.table) || (!!rel.via && inView(rel.via.table));
-        out.push({ ...rel, from: c.name, on0: !back });
+        out.push({ ...rel, from: fromCols, on0: !back });
       }
     }
+    // 出発するビューの列（組なら最初の列）の順に並べる
+    const pos = (r) => origins.findIndex(([vc]) => vc === r.from[0]);
+    out.sort((a, b) => pos(a) - pos(b));
     // 見出しで見分けが要るか：ビューの中で同じ表が2つ以上並ぶとき
     for (const r of out) r.dup = out.filter((x) => relTable(x) === relTable(r)).length > 1;
     return out;
@@ -3364,18 +3416,17 @@ function viewRelations(source) {
 
 /** 外部キーで指されている元の列 [表, 列] の一覧（出どころを教えるときの選択肢） */
 async function fkTargets() {
-  const rows = (await db.query(`SELECT DISTINCT f."table", f."to" FROM sqlite_master m, pragma_foreign_key_list(m.name) f
-    WHERE m.type = 'table' ORDER BY 1, 2`)).rows;
+  const names = (await db.query("SELECT name FROM sqlite_master WHERE type = 'table'")).rows.map(([t]) => t);
   const out = new Map();
-  for (const [t, to] of rows) {
-    const col = to ?? (await readTable(t).catch(() => null))?.pk[0];
-    if (col) out.set(`${t}\u0000${col}`, [t, col]);
+  for (const t of names) {
+    for (const fk of await fkGroups(t).catch(() => [])) for (const col of fk.refCols) out.set(`${fk.table}\u0000${col}`, [fk.table, col]);
   }
-  return [...out.values()];
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  return [...out.values()].sort((a, b) => cmp(a[0], b[0]) || cmp(a[1], b[1]));
 }
 
 /** ビューの関連の設定の [ビューの列, 表, 列] が rel のものか */
-const sameViewRel = ([vc, t, c], rel) => vc === rel.from && t === rel.table && c === rel.col;
+const sameViewRel = ([vc, t, c], rel) => sameCols(idToCols(vc), rel.from) && t === rel.table && sameCols(idToCols(c), rel.cols);
 /** ビューの関連 rel をカードに出すか（最初の状態から、隠したもの・出したものを引き足す） */
 const viewRelOn = (v, rel) => (rel.on0
   ? !(v.hiddenRelations || []).some((r) => r.length === 3 && sameViewRel(r, rel))
@@ -3404,13 +3455,15 @@ async function renderRelated(form, box, i) {
   box._cleanup = () => { for (const h of hosts) h.remove(); for (const f of faces) f.release(); hosts.length = faces.length = 0; };
   const ones = [], cards = [];
   for (const rel of rels) {
-    // 値はビューなら出発の列、表なら指されている列から
-    const c = g.cols.findIndex((x) => x.name === (rel.from ?? rel.refCol));
-    const value = c >= 0 ? row.values[c] : null;
-    if (value == null) continue;
+    // 値の組はビューなら出発の列、表なら指されている列から。1つでも NULL なら（列が無くても）指している行は無い
+    const values = (rel.from ?? rel.refCols).map((name) => {
+      const c = g.cols.findIndex((x) => x.name === name);
+      return c >= 0 ? row.values[c] : null;
+    });
+    if (values.some((x) => x == null)) continue;
     const page = {};
     let add;
-    try { await relatedGrid(page, rel, value); add = await relAddAction(i, rel, value, page.grid); } catch { page.gridHost?.remove(); continue; }
+    try { await relatedGrid(page, rel, values); add = await relAddAction(i, rel, values, page.grid); } catch { page.gridHost?.remove(); continue; }
     if (box._token !== token) { page.gridHost.remove(); return; }
     hosts.push(page.gridHost);
     const rg = page.grid, n = rg.rowCount;
@@ -3423,7 +3476,7 @@ async function renderRelated(form, box, i) {
         // 相手の行の題名（無ければキー）
         const lc = rg.cols.findIndex((x) => x.name === page.labelColumn);
         cell.append(rowTitle(rows[0], lc) ?? String(rows[0].key ?? ''),
-          el('button.form-ref', { title: tr('開く'), 'aria-label': tr('開く'), on: { click: () => openRelatedRow(i, rel, value, 0) } }, icon('ref')));
+          el('button.form-ref', { title: tr('開く'), 'aria-label': tr('開く'), on: { click: () => openRelatedRow(i, rel, values, 0) } }, icon('ref')));
       } else {
         cell.append(el('span.muted', tr('なし')),
           add ? el('button.btn.sm.link.form-add-one', { on: { click: (e) => add(e.currentTarget) } }, tr('＋ 追加')) : null);
@@ -3432,13 +3485,13 @@ async function renderRelated(form, box, i) {
       continue;
     }
     // has many：カードの一覧と同じ部品の、サムネイルと題名だけの見た目で並べる（自分を指している外部キーの列は、どの行も今の行なので出さない）
-    const face = new CardFace(rg, { design: 'compact', labelColumn: page.labelColumn, hideColumn: rel.via ? null : rel.col });
+    const face = new CardFace(rg, { design: 'compact', labelColumn: page.labelColumn, hideColumns: rel.via ? [] : rel.cols });
     faces.push(face);
     await face.pickColumns();
     if (box._token !== token) return;
     const used = new Set();
     const list = el('div.rel-list', rows.map((_, k) => {
-      const card = el('button.g-card', { on: { click: () => openRelatedRow(i, rel, value, k) } });
+      const card = el('button.g-card', { on: { click: () => openRelatedRow(i, rel, values, k) } });
       face.fill(card, k, used);
       return card;
     }));
@@ -3447,11 +3500,11 @@ async function renderRelated(form, box, i) {
       n ? list : el('div.rel-empty.muted', tr('まだありません')),
       el('div.rel-actions',
         // AppSheet にならい、PC は Expand、スマホは View
-        n > 0 ? el('button.btn.sm.link.rel-expand', { on: { click: () => openRelatedList(i, rel, value) } }, el('span.re-pc', tr('Expand')), el('span.re-sp', tr('View'))) : null,
+        n > 0 ? el('button.btn.sm.link.rel-expand', { on: { click: () => openRelatedList(i, rel, values) } }, el('span.re-pc', tr('Expand')), el('span.re-sp', tr('View'))) : null,
         // 中間テーブル越しは足すことも外すこともできるので「編集」
         add ? el('button.btn.sm.link', { on: { click: (e) => add(e.currentTarget) } }, rel.via ? tr('編集') : tr('Add')) : null,
         // 中間テーブル越しなら、中間テーブルそのものの行へもたどれるように
-        rel.via ? el('button.btn.sm.link.rel-junction', { title: tr('中間テーブルの行を見る'), on: { click: () => openRelatedList(i, { ...rel, via: null }, value) } }, rel.table) : null)));
+        rel.via ? el('button.btn.sm.link.rel-junction', { title: tr('中間テーブルの行を見る'), on: { click: () => openRelatedList(i, { ...rel, via: null }, values) } }, rel.table) : null)));
   }
   if (box._token !== token) return;
   // 自分の列と分けて「関連」の段にまとめる：has one の欄が先、has many のカードが後
@@ -3865,7 +3918,7 @@ async function columnsMenu(anchor) {
   });
   const relRows = rels.map((rel) => {
     const shown = el('input', { type: 'checkbox', on: { change: () => {
-      hiddenRels = shown.checked ? hiddenRels.filter((r) => !sameRel(r, rel)) : [...hiddenRels, [rel.table, rel.col]];
+      hiddenRels = shown.checked ? hiddenRels.filter((r) => !sameRel(r, rel)) : [...hiddenRels, [rel.table, colsToId(rel.cols)]];
       sync();
     } } });
     return { rel, shown, node: el('div.cols-row', el('label.chk', shown, el('span.cols-name', ...relTitleEl(rel)))) };
@@ -5734,7 +5787,7 @@ function viewRelSection(key) {
     draw();
   }
   const setRel = (rel, on) => {
-    const id = [rel.from, rel.table, rel.col];
+    const id = [colsToId(rel.from), rel.table, colsToId(rel.cols)];
     const other = (r) => !(r.length === 3 && sameViewRel(r, rel));
     v.hiddenRelations = (v.hiddenRelations || []).filter(other);
     v.shownRelations = (v.shownRelations || []).filter(other);
@@ -5760,14 +5813,18 @@ function viewRelSection(key) {
     if (tree._token !== token) return;
     const nodes = [], quiet = [];
     for (const c of s.columns.filter((x) => !x.agg)) {
-      const mine = rels.filter((r) => r.from === c.name);
-      if (!mine.length && c.origin) { quiet.push(`${c.name}（${c.origin.table}.${c.origin.column}）`); continue; }
+      // 組の関連は、組の最初のビューの列の下に出す（組のほかの列は、関連のない列には数えない）
+      const mine = rels.filter((r) => r.from[0] === c.name);
+      if (!mine.length && c.origin) {
+        if (!rels.some((r) => r.from.includes(c.name))) quiet.push(`${c.name}（${c.origin.table}.${c.origin.column}）`);
+        continue;
+      }
       nodes.push(el('div.vr-col', el('span.mono.sm', c.name),
         c.origin ? el('span.muted.mono.sm', `${c.origin.table}.${c.origin.column}`) : originSelect(c, targets)));
       // 子：相手の表と、相手のどの列でつながるか（中間テーブル越しなら、その中間テーブル）
       for (const rel of mine) nodes.push(el('label.vr-row',
         el('input', { type: 'checkbox', checked: viewRelOn(v, rel), on: { change: (e) => setRel(rel, e.target.checked) } }),
-        el('span', relTable(rel)), el('span.muted.sm', rel.via ? tr('{0} 経由', [rel.table]) : tr('{0} で', [rel.col]))));
+        el('span', relTable(rel)), el('span.muted.sm', rel.via ? tr('{0} 経由', [rel.table]) : tr('{0} で', [colsText(rel.cols)]))));
     }
     if (!rels.length) nodes.unshift(el('p.muted.sm', tr('このビューの列を指している表がありません。')));
     if (quiet.length) nodes.push(el('p.muted.sm.vr-quiet', tr('関連のない列：{0}', [quiet.join(tr('、'))])));

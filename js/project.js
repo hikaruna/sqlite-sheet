@@ -301,10 +301,14 @@ export function cleanSheetView(s) {
   }
   // 関連：表は [表, 列]、ビューは [ビューの列, 表, 列]。hiddenRelations は最初は出るものを隠したもの、
   // shownRelations（ビューだけ）は最初は出ないものを出したもの。
+  // 複合外部キーの関連では、列（ビューなら出発のビューの列も）が名前の配列になる。
   // relOrigins（ビューだけ）は、出どころをたどれない列に教えた元の列 [ビューの列, 表, 列]
-  for (const [k, lens] of [['hiddenRelations', [2, 3]], ['shownRelations', [3]], ['relOrigins', [3]]]) {
+  const isName = (x) => typeof x === 'string' && !!x;
+  const isCols = (x) => isName(x) || (Array.isArray(x) && x.length > 1 && x.every(isName));
+  const relOk = (r) => (r.length === 2 ? isName(r[0]) && isCols(r[1]) : isCols(r[0]) && isName(r[1]) && isCols(r[2]));
+  for (const [k, lens, ok1] of [['hiddenRelations', [2, 3], relOk], ['shownRelations', [3], relOk], ['relOrigins', [3], (r) => r.every(isName)]]) {
     if (!Array.isArray(s[k])) continue;
-    const ok = s[k].filter((r) => Array.isArray(r) && lens.includes(r.length) && r.every((x) => typeof x === 'string' && x));
+    const ok = s[k].filter((r) => Array.isArray(r) && lens.includes(r.length) && ok1(r));
     const rels = [...new Map(ok.map((r) => [JSON.stringify(r), r])).values()];
     if (rels.length) out[k] = rels;
   }

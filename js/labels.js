@@ -40,9 +40,12 @@ async function tableInfo(db, table, cache) {
   return info;
 }
 
+/** 避ける列 except（列の名前か、その配列）に name が入っているか */
+const avoided = (except, name) => [except].flat().includes(name);
+
 /** 自動で選ぶラベル列：主キーでなく、参照される列（except）でもない最初の文字の列 */
 export function autoLabel(cols, except) {
-  return cols.find((c) => !c.pk && c.name !== except && affinity(c.type) === 'TEXT')?.name ?? null;
+  return cols.find((c) => !c.pk && !avoided(except, c.name) && affinity(c.type) === 'TEXT')?.name ?? null;
 }
 
 /** 主キーをつなぐラベルの区切り */
@@ -50,7 +53,7 @@ export const KEY_SEP = '_';
 
 /** 自動で選ぶ列が無いときにつなぐ列：主キーの列を主キーの順に（cols の pk は主キーの中の順。1から）。except は除く。無ければ null */
 export function autoKeys(cols, except) {
-  const keys = cols.filter((c) => c.pk && c.name !== except).sort((a, b) => a.pk - b.pk).map((c) => c.name);
+  const keys = cols.filter((c) => c.pk && !avoided(except, c.name)).sort((a, b) => a.pk - b.pk).map((c) => c.name);
   return keys.length ? keys : null;
 }
 
@@ -67,7 +70,7 @@ export async function labelSqlError(db, sql, from) {
 
 /**
  * 表 table のラベル { col: 列の名前, sql: 式, keys: つなぐ主キーの列 }（どれか1つ。どれも無ければ null）。
- * 選んだ列が無い・式がエラーなら自動。except は自動のときに避ける列
+ * 選んだ列が無い・式がエラーなら自動。except は自動のときに避ける列（名前か、その配列）
  */
 export async function labelOf(db, dbName, table, except, cache = new Map()) {
   const info = await tableInfo(db, table, cache);

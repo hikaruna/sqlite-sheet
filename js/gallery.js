@@ -18,7 +18,7 @@ const DESIGNS = {
 
 /**
  * 行をカードにしたときの中身（左にサムネイル、題名・いくつかの列）。カードの一覧と、カードの関連のリストで使う。
- * opts: { design: 見た目（DESIGNS の名前。省けば full）, labelColumn: 題名にする列の名前, hideColumn: 出さない列の名前, onRef(r, c): 外部キーの参照先を開く }
+ * opts: { design: 見た目（DESIGNS の名前。省けば full）, labelColumn: 題名にする列の名前, hideColumns: 出さない列の名前の配列, onRef(r, c): 外部キーの参照先を開く }
  */
 export class CardFace {
   constructor(grid, opts = {}) {
@@ -39,7 +39,7 @@ export class CardFace {
     let thumb = cols.findIndex((col, c) => !g.isHidden(c) && rows.some((row, r) => g.hasPreview(row.values[c], r, row, c)));
     // まだ行がなくても、BLOB の列があればサムネイルの枠を取っておく
     if (thumb < 0 && !rows.length) thumb = cols.findIndex((col, c) => !g.isHidden(c) && isBlobCol(col));
-    const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !g.isHidden(c) && !isBlobCol(cols[c]) && !cols[c].auto && !cols[c].agg && cols[c].name !== this.opts.hideColumn);
+    const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !g.isHidden(c) && !isBlobCol(cols[c]) && !cols[c].auto && !cols[c].agg && !(this.opts.hideColumns ?? []).includes(cols[c].name));
     // 題名はシートのラベル列（自動の選び方も含めてラベル列に任せる。外部キーなら参照先のラベルが出る）
     const title = cols.findIndex((col) => col.name === this.opts.labelColumn);
     this.pick = { thumb, title, sub: usable.filter((c) => c !== title).slice(0, this.design.sub) };
@@ -88,7 +88,7 @@ export class CardFace {
 }
 
 export class GalleryView {
-  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし。ラベルが式なら行の title を出す）。カードの中身の指定（CardFace の opts：design・hideColumn・onRef）も hooks で渡す } */
+  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし。ラベルが式なら行の title を出す）。カードの中身の指定（CardFace の opts：design・hideColumns・onRef）も hooks で渡す } */
   constructor(host, grid, hooks = {}) {
     this.host = host;
     this.grid = grid;
