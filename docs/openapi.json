@@ -147,7 +147,7 @@
           "headWrap": { "type": "array", "items": { "type": "string" }, "description": "見出しを折り返す列の名前。見出しの高さに入りきらない分は切る。無い列は無視する", "example": ["説明"] },
           "summaryHeight": { "type": "number", "exclusiveMinimum": 0, "description": "集計行の高さ(px)。省けば既定の高さ(30)。既定より高くすると、入りきらない中身を折り返す。集計行を出さないときは使わない", "example": 60 },
           "format": { "$ref": "#/components/schemas/CellFormats" },
-          "label": { "$ref": "#/components/schemas/Label", "description": "ラベル。シートの行を何と呼ぶか。テーブルなら外部キーで参照されたときにこの行の名前として出し、どのシートでもカードの題名にする。`column` か `sql` のどちらか1つを書く。省けば自動（→ [Label](#label)）" },
+          "label": { "$ref": "#/components/schemas/Label", "description": "ラベル。シートの行を何と呼ぶか。テーブルなら外部キーで参照されたときにこの行の名前として出し、どのシートでもカードの題名にする。`column`・`columns`・`sql` のどれか1つを書く。省けば自動（→ [Label](#label)）" },
           "labelColumn": { "type": "string", "deprecated": true, "description": "古い形のラベル列。`{ \"column\": 列名 }` の `label` と同じに読む。`label` があればそちらを使う。アプリは書き出さない" },
           "sort": { "type": "array", "items": { "type": "string", "pattern": "^.+:(asc|desc)$" }, "description": "並べ替え。`列名:asc` か `列名:desc`。前ほど優先。無い列は開くときに無視する", "example": ["日付:desc"] },
           "filter": { "type": "array", "items": { "$ref": "#/components/schemas/Filter" }, "description": "絞り込み。すべて満たす行に絞る。無い列は開くときに無視する" },
@@ -199,12 +199,13 @@
       },
       "Label": {
         "type": "object",
-        "description": "ラベル。シートの行を何と呼ぶか。テーブルなら外部キーで参照されたときにこの行の名前として出し、どのシートでもカードの題名にする。`column` か `sql` のどちらか1つを書く。省けば自動で、主キーでない最初の文字の列。そういう列が無ければ（列が全部主キーの中間テーブルなど）、主キーの列を主キーの順に「_」でつなぐ。外部キーの列は参照先の行のラベルに置き換える。自動のときは、たどってきた列（外部キーで参照された列や、カードの関連でたどった外部キーの列）を使わない。どの行も同じ値になるため\n\n- `column`：ラベルにする列。外部キーの列なら、参照先の行のラベルをたどる。無い列なら自動に戻る\n- `sql`：ラベルにする SQL の式。行ごとの値を出す式で、列の名前はそのまま書く（表の名前を付けて書くことはできない）。クエリシートではクエリの結果の列名を使う。集計の関数は使えない。エラーになる式なら自動に戻る（式は残す）",
+        "description": "ラベル。シートの行を何と呼ぶか。テーブルなら外部キーで参照されたときにこの行の名前として出し、どのシートでもカードの題名にする。`column`・`columns`・`sql` のどれか1つを書く。省けば自動で、主キーでない最初の文字の列。そういう列が無ければ（列が全部主キーの中間テーブルなど）、主キーの列を主キーの順に「_」でつなぐ。列のラベル（自動も）では、外部キーの列は参照先の行のラベルに置き換える（複合外部キーの組の列は、まとめて1つのラベルにする）。たどってきた列（外部キーで参照された列や、カードの関連でたどった外部キーの列）は使わない。どの行も同じ値になるため。選んだ列が1本も残らなければ自動\n\n- `column`：ラベルにする列。外部キーの列なら、参照先の行のラベルをたどる。無い列なら自動に戻る\n- `columns`：ラベルにする列（2つ以上）。値を表の列の順に「_」でつなぐ。無い列は飛ばす。1列なら `column` で書く\n- `sql`：ラベルにする SQL の式。行ごとの値を出す式で、列の名前はそのまま書く（表の名前を付けて書くことはできない）。クエリシートではクエリの結果の列名を使う。集計の関数は使えない。たどってきた列を除くことはできない。エラーになる式なら自動に戻る（式は残す）",
         "properties": {
           "column": { "type": "string", "description": "ラベルにする列の名前", "example": "名前" },
+          "columns": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "type": "string" }, "description": "ラベルにする列の名前（2つ以上）", "example": ["作品", "作者", "役割"] },
           "sql": { "type": "string", "description": "ラベルにする SQL の式", "example": "姓 || ' ' || 名" }
         },
-        "oneOf": [{ "required": ["column"] }, { "required": ["sql"] }]
+        "oneOf": [{ "required": ["column"] }, { "required": ["columns"] }, { "required": ["sql"] }]
       },
       "Group": {
         "type": "object",

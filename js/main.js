@@ -20,7 +20,7 @@ import { APP_VERSION } from './version.js';
 import * as files from './files.js';
 import * as project from './project.js';
 import { readProtections, protectSql, unprotectSql, protectionChecker, canProtectRows, describe, KIND_ICON as PROT_ICON } from './protect.js';
-import { labelExpr, autoLabel, autoKeys, KEY_SEP, labelOf, labelSqlError } from './labels.js';
+import { labelExpr, colsExpr, plainColsExpr, setColumns, autoLabel, autoKeys, KEY_SEP, labelOf, labelSqlError } from './labels.js';
 
 const MOD = isMac ? '⌘' : 'Ctrl+';
 
@@ -2005,16 +2005,20 @@ function sheetCols() {
 }
 
 /**
- * 今のシートのラベル { sql: 書いた式, error: 式のエラー, set: 選んだ列（自動なら null）, col: 実際に使う列 }。
- * 式が使えれば col は null（題名は行の title）。式がエラーなら自動の列を使う
+ * 今のシートのラベル { sql: 書いた式, error: 式のエラー, set: 選んだ列の並び（自動なら null）, cols: 実際に使う列の並び, col: 1列ならその列 }。
+ * 式が使えれば cols は空で col は null（題名は行の title）。式がエラーなら自動の列を使う。
+ * 2列以上なら col は null で、題名はつないだ式（applyLabelSql が行の title にする）
  */
 function sheetLabel() {
   const cols = sheetCols();
   const lb = project.readLabel(state.dbName, state.key);
   const sql = lb?.sql ?? null;
-  if (sql && state.labelSql?.sql === sql && !state.labelSql.error) return { sql, error: null, set: null, col: null };
-  const set = lb?.column && cols.some((c) => c.name === lb.column) ? lb.column : null;
-  return { sql, error: sql ? state.labelSql?.error ?? null : null, set, col: set ?? sheetAutoLabel(cols) };
+  if (sql && state.labelSql?.sql === sql && !state.labelSql.error) return { sql, error: null, set: null, cols: [], col: null };
+  const want = setColumns(lb);
+  const set = cols.map((c) => c.name).filter((n) => want.includes(n));
+  const auto = sheetAutoLabel(cols);
+  const use = set.length ? set : auto ? [auto] : state.source instanceof TableSource ? autoKeys(cols) ?? [] : [];
+  return { sql, error: sql ? state.labelSql?.error ?? null : null, set: set.length ? set : null, cols: use, col: use.length === 1 ? use[0] : null };
 }
 
 /** 自動のラベル列。グループのキーの列は飛ばす（グループにすると左端に動くが、題名は帯と同じ値にしない）。ほかに無ければキーでも */
@@ -2035,22 +2039,67 @@ const plainFrom = (source) => (source instanceof TableSource ? ` FROM ${source.t
 async function applyLabelSql(source) {
   const sql = project.readLabel(state.dbName, state.key)?.sql;
   state.labelSql = sql ? { sql, error: await labelSqlError(db, sql, plainFrom(source)) } : null;
-  if (sql && !state.labelSql.error) source.titleSql = sql;
-  else if (source instanceof TableSource && !sheetLabel().col) source.titleSql = await labelExpr(db, state.dbName, source.model.name, source.t);
+  if (sql && !state.labelSql.error) { source.titleSql = sql; return; }
+  // 2列以上（主キーをつなぐ自動も）なら、つないだ式。表なら外部キーを参照先のラベルにする
+  const { cols, col } = sheetLabel();
+  if (col || !cols.length) return;
+  source.titleSql = source instanceof TableSource ? await labelExpr(db, state.dbName, source.model.name, source.t) : plainColsExpr(cols);
 }
 
-/** ラベルを変える（{ column } か { sql }、null で自動） */
+/** ラベルを変える（{ column }・{ columns }・{ sql }、null で自動） */
 async function chooseLabel(v) {
   project.writeLabel(state.dbName, state.key, v);
   markSettingsDirty();
   await showSheet(state.key);
 }
 
-/** 列 col にする。式のラベルがあれば、置き換えてよいか聞く */
-async function chooseLabelColumn(col) {
+/** 列の並び cols にする（空なら自動）。式のラベルがあれば、置き換えてよいか聞く */
+async function chooseLabelColumns(cols) {
   const { sql } = sheetLabel();
-  if (sql && !(await confirmDialog({ title: tr('式のラベルを置き換えます'), body: tr('ラベルを、式から列「{0}」に変えます。書いてある式は消えます。', [col]), code: sql, okLabel: tr('置き換える') }))) return;
-  await chooseLabel({ column: col });
+  if (sql && !(await confirmDialog({ title: tr('式のラベルを置き換えます'), body: cols.length ? tr('ラベルを、式から列「{0}」に変えます。書いてある式は消えます。', [cols.join(', ')]) : tr('ラベルを、式から自動に変えます。書いてある式は消えます。'), code: sql, okLabel: tr('置き換える') }))) return;
+  await chooseLabel(cols.length ? { columns: cols } : null);
+}
+const chooseLabelColumn = (col) => chooseLabelColumns([col]);
+
+/** ラベルの列のダイアログ：列にチェックを付けて選ぶ（2つ以上なら値を「_」でつなぐ）。選んでいる間に最初の3行で試す。何も選ばずに決定すると自動 */
+function labelColsDialog() {
+  const source = state.source;
+  if (!source) return;
+  const from = plainFrom(source);
+  const { set } = sheetLabel();
+  const colLabel = (c) => (c.fk ? tr('{0} → {1} のラベル', [c.name, c.fk.table]) : c.name);
+  const boxes = dataCols().filter((c) => !/BLOB/i.test(c.type || '') || set?.includes(c.name)).map((c) => {
+    const input = el('input', { type: 'checkbox', checked: !!set?.includes(c.name), on: { change: () => check() } });
+    return { name: c.name, input, row: el('label.label-col', input, el('span', colLabel(c))) };
+  });
+  // 表なら表の列の順（labelOf と同じ。グループで見出しの順が変わっていても、見え方と結果を揃える）
+  const order = source instanceof TableSource ? source.model.columns.map((c) => c.name) : boxes.map((b) => b.name);
+  const picked = () => { const on = new Set(boxes.filter((b) => b.input.checked).map((b) => b.name)); return order.filter((n) => on.has(n)); };
+  const preview = el('div.label-preview');
+  let seq = 0;
+  const check = async () => {
+    const n = ++seq, cols = picked();
+    if (!cols.length) { preview.replaceChildren(el('div.muted', tr('何も選ばずに決定すると、自動のラベルに戻ります'))); return; }
+    let rows = [], err = null;
+    try {
+      const x = source instanceof TableSource ? await colsExpr(db, state.dbName, source.model.name, '__lv', cols) : plainColsExpr(cols);
+      rows = (await db.readQuery(`SELECT (${x})${from} LIMIT 3`)).rows;
+    } catch (e) { err = e; }
+    if (n !== seq) return; // 押すのが速いと前の結果が後から返ってくる
+    if (err) { preview.replaceChildren(el('div.field-error', friendlyError(String(err?.message ?? err)))); return; }
+    preview.replaceChildren(el('div.muted', tr('最初の行での見え方')),
+      ...(rows.length ? rows.map(([v]) => el('div.label-sample', titleText({ title: v }))) : [el('div.muted', tr('行がありません'))]));
+  };
+  const ok = async () => { m.close(); await chooseLabelColumns(picked()); };
+  const m = modal([
+    el('h2', tr('ラベルの列')),
+    el('p.muted', tr('行の名前にする列を選びます。2つ以上なら、値を列の順に「{0}」でつなぎます', [KEY_SEP])),
+    el('div.label-cols', boxes.map((b) => b.row)), preview,
+    el('div.modal-actions',
+      el('button.btn', { on: { click: () => m.close() } }, tr('キャンセル')),
+      el('button.btn.primary', { on: { click: ok } }, tr('決定'))),
+  ], { className: 'label-cols-modal' });
+  check();
 }
 
 /** ラベルの式のダイアログ：書いている間に最初の3行で試す。エラーのあいだは決定できない。空で決定すると自動 */
@@ -2119,16 +2168,12 @@ function labelItems() {
   if (!state.source?.columns?.length) return [];
   const { sql, error, set } = sheetLabel();
   const auto = sheetAutoLabelName();
-  const colLabel = (c) => (c.fk ? tr('{0} → {1} のラベル', [c.name, c.fk.table]) : c.name);
-  const picked = !sql && set ? state.source.columns.find((c) => c.name === set) : null;
+  const picked = !sql && set ? set : null;
   return [
     { header: tr('ラベル') },
     { label: auto ? tr('自動（{0}）', [auto]) : tr('自動'), icon: sql || set ? '' : '✓', action: () => chooseLabel(null) },
     { label: error ? tr('式（エラー）…') : sql ? tr('式（{0}）…', [sql.length > 30 ? sql.slice(0, 30) + '…' : sql]) : tr('式…'), icon: sql ? '✓' : '', action: labelSqlDialog },
-    { label: picked ? tr('列を選ぶ（{0}）', [colLabel(picked)]) : tr('列を選ぶ'), icon: picked ? '✓' : '', backLabel: tr('ラベル'),
-      submenu: () => dataCols().filter((c) => !/BLOB/i.test(c.type || '') || c.name === set).map((c) => ({
-        label: colLabel(c), icon: picked?.name === c.name ? '✓' : '', action: () => chooseLabelColumn(c.name),
-      })) },
+    { label: picked ? tr('列を選ぶ（{0}）…', [picked.join(', ')]) : tr('列を選ぶ…'), icon: picked ? '✓' : '', action: labelColsDialog },
   ];
 }
 
@@ -2912,8 +2957,8 @@ async function showSheet(key, { keepView = true } = {}) {
   try { await applyLabelSql(state.source); } catch { state.labelSql = null; }
   renderSheetHead(kind, name);
   // ラベル列の見出しに札のアイコン（自動で選んだ列は薄く。式のラベルなら札は出さない）
-  { const { set, col } = sheetLabel(); const lc = state.source.columns.find((x) => x.name === col);
-    if (lc) lc.badges = [...(lc.badges || []).filter((b) => !b.cls?.startsWith('label')), { icon: 'label', cls: set ? 'label' : 'label auto', title: set ? tr('ラベル列') : tr('ラベル列（自動）') }]; }
+  { const { set, cols } = sheetLabel();
+    for (const lc of state.source.columns.filter((x) => cols.includes(x.name))) lc.badges = [...(lc.badges || []).filter((b) => !b.cls?.startsWith('label')), { icon: 'label', cls: set ? 'label' : 'label auto', title: set ? tr('ラベル列') : tr('ラベル列（自動）') }]; }
   state.grid = new Grid($('grid-host'), state.source, gridHooks(kind));
   if (carryDraft && carryDraft.values.length === state.source.columns.length) state.grid.draft = carryDraft;
   await state.grid.reload({ keepSelection: false });
@@ -3060,6 +3105,7 @@ async function tableSourceFor(table, view, except) {
   // ラベルが列でなければ（式か、主キーをつなぐもの）、カードの題名はその式の値（式がエラーなら labelOf が自動にする）
   const cache = new Map();
   source.label = await labelOf(db, state.dbName, table, except, cache);
+  if (source.label?.cols?.length === 1) source.label.col = source.label.cols[0];
   if (source.label && !source.label.col) source.titleSql = await labelExpr(db, state.dbName, table, source.t, except, { cache });
   dropBadInputs('t:' + table, source);
   const prots = readProtections(model);
@@ -4907,9 +4953,13 @@ function headCellMenu(c, anchor) {
     groupItem(col),
     { label: tr('集計行…'), icon: 'Σ', action: () => columnsMenu($('vb-cols')) },
     inputItem(col, anchor),
-    !lb.sql && lb.set === col.name
+    !lb.sql && lb.set?.length === 1 && lb.set[0] === col.name
       ? { label: tr('ラベル列を自動に戻す'), icon: icon('label'), action: () => chooseLabel(null) }
-      : { label: tr('ラベル列にする'), icon: icon('label'), action: () => chooseLabelColumn(col.name) },
+      : !lb.sql && lb.set?.includes(col.name)
+        ? { label: tr('ラベル列から外す'), icon: icon('label'), action: () => chooseLabelColumns(lb.set.filter((n) => n !== col.name)) }
+        : { label: tr('ラベル列にする'), icon: icon('label'), action: () => chooseLabelColumn(col.name) },
+    !lb.sql && lb.set && !lb.set.includes(col.name)
+      ? { label: tr('ラベル列に加える'), icon: icon('label'), action: () => chooseLabelColumns([...lb.set, col.name]) } : null,
     '-',
     { label: tr('この列を隠す'), icon: '◌', disabled: !canHide([col.name]), action: () => hideColumns([col.name]) },
     sizeItem('col', [c], anchor), headWrapItem([col.name]),

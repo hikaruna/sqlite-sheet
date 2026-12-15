@@ -1,7 +1,8 @@
 // ラベル：シートの行を何と呼ぶか（外部キーで参照されたときの名前・カードの題名）
-// シートごとに、列を1つ選ぶか（{ column }）、SQL の式を書く（{ sql }）。どちらも無ければ自動（主キーでない最初の文字の列。
-// 無ければ主キーの列を主キーの順に KEY_SEP でつなぐ。列が全部主キーの中間テーブルなど）。
-// 端末側は label:<DB>/<シート>（読み書きは project.js）。無い列・エラーになる式なら自動に戻る。
+// シートごとに、列を選ぶか（1列なら { column }、2列以上なら { columns }。値を KEY_SEP でつなぐ）、SQL の式を書く（{ sql }）。
+// どちらも無ければ自動（主キーでない最初の文字の列。無ければ主キーの列を主キーの順につなぐ。列が全部主キーの中間テーブルなど）。
+// 選んだ列・自動の列のどちらも、たどってきた列（except）は除く。無い列は飛ばし、1本も残らなければ自動に戻る。
+// 端末側は label:<DB>/<シート>（読み書きは project.js）。エラーになる式なら自動に戻る。
 // 外部キーの列を選んだら、参照先の行のラベルをたどる。たどり先は副問い合わせにして、行を読む SELECT の中に入れる
 import { q } from './db-client.js';
 import { t as tr } from './i18n.js';
@@ -68,9 +69,12 @@ export async function labelSqlError(db, sql, from) {
   return null;
 }
 
+/** 選んだラベルの列（{ column } か { columns }）を並びにする。無ければ空 */
+export const setColumns = (set) => (set?.columns ?? (set?.column ? [set.column] : []));
+
 /**
- * 表 table のラベル { col: 列の名前, sql: 式, keys: つなぐ主キーの列 }（どれか1つ。どれも無ければ null）。
- * 選んだ列が無い・式がエラーなら自動。except は自動のときに避ける列（名前か、その配列）
+ * 表 table のラベル { sql: 式 } か { cols: 並べる列 }（どれも無ければ null）。
+ * 選んだ列は、無い列とたどってきた列（except）を除く。残らなければ自動。式がエラーなら自動
  */
 export async function labelOf(db, dbName, table, except, cache = new Map()) {
   const info = await tableInfo(db, table, cache);
@@ -81,23 +85,34 @@ export async function labelOf(db, dbName, table, except, cache = new Map()) {
     if (!cache.has(k)) cache.set(k, await labelSqlError(db, set.sql, ` FROM ${q(table)} AS __lv`));
     if (!cache.get(k)) return { sql: set.sql };
   }
-  if (set?.column && info.cols.some((c) => c.name === set.column)) return { col: set.column };
+  // 表の列の順に並べる
+  const want = setColumns(set);
+  const picked = info.cols.map((c) => c.name).filter((n) => want.includes(n) && !avoided(except, n));
+  if (picked.length) return { cols: picked };
   const col = autoLabel(info.cols, except);
-  if (col) return { col };
+  if (col) return { cols: [col] };
   const keys = autoKeys(info.cols, except);
-  return keys ? { keys } : null;
+  return keys ? { cols: keys } : null;
 }
 
 /**
  * 表 table の行のラベルの SQL 式。alias はその表の別名（式はこの別名の列を指す）。
- * except は参照してきた列（自動のときに避ける）。たどれなければ null。
+ * except は参照してきた列（ラベルの列から除く）。たどれなければ null。
  * 式のラベルは、そのまま括弧で包む（列の名前は、そのすぐ外の FROM の表の別名 alias の列になる）。
- * 主キーをつなぐラベルは、列ごとの値（外部キーなら参照先のラベル）を KEY_SEP でつなぐ
+ * 列のラベルは colsExpr
  */
 export async function labelExpr(db, dbName, table, alias, except, { cache = new Map(), seen = new Set(), depth = 0 } = {}) {
   const lb = await labelOf(db, dbName, table, except, cache);
   if (!lb) return null;
   if (lb.sql) return `(${lb.sql})`;
+  return colsExpr(db, dbName, table, alias, lb.cols, { cache, seen, depth });
+}
+
+/**
+ * 表 table の列の並び cols をつないだラベルの SQL 式（1列ならその値）。外部キーの列は参照先のラベルに置き換える。
+ * 複合外部キーの組の列は、組の最初に出てきた列で1回だけ参照先のラベルにし、残りは飛ばす（同じラベルが並ばないように）
+ */
+export async function colsExpr(db, dbName, table, alias, cols, { cache = new Map(), seen = new Set(), depth = 0 } = {}) {
   const fks = (await tableInfo(db, table, cache))?.fks;
   // 列の値。外部キーなら参照先のラベルへ。循環したら（または深すぎたら）値そのもの
   const colExpr = async (col) => {
@@ -111,10 +126,22 @@ export async function labelExpr(db, dbName, table, alias, except, { cache = new 
     const where = fk.pairs.map(({ from, to }) => `${sub}.${q(to)} = ${alias}.${q(from)}`).join(' AND ');
     return `COALESCE((SELECT ${inner} FROM ${q(fk.table)} AS ${sub} WHERE ${where} LIMIT 1), ${own})`;
   };
-  if (lb.col) return colExpr(lb.col);
-  if (lb.keys.length === 1) return colExpr(lb.keys[0]);
+  const used = new Set(), list = [];
+  for (const c of cols) {
+    const pairs = fks?.get(c)?.pairs;
+    if (pairs?.length > 1) { if (used.has(pairs)) continue; used.add(pairs); }
+    list.push(c);
+  }
+  if (!list.length) return null;
+  if (list.length === 1) return colExpr(list[0]);
   // NULL の列があっても全体が NULL にならないよう、列ごとに空の文字にしてからつなぐ
   const parts = [];
-  for (const k of lb.keys) parts.push(`COALESCE(${await colExpr(k)}, '')`);
+  for (const k of list) parts.push(`COALESCE(${await colExpr(k)}, '')`);
   return `(${parts.join(` || '${KEY_SEP}' || `)})`;
+}
+
+/** 表でないシート（ビュー・クエリ）の列の並び cols の値をつなぐ SQL 式（1列ならその列） */
+export function plainColsExpr(cols) {
+  if (cols.length === 1) return q(cols[0]);
+  return `(${cols.map((c) => `COALESCE(${q(c)}, '')`).join(` || '${KEY_SEP}' || `)})`;
 }

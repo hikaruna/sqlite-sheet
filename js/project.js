@@ -1,6 +1,6 @@
 // プロジェクト（DB と、その DB を見るための端末側の設定）をファイル（.sqlitesheet）と URL で表す。
 // 仕様は docs/openapi.json（人が読むのは docs/project-format.md）。ここは仕様どおりに読み書きするだけで、画面は main.js。
-//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, label?, sort?, filter?, mode?, hidden?, hiddenRelations?, shownRelations?, relOrigins?, summary?, group?, viewKey?, viewColumns?, inputs?, sheetHidden? }] }
+//   ファイル：{ format, version, db | db_embed, sheets: [{ type, name, sql?, widths?, heights?, headHeight?, headWrap?, summaryHeight?, format?, label?（{ column } / { columns } / { sql }）, sort?, filter?, mode?, hidden?, hiddenRelations?, shownRelations?, relOrigins?, summary?, group?, viewKey?, viewColumns?, inputs?, sheetHidden? }] }
 //   URL：同じキーをブラケット記法で（sheets[0][name]=…）。db_name はパス、db_embed は # の後ろ
 import { t as tr } from './i18n.js';
 import { CELL_FORMATS, SUMMARY_KINDS } from './grid.js';
@@ -476,10 +476,15 @@ export function writeInputs(dbKey, key, v) {
   try { if (x) localStorage.setItem('inputs:' + sheetKey(dbKey, key), JSON.stringify(x)); else localStorage.removeItem('inputs:' + sheetKey(dbKey, key)); } catch { /* 無視 */ }
 }
 
-/** ラベルの設定 { column } か { sql }（どちらか1つ）。違う形なら null（自動） */
+/** ラベルの設定 { column }・{ columns }（2列以上。1列なら column にする）・{ sql } のどれか1つ。違う形なら null（自動） */
 export function cleanLabel(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   if (typeof v.sql === 'string' && v.sql.trim()) return { sql: v.sql.trim() };
+  if (Array.isArray(v.columns)) {
+    const cols = [...new Set(v.columns.filter((c) => typeof c === 'string' && c))];
+    if (cols.length > 1) return { columns: cols };
+    if (cols.length) return { column: cols[0] };
+  }
   if (typeof v.column === 'string' && v.column) return { column: v.column };
   return null;
 }
