@@ -5,7 +5,8 @@
 //   hidden:<DB>      タブから隠したシート
 //   w:<DB>/<シート>  列の幅（h: は行の高さ、label: はラベル列、view: は並べ替え・絞り込み・見せ方、group: はグループ、viewkey: はビューのキー、viewcols: はビューの列を元の表の列に合わせるか、inputs: は列ごとの入力の補助、wrapc: などはセルの書式。まとめて perSheet）
 //   meta:<DB>        {created, viewed, updated}：作成・最後に開いた・最後に書き込んだ時刻（ミリ秒）
-//   untrusted:<DB>   外から来た DB を、まだ信用していない（'1'）。信用したら '0'（同じファイルを開き直したときに聞き直さない）
+//   untrusted:<DB>   外から来た DB を、まだ信用していない（'1'）。信用したら '0'
+// ファイル・URL から開いた DB（メモリの DB）の分は、閉じたら消す（残したいものは .sqlitesheet に保存してもらう）。
 // DB の名前変更・複製・削除・作り直しに合わせて、ここでまとめて付け替える・消す。
 import { t as tr } from './i18n.js';
 import { toast } from './ui.js';
@@ -92,11 +93,6 @@ export function isUntrusted(db) {
   try { return localStorage.getItem('untrusted:' + db) === '1'; } catch { return true; }
 }
 
-/** 前に信用したか（手元のファイルを開き直したとき、聞き直さない） */
-export function wasTrusted(db) {
-  try { return localStorage.getItem('untrusted:' + db) === '0'; } catch { return false; }
-}
-
 export function setUntrusted(db, on) {
   try { localStorage.setItem('untrusted:' + db, on ? '1' : '0'); } catch { /* 無視 */ }
 }
@@ -117,6 +113,14 @@ export function touch(db, field, at = Date.now()) {
  */
 export function ensureCreated(dbs) {
   for (const db of dbs) if (getMeta(db).created == null) touch(db, 'created');
+}
+
+/** シートの設定（クエリ・並び・列の幅など）の今の中身。開いたときと比べて、閉じると消える変更があるかを見る（時刻・信用・最後のシートは除く） */
+export function settingsOf(db) {
+  try {
+    const skip = new Set(['meta:', 'untrusted:', 'last-sheet:'].map((p) => p + db));
+    return JSON.stringify(keysOf(db).filter((k) => !skip.has(k)).sort().map((k) => [k, localStorage.getItem(k)]));
+  } catch { return ''; }
 }
 
 export function removeDb(db) {

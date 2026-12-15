@@ -95,8 +95,9 @@ async function refreshDbs() {
     if (e.message === 'BUSY') return false;
     throw e;
   }
-  // 消えた DB の端末側データを掃除（最近開いたファイルと、今メモリで開いている DB の分は残す）。一覧を初めて読めたときに1回だけ
-  if (!swept) { swept = true; store.sweep([...state.dbs, ...(await files.list()).map((r) => FILE + r.name), ...(state.dbName ? [state.dbName] : [])]); }
+  // 消えた DB の端末側データを掃除（今開いている DB の分は残す）。ファイル・URL から開いた DB の分はここで消える（タブごと閉じたときの残り）。
+  // 一覧を初めて読めたときに1回だけ
+  if (!swept) { swept = true; store.sweep([...state.dbs, ...(state.dbName ? [state.dbName] : [])]); }
   return true;
 }
 
@@ -691,8 +692,8 @@ async function showWelcome() {
   // ホームに来たら OPFS を取って一覧を読み直す。ほかのタブが持っていれば、一覧の代わりにそう知らせる
   let busy = false;
   try { busy = !(await refreshDbs()); } catch (e) { toast(friendlyError(e.message), 'error'); }
+  dropManual(); setDirty(false);
   state.dbName = null; state.key = null; state.grid = null; state.source = null; state.model = null;
-  state.manual = null; setDirty(false);
   $('db-name').hidden = true;
   $('fx-ref').textContent = ''; $('fx-input').value = ''; $('status').textContent = '';
   $('tabs').replaceChildren();
@@ -859,7 +860,7 @@ async function openDb(name, key, param) {
   try {
     await db.open(name);
   } catch (e) { toast(friendlyError(e.message), 'error'); return showWelcome(); }
-  state.manual = null; setDirty(false);
+  dropManual(); setDirty(false);
   state.dbName = name;
   store.touch(name, 'viewed');
   await showDb(key, param);
@@ -903,7 +904,7 @@ async function showDb(key, param) {
 
 /**
  * 外から来た DB を信用するまでの知らせ（Google スプレッドシートの「外部とデータを送受信しようとしています」と同じ）。
- * 許可は DB ごとに覚え、ブラウザに保存・名前の変更・複製をしても、許可するまで引き継ぐ
+ * 許可は DB ごとに覚え、ブラウザに保存・名前の変更・複製をしても、許可するまで引き継ぐ。ファイル・URL から開いたものは、閉じると許可を忘れる
  */
 function renderTrustBar() {
   const bar = $('trust-bar'), name = state.dbName;
@@ -1007,22 +1008,48 @@ function setDirty(v) {
 /** URL や埋め込みから開いて、まだ保存先がないか（元の URL を失うと開き直せない） */
 function unsaved() { return state.manual?.kind === 'url' && !state.manual.target; }
 
-/** 今の DB から離れてよいか。未保存の新しい行は保存し、ファイルの未保存の変更は保存するか尋ねる */
+/** メモリで開いていた DB（ファイル・URL から開いたもの）を手放す。端末側の設定と信用も消す（残したいものは .sqlitesheet に保存してもらう） */
+function dropManual() {
+  if (state.manual && state.dbName) store.removeDb(state.dbName);
+  state.manual = null;
+}
+
+/** 手元のファイルから開いて、閉じると消えるシートの設定の変更があるか（.sqlitesheet に保存するなら、設定もそこに入る） */
+function settingsWillBeLost() {
+  const m = state.manual;
+  return m?.kind === 'file' && m.target?.kind !== 'project' && store.settingsOf(state.dbName) !== m.settings;
+}
+
+/**
+ * 今の DB から離れてよいか。未保存の新しい行は保存し、ファイルの未保存の変更は保存するか尋ねる。
+ * 手元のファイルのシートの設定（列の幅・保存クエリなど）は閉じると消えるので、変えていれば .sqlitesheet への保存を勧める
+ */
 async function leaveCurrent() {
   if (!(await detailCanLeave())) return false;
   if (state.grid && !(await state.grid.flushDraft())) return false;
   if (!(await settleTx())) return false;
-  if (!state.manual || !(state.dirty || unsaved())) return true;
-  const c = await choiceDialog({
-    title: state.dirty ? tr('「{0}」への変更を保存しますか？', [state.manual.name]) : tr('「{0}」を保存しますか？', [state.manual.name]),
-    body: state.dirty ? tr('保存しないと、開いてから行った変更は失われます。') : tr('まだどこにも保存していないので、閉じると開き直せないことがあります。'),
-    choices: [
-      { label: tr('キャンセル'), value: null },
-      { label: tr('保存しない'), value: 'discard' },
-      { label: tr('保存する'), value: 'save', primary: true },
-    ],
-  });
+  const lost = settingsWillBeLost();
+  if (!state.manual || !(state.dirty || unsaved() || lost)) return true;
+  const toProject = { label: tr('.sqlitesheet に保存'), value: 'project', primary: true };
+  const note = tr('列の幅・保存クエリなどのシートの設定は、閉じると消えます。残すには .sqlitesheet ファイルに保存してください。');
+  const c = !state.dirty && !unsaved()
+    ? await choiceDialog({
+      title: tr('「{0}」のシートの設定は消えます', [state.manual.name]), body: note,
+      choices: [{ label: tr('キャンセル'), value: null }, { label: tr('消して閉じる'), value: 'discard' }, toProject],
+    })
+    : await choiceDialog({
+      title: state.dirty ? tr('「{0}」への変更を保存しますか？', [state.manual.name]) : tr('「{0}」を保存しますか？', [state.manual.name]),
+      body: state.dirty ? tr('保存しないと、開いてから行った変更は失われます。') : tr('まだどこにも保存していないので、閉じると開き直せないことがあります。'),
+      note: lost ? note : null,
+      choices: [
+        { label: tr('キャンセル'), value: null },
+        { label: tr('保存しない'), value: 'discard' },
+        { label: tr('保存する'), value: 'save', primary: !lost },
+        ...(lost ? [toProject] : []),
+      ],
+    });
   if (c === 'save') return saveFile(false, { open: false });
+  if (c === 'project') return saveToNewFile('project');
   if (c === 'discard') { await db.close(); setDirty(false); return true; }
   return false;
 }
@@ -1083,7 +1110,7 @@ async function openBytesFile(bytes, filename, handle, stamp) {
   if (!isSqlite(bytes)) { toast(tr('SQLite のデータベースファイルでも、SQLiteシートのプロジェクトでもありません'), 'error'); return; }
   if (!(await leaveCurrent())) return;
   await openLoaded(bytes, {
-    key: FILE + filename, name: filename, file: true, keepSettings: true,
+    key: FILE + filename, name: filename, file: true,
     target: handle ? { kind: 'sqlite', handle, stamp } : null,
   });
 }
@@ -1313,7 +1340,7 @@ async function saveToBrowser({ open = true } = {}) {
   } catch (e) { toast(friendlyError(e.message), 'error'); return giveUp(); }
   toast(tr('ブラウザに「{0}」として保存しました。以後は自動で保存されます', [name]), 'success');
   // 保存できたので、メモリの方は捨ててよい。URL も保存した DB のものに置き換える（「戻る」で読み直さない）
-  await db.close(); state.manual = null; state.dbName = null; setDirty(false);
+  await db.close(); dropManual(); state.dbName = null; setDirty(false);
   if (open) { history.replaceState(null, '', urlOf(name)); await openDb(name, key); }
   return true;
 }
@@ -1398,7 +1425,7 @@ async function newDb(anchor) {
     store.removeDb(name); // 同名で作り直したときに前の DB の設定を引き継がない
     await db.create(name);
     requestPersist();
-    state.manual = null; setDirty(false);
+    dropManual(); setDirty(false);
     await refreshDbs();
     state.dbName = null;
     await openDb(name);
@@ -1434,7 +1461,7 @@ async function makeSample(sample) {
     store.removeDb(name); // 同名で作り直したときに前の DB の設定を引き継がない
     await db.importDb(name, bytes);
     requestPersist();
-    state.manual = null; setDirty(false);
+    dropManual(); setDirty(false);
     await refreshDbs();
     state.dbName = null;
     await db.open(name); // シートの設定を当てるのに主キーを読む
@@ -1540,26 +1567,28 @@ async function openProject(p, { base, key, name, link, projectUrl = null }) {
 /**
  * 読み込んだ DB をメモリで開き、シートの設定（sheets）を端末側に入れて表示する（?db=・#db_embed=・?project=・手元のファイル共通）。
  * link は開いた URL（parseUrl() の結果。手元のファイルなら null）、sheets はシートの設定（省けば link のもの）。
- * file：手元のファイルから開いた（URL に載せない）。keepSettings：端末側の設定を消さずに使う（.sqlite のファイル）。target：保存先
+ * file：手元のファイルから開いた（URL に載せない）。target：保存先。
+ * 端末側の設定は、前に開いたときの残りを使わず、毎回 sheets から入れ直す（閉じたら消す。dropManual()）
  */
-async function openLoaded(bytes, { url = null, embed = null, key, name, link = null, sheets = link?.sheets || [], projectUrl = null, file = false, keepSettings = false, target = null }) {
+async function openLoaded(bytes, { url = null, embed = null, key, name, link = null, sheets = link?.sheets || [], projectUrl = null, file = false, target = null }) {
   try { await db.openBytes(key, bytes); } catch (e) { return loadFail(friendlyError(e.message)); }
   // 端末側データ（列幅など）のキー。名前に「:」を含むので OPFS の DB とは重ならない。
   // シートの設定（クエリシート・並び・列幅など）を入れる（クエリシートは SELECT しか通らないので読み取り専用）。
   // ?db= などは URL にも残すので、リロード・共有で同じものが開く
+  dropManual();
   state.manual = {
     kind: file ? 'file' : 'url', url, embed, project: projectUrl, name, wanted: link?.dbName || null,
     keep: link?.keep || [], sig: file ? null : link?.sig ?? null, target,
   };
   state.dbName = key;
-  if (!keepSettings) store.removeDb(state.dbName);
-  if (!keepSettings || sheets.length) await project.applySheets(state.dbName, sheets, async (t) => {
+  store.removeDb(state.dbName);
+  await project.applySheets(state.dbName, sheets, async (t) => {
     try { return (await readTable(t)).pk; } catch { return null; }
   });
-  // 外から来た DB は信用しない（手元のファイルは、前に信用した同じ名前のものなら聞き直さない）
-  if (!store.wasTrusted(state.dbName)) store.setUntrusted(state.dbName, true);
+  store.setUntrusted(state.dbName, true); // 外から来た DB は信用しない
   setDirty(false);
   await showDb(null, link?.sheet ?? null);
+  state.manual.settings = store.settingsOf(state.dbName); // 閉じると消える変更があるかを、開いたときと比べる
 }
 
 /** プロジェクトとして書き出す（.sqlitesheet）。?db= で開いて変更が無ければ db にその URL を、それ以外は DB を埋め込む */
@@ -2510,7 +2539,7 @@ function saveQueries() {
 }
 /**
  * プロジェクトに入るシートの設定（クエリ・並び・非表示）を変えた。URL やプロジェクトから開いたものは、保存するまで残らないので未保存にする
- * （.sqlite のファイルには入らず、端末側に保存されているので、ファイルの保存とは関係ない）
+ * （.sqlite のファイルには入らないので、ファイルの保存とは関係ない。閉じると消えるので、閉じるときに leaveCurrent() が .sqlitesheet への保存を勧める）
  */
 function markSettingsDirty() {
   if (state.manual && state.manual.target?.kind !== 'sqlite') { state.settingsDirty = true; setDirty(true); }
