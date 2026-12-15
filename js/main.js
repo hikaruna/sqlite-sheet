@@ -5,7 +5,7 @@ import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialo
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
 import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, titleText, rowTitle } from './grid.js';
 import { FormView, fillTitle } from './form.js';
-import { GalleryView, CardFace } from './gallery.js';
+import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
 import { parseTsv } from './clipboard.js';
 import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, viewFromTables, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
@@ -3566,8 +3566,8 @@ async function renderRelated(form, box, i) {
     const hiddenRels = viewOf('t:' + model.name).hiddenRelations || [];
     rels = rels.filter((rel) => !isRelHidden(hiddenRels, rel));
   }
-  const hosts = [], faces = [];
-  box._cleanup = () => { for (const h of hosts) h.remove(); for (const f of faces) f.release(); hosts.length = faces.length = 0; };
+  const hosts = [];
+  box._cleanup = () => { for (const h of hosts) h.remove(); hosts.length = 0; };
   const ones = [], cards = [];
   for (const rel of rels) {
     // 値の組はビューなら出発の列、表なら指されている列から。1つでも NULL なら（列が無くても）指している行は無い
@@ -3582,49 +3582,41 @@ async function renderRelated(form, box, i) {
     if (box._token !== token) { page.gridHost.remove(); return; }
     hosts.push(page.gridHost);
     const rg = page.grid, n = rg.rowCount;
-    const rows = n ? (await rg.rowsBetween(0, Math.min(n, 10) - 1)).filter(Boolean) : [];
+    const rows = n ? (await rg.rowsBetween(0, (rel.one ? 1 : n) - 1)).filter(Boolean) : [];
     if (box._token !== token) return;
+    const lc = rg.cols.findIndex((x) => x.name === page.labelColumn);
+    // 見出し：表の名前はその表のシートへのリンク。中間テーブル越しなら「〜経由」から中間テーブルそのものの行へたどれる
+    const note = relNote(rel), table = relTable(rel);
+    const tool = (title, text, click) => el('button.rel-tool', { title, 'aria-label': title, on: { click } }, text);
+    const name = el('div.form-label.rel-label',
+      el('button.form-name.rel-name', { title: tr('シート「{0}」を開く', [table]), on: { click: () => showSheet('t:' + table) } }, table),
+      note ? (rel.via
+        ? el('button.rel-via.rel-junction', { title: tr('中間テーブルの行を見る'), on: { click: () => openRelatedList(i, { ...rel, via: null }, values) } }, note)
+        : el('span.rel-via', note)) : null,
+      rel.one ? null : el('span.rel-count', String(n)),
+      el('span.rel-tools',
+        !rel.one && n > 0 ? tool(tr('広げて表示'), '⤢', () => openRelatedList(i, rel, values)) : null,
+        // has one は1件あれば足せない。中間テーブル越しは足すことも外すこともできるので「編集」
+        add && !(rel.one && rows[0]) ? tool(rel.via ? tr('編集') : tr('追加'), rel.via ? '✎' : '＋', (e) => add(e.currentTarget)) : null));
     if (rel.one) {
-      // has one：外部キーの欄と同じ形（1件ならラベル＋「›」、0件なら「なし」＋「＋ 追加」）
-      const cell = el('div.form-value');
-      if (rows[0]) {
-        // 相手の行の題名（無ければキー）
-        const lc = rg.cols.findIndex((x) => x.name === page.labelColumn);
-        cell.append(rowTitle(rows[0], lc) ?? String(rows[0].key ?? ''),
-          el('button.form-ref', { title: tr('開く'), 'aria-label': tr('開く'), on: { click: () => openRelatedRow(i, rel, values, 0) } }, icon('ref')));
-      } else {
-        cell.append(el('span.muted', tr('なし')),
-          add ? el('button.btn.sm.link.form-add-one', { on: { click: (e) => add(e.currentTarget) } }, tr('＋ 追加')) : null);
-      }
-      ones.push(el('div.form-field.rel-one', el('div.form-label', el('span.form-name', ...relTitleEl(rel))), cell));
+      // has one：外部キーの欄と同じ形（1件ならラベル＋「›」、0件なら「なし」）
+      const cell = rows[0]
+        ? el('div.form-value', rowTitle(rows[0], lc) ?? String(rows[0].key ?? ''),
+          el('button.form-ref', { title: tr('開く'), 'aria-label': tr('開く'), on: { click: () => openRelatedRow(i, rel, values, 0) } }, icon('ref')))
+        : el('div.form-value', el('span.muted', tr('なし')));
+      ones.push(el('div.form-field.rel-one', name, cell));
       continue;
     }
-    // has many：カードの一覧と同じ部品の、サムネイルと題名だけの見た目で並べる（自分を指している外部キーの列は、どの行も今の行なので出さない）
-    const face = new CardFace(rg, { design: 'compact', labelColumn: page.labelColumn, hideColumns: rel.via ? [] : rel.cols });
-    faces.push(face);
-    await face.pickColumns();
-    if (box._token !== token) return;
-    const used = new Set();
-    const list = el('div.rel-list', rows.map((_, k) => {
-      const card = el('button.g-card', { on: { click: () => openRelatedRow(i, rel, values, k) } });
-      face.fill(card, k, used);
-      return card;
-    }));
-    cards.push(el('section.rel-card',
-      el('div.rel-head', el('span.rel-title', ...relTitleEl(rel)), el('span.rel-count', String(n))),
-      n ? list : el('div.rel-empty.muted', tr('まだありません')),
-      el('div.rel-actions',
-        // AppSheet にならい、PC は Expand、スマホは View
-        n > 0 ? el('button.btn.sm.link.rel-expand', { on: { click: () => openRelatedList(i, rel, values) } }, el('span.re-pc', tr('Expand')), el('span.re-sp', tr('View'))) : null,
-        // 中間テーブル越しは足すことも外すこともできるので「編集」
-        add ? el('button.btn.sm.link', { on: { click: (e) => add(e.currentTarget) } }, rel.via ? tr('編集') : tr('Add')) : null,
-        // 中間テーブル越しなら、中間テーブルそのものの行へもたどれるように
-        rel.via ? el('button.btn.sm.link.rel-junction', { title: tr('中間テーブルの行を見る'), on: { click: () => openRelatedList(i, { ...rel, via: null }, values) } }, rel.table) : null)));
+    // has many：普通の列と同じ形の欄に、行のラベルを1行ずつ全部並べる。行そのものを押して開く（カードの一覧の部品は使わない）
+    const list = rows.length
+      ? el('div.rel-list', rows.map((r, k) => el('button.form-value.rel-row', { on: { click: () => openRelatedRow(i, rel, values, k) } },
+        rowTitle(r, lc) ?? String(r.key ?? ''))))
+      : el('div.form-value.is-null', tr('まだありません'));
+    cards.push(el('div.form-field.rel-many', name, list));
   }
   if (box._token !== token) return;
-  // 自分の列と分けて「関連」の段にまとめる：has one の欄が先、has many のカードが後
-  box.replaceChildren(...(ones.length || cards.length ? [el('div.rel-section', tr('関連'))] : []),
-    ones.length ? el('div.rel-ones', ones) : '', ...cards);
+  // 自分の列と分けて「関連」の段にまとめる：has one の欄が先、has many の欄が後
+  box.replaceChildren(...(ones.length || cards.length ? [el('div.rel-section', tr('関連')), el('div.rel-fields', ones, cards)] : []));
 }
 
 /** ページ i より後ろの参照先ページに保存していない変更があれば、保存するか聞く */

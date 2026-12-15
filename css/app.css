@@ -1332,21 +1332,23 @@ textarea.form-input { font-family: inherit; }
 .form-related:empty { display: none; }
 .rel-section { display: flex; align-items: center; gap: 10px; margin-top: 8px; color: var(--text-3); font-size: 12px; font-weight: 600; }
 .rel-section::after { content: ''; flex: 1; height: 1px; background: var(--line); }
-.rel-ones { display: flex; flex-direction: column; gap: 2px; }
-.form-add-one { margin-left: auto; }
-.rel-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
-/* 見出しは背景を付けて、白いカードの並びと別の段に見せる */
-.rel-head { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
-.rel-title { font-size: 13px; font-weight: 600; color: var(--text-2); }
-.rel-via { margin-left: 6px; color: var(--text-3); font-weight: 400; font-size: .85em; }
-.rel-count { padding: 0 6px; border-radius: 4px; background: var(--surface-3); color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
-.rel-list > .g-card { position: static; width: 100%; padding-block: 12px; }
-.rel-list > .g-card:last-child { border-bottom: 0; }
-.rel-empty { padding: 12px 14px; font-size: 13px; }
-.rel-actions { display: flex; justify-content: flex-end; gap: 4px; padding: 6px 8px; }
-.rel-actions:empty { display: none; }
-.rel-expand .re-sp { display: none; }
-@media (max-width: 760px) { .rel-expand .re-pc { display: none; } .rel-expand .re-sp { display: inline; } }
+/* 関連の欄：普通の列と同じ「小さい灰色の見出し＋値」。has many は値の代わりに行のラベルを1行ずつ並べる */
+.rel-fields { display: flex; flex-direction: column; gap: 2px; }
+.rel-label { align-items: center; }
+button.rel-name { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+button.rel-name:hover { color: var(--accent); text-decoration: underline; }
+.rel-via { color: var(--text-3); font-weight: 400; font-size: .85em; }
+button.rel-via { padding: 0; border: 0; background: none; font: inherit; font-size: .85em; color: var(--text-3); text-decoration: underline dotted; cursor: pointer; }
+button.rel-via:hover { color: var(--accent); }
+.rel-count { color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rel-tools { display: inline-flex; gap: 2px; margin-left: auto; }
+.rel-tool { display: inline-grid; place-items: center; width: 28px; height: 28px; margin: -4px 0; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-3); font-size: 15px; cursor: pointer; }
+.rel-tool:hover { background: var(--surface-2); color: var(--accent); }
+.rel-list { display: flex; flex-direction: column; }
+.rel-row { position: relative; width: 100%; padding: 3px 0 3px 1em; border: 0; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+.rel-row:hover { color: var(--accent); }
+/* 行頭の「・」：折り返した2行目は記号の右にそろえる */
+.rel-row::before { content: '・'; position: absolute; left: 0; color: var(--text-3); }
 .rel-list-host { position: relative; flex: 1; min-height: 0; }
 /* 広げた表示（PC）：左に列、右に Related */
 @media (min-width: 761px) {
