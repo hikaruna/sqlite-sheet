@@ -20,7 +20,7 @@ import { APP_VERSION } from './version.js';
 import * as files from './files.js';
 import * as project from './project.js';
 import { readProtections, protectSql, unprotectSql, protectionChecker, canProtectRows, describe, KIND_ICON as PROT_ICON } from './protect.js';
-import { labelExpr, colsExpr, plainColsExpr, setColumns, autoLabel, autoKeys, KEY_SEP, labelOf, labelSqlError } from './labels.js';
+import { labelExpr, colsExpr, plainColsExpr, setColumns, autoLabel, autoLabelCols, forgetAutoLabel, KEY_SEP, labelOf, labelSqlError } from './labels.js';
 
 const MOD = isMac ? '⌘' : 'Ctrl+';
 
@@ -880,6 +880,7 @@ function dbNameTitle() {
 // DB を開いた直後の画面づくり（データベース・ローカルファイル共通）
 async function showDb(key, param) {
   const name = state.dbName;
+  forgetAutoLabel(); // ラベルの判定は DB を開くたびに決め直す
   document.body.classList.remove('at-home');
   // ホームはページ全体がスクロールする。下までスクロールしたまま開くと、シート画面の上が切れて下が空くので一番上に戻す
   window.scrollTo(0, 0);
@@ -2016,20 +2017,28 @@ function sheetLabel() {
   if (sql && state.labelSql?.sql === sql && !state.labelSql.error) return { sql, error: null, set: null, cols: [], col: null };
   const want = setColumns(lb);
   const set = cols.map((c) => c.name).filter((n) => want.includes(n));
-  const auto = sheetAutoLabel(cols);
-  const use = set.length ? set : auto ? [auto] : state.source instanceof TableSource ? autoKeys(cols) ?? [] : [];
+  const use = set.length ? set : sheetAutoLabel(cols);
   return { sql, error: sql ? state.labelSql?.error ?? null : null, set: set.length ? set : null, cols: use, col: use.length === 1 ? use[0] : null };
 }
 
-/** 自動のラベル列。グループのキーの列は飛ばす（グループにすると左端に動くが、題名は帯と同じ値にしない）。ほかに無ければキーでも */
+/**
+ * 自動のラベルの列の並び（無ければ空）。表・ビューは labels.js の判定（showSheet が state.autoLabel に入れる）、クエリは最初の文字の列。
+ * グループのキーの列は飛ばす（グループにすると左端に動くが、題名は帯と同じ値にしない）。ほかに無ければキーでも
+ */
 function sheetAutoLabel(cols = sheetCols()) {
   const keys = new Set((state.source?.view?.groups || []).map((g) => g.col));
-  return autoLabel(cols.filter((c) => !keys.has(c.name))) ?? autoLabel(cols);
+  if (state.autoLabel?.key === state.key) {
+    const auto = state.autoLabel.cols ?? [];
+    const rest = auto.filter((n) => !keys.has(n));
+    return rest.length ? rest : auto;
+  }
+  const col = autoLabel(cols.filter((c) => !keys.has(c.name))) ?? autoLabel(cols);
+  return col ? [col] : [];
 }
 
-/** 自動のラベルの名前（メニューに出す）：選ぶ列か、それが無い表なら主キーをつなぐ列。どちらも無ければ null */
+/** 自動のラベルの名前（メニューに出す）。無ければ null */
 function sheetAutoLabelName() {
-  return sheetAutoLabel() ?? (state.source instanceof TableSource ? autoKeys(sheetCols())?.join(KEY_SEP) ?? null : null);
+  return sheetAutoLabel().join(KEY_SEP) || null;
 }
 
 /** source の行を、絞り込みなしで読む FROM（ラベルの式を確かめるため） */
@@ -2048,6 +2057,8 @@ async function applyLabelSql(source) {
 
 /** ラベルを変える（{ column }・{ columns }・{ sql }、null で自動） */
 async function chooseLabel(v) {
+  // 自動を選び直したら、今のデータで決め直す
+  if (!v && state.key) forgetAutoLabel(state.dbName, state.key.slice(2));
   project.writeLabel(state.dbName, state.key, v);
   markSettingsDirty();
   await showSheet(state.key);
@@ -2059,7 +2070,6 @@ async function chooseLabelColumns(cols) {
   if (sql && !(await confirmDialog({ title: tr('式のラベルを置き換えます'), body: cols.length ? tr('ラベルを、式から列「{0}」に変えます。書いてある式は消えます。', [cols.join(', ')]) : tr('ラベルを、式から自動に変えます。書いてある式は消えます。'), code: sql, okLabel: tr('置き換える') }))) return;
   await chooseLabel(cols.length ? { columns: cols } : null);
 }
-const chooseLabelColumn = (col) => chooseLabelColumns([col]);
 
 /** ラベルの列のダイアログ：列にチェックを付けて選ぶ（2つ以上なら値を「_」でつなぐ）。選んでいる間に最初の3行で試す。何も選ばずに決定すると自動 */
 function labelColsDialog() {
@@ -2953,7 +2963,9 @@ async function showSheet(key, { keepView = true } = {}) {
     updatePanel();
     return;
   }
-  // ラベルの式を確かめてから読む（エラーなら自動の列に戻す）
+  // 自動のラベル（表・ビュー）を決めてから、ラベルの式を確かめて読む（エラーなら自動の列に戻す）
+  state.autoLabel = null;
+  if (kind !== 'q') try { state.autoLabel = { key, cols: await autoLabelCols(db, state.dbName, name) }; } catch { /* 決まらなければ最初の文字の列 */ }
   try { await applyLabelSql(state.source); } catch { state.labelSql = null; }
   renderSheetHead(kind, name);
   // ラベル列の見出しに札のアイコン（自動で選んだ列は薄く。式のラベルなら札は出さない）
@@ -4957,7 +4969,7 @@ function headCellMenu(c, anchor) {
       ? { label: tr('ラベル列を自動に戻す'), icon: icon('label'), action: () => chooseLabel(null) }
       : !lb.sql && lb.set?.includes(col.name)
         ? { label: tr('ラベル列から外す'), icon: icon('label'), action: () => chooseLabelColumns(lb.set.filter((n) => n !== col.name)) }
-        : { label: tr('ラベル列にする'), icon: icon('label'), action: () => chooseLabelColumn(col.name) },
+        : { label: tr('ラベル列にする'), icon: icon('label'), action: () => chooseLabelColumns([col.name]) },
     !lb.sql && lb.set && !lb.set.includes(col.name)
       ? { label: tr('ラベル列に加える'), icon: icon('label'), action: () => chooseLabelColumns([...lb.set, col.name]) } : null,
     '-',
