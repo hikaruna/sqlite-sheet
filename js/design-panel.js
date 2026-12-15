@@ -174,7 +174,12 @@ export class DesignPanel {
     f.append(
       el('span', count ? tr('未確定の変更 {0} 件', [count]) : tr('未確定の変更があります')),
       el('span.grow'),
-      el('button.btn', { on: { click: () => { this.removedKeys = new Map(); this.setModel(this.model); this.render(); } } }, tr('破棄')),
+      el('button.btn', { on: { click: async () => {
+        // パネルの外で定義が変わっていることもあるので、DB から読み直す
+        this.removedKeys = new Map();
+        this.setModel(await readTable(this.model.name).catch(() => this.model));
+        this.render();
+      } } }, tr('破棄')),
       el('button.btn.primary', { on: { click: () => this.apply() } }, tr('確認して適用…')),
     );
   }
@@ -506,6 +511,12 @@ export class DesignPanel {
     return { kind: 'rebuild', stmts: [...stmts, ...rebuild], renameStmt: fixedName ? stmts[0] : null, rebuild };
   }
 
+  /** パネルが元にした形（表・インデックス・トリガーの定義）が、いまの DB と同じか */
+  async sameAsDb() {
+    const sig = (m) => JSON.stringify([m.sql, ...m.indexes.map((i) => i.sql), ...m.triggers.map((t) => t.sql)]);
+    try { return sig(await readTable(this.model.name)) === sig(this.model); } catch { return false; }
+  }
+
   async apply() {
     const p = this.plan();
     if (p.error) { toast(p.error, 'error'); return; }
@@ -519,6 +530,11 @@ export class DesignPanel {
     }
     // 作り直しはトランザクション中にはできない。名前の変更だけ先に通ってしまわないよう、何もする前に止める
     if (p.kind !== 'alter' && db.inTx()) { toast(tr('この変更はテーブルを作り直すため、トランザクション中には適用できません。先に確定か取り消しをしてください'), 'error'); return; }
+    // 下書きの元にした形が、パネルの外（見出し・SQL コンソール・元に戻すなど）で変わっていたら、古い形から作った SQL を流さない
+    if (!await this.sameAsDb()) {
+      toast(tr('パネルを開いたあとで、テーブルの定義がほかの場所で変わりました。「破棄」して読み直してから、もう一度変更してください'), 'error');
+      return;
+    }
     const ok = await confirmDialog({
       title: tr('テーブルの変更を適用しますか？'),
       body: p.kind === 'rebuild'

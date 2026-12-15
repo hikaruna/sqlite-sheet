@@ -560,6 +560,7 @@ export default {
   "外部キーの列と参照先を指定してください": "Specify the foreign key columns and the referenced table",
   "外部キーの列数が参照先と一致しません": "The number of foreign key columns doesn't match the referenced table",
   "列が空の一意制約があります": "A unique constraint has no columns",
+  "パネルを開いたあとで、テーブルの定義がほかの場所で変わりました。「破棄」して読み直してから、もう一度変更してください": "The table's definition was changed elsewhere after this panel was opened. Discard to reload it, then make the change again",
   "この変更はテーブルを作り直すため、トランザクション中には適用できません。先に確定か取り消しをしてください": "This change rebuilds the table, so it can't be applied during a transaction. Commit or roll back first",
   "テーブルの変更を適用しますか？": "Apply the table changes?",
   "この変更は ALTER TABLE では行えないため、新しい定義でテーブルを作り直し、データをコピーします。外部キー違反があれば元に戻します。": "This change can't be made with ALTER TABLE, so the table is rebuilt with the new definition and the data is copied. If a foreign key is violated, the change is undone.",
