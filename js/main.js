@@ -3110,13 +3110,20 @@ function dropBadInputs(key, source) {
   project.writeInputs(state.dbName, key, x);
 }
 
-/** 表 table の Source（ラベル列と保護つき）。except はラベルを自動で決めるときに避ける列（名前か、その配列） */
+/**
+ * 表 table の Source（ラベル列と保護つき）。except はラベルを自動で決めるときに避ける列（名前か、その配列）。
+ * 避けるとラベルの列が1本も残らないなら、避けずに選ぶ（題名が空になるより、同じ値が並ぶほうがよい）
+ */
 async function tableSourceFor(table, view, except) {
   const model = await readTable(table);
   const source = new TableSource(state.dbName, model, view, await labelColumns(model.fks), project.readInputs(state.dbName, 't:' + table));
   // ラベルが列でなければ（式か、主キーをつなぐもの）、カードの題名はその式の値（式がエラーなら labelOf が自動にする）
   const cache = new Map();
   source.label = await labelOf(db, state.dbName, table, except, cache);
+  if (!source.label && except) {
+    except = undefined;
+    source.label = await labelOf(db, state.dbName, table, except, cache);
+  }
   if (source.label?.cols?.length === 1) source.label.col = source.label.cols[0];
   if (source.label && !source.label.col) source.titleSql = await labelExpr(db, state.dbName, table, source.t, except, { cache });
   dropBadInputs('t:' + table, source);
