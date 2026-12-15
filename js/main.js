@@ -904,7 +904,7 @@ async function showDb(key, param) {
 
 /**
  * 外から来た DB を信用するまでの知らせ（Google スプレッドシートの「外部とデータを送受信しようとしています」と同じ）。
- * 許可は DB ごとに覚え、ブラウザに保存・名前の変更・複製をしても、許可するまで引き継ぐ。ファイル・URL から開いたものは、閉じると許可を忘れる
+ * 許可は DB ごとに覚え、ブラウザに保存・名前の変更・複製をしても、許可するまで引き継ぐ。URL から開いたものは閉じると許可を忘れ、手元のファイルは中身のハッシュで覚える（同じ中身を開き直したら聞き直さない）
  */
 function renderTrustBar() {
   const bar = $('trust-bar'), name = state.dbName;
@@ -918,6 +918,7 @@ function renderTrustBar() {
 async function allowExternal(name) {
   if (state.dbName !== name) return;
   store.setUntrusted(name, false);
+  store.trustHash(state.manual?.hash); // 手元のファイルは中身で覚え、同じ中身を開き直したときに聞き直さない
   await db.allowAttach(true);
   renderTrustBar();
   await reloadSheet();
@@ -1110,7 +1111,7 @@ async function openBytesFile(bytes, filename, handle, stamp) {
   if (!isSqlite(bytes)) { toast(tr('SQLite のデータベースファイルでも、SQLiteシートのプロジェクトでもありません'), 'error'); return; }
   if (!(await leaveCurrent())) return;
   await openLoaded(bytes, {
-    key: FILE + filename, name: filename, file: true,
+    key: FILE + filename, name: filename, file: true, hash: await contentHash(bytes),
     target: handle ? { kind: 'sqlite', handle, stamp } : null,
   });
 }
@@ -1143,7 +1144,7 @@ async function openProjectFile(bytes, filename, handle, stamp) {
   if (!isSqlite(dbBytes)) { toast(tr('SQLite のデータベースファイルではありません'), 'error'); return; }
   const name = filename.replace(/\.sqlitesheet$/i, '') || tr('プロジェクト');
   await openLoaded(dbBytes, {
-    key: FILE + filename, name, file: true, url: dbUrl, sheets: p.sheets,
+    key: FILE + filename, name, file: true, url: dbUrl, sheets: p.sheets, hash: await contentHash(bytes, dbBytes),
     target: handle ? { kind: 'project', handle, stamp, db: p.db ? { path: p.db } : { embed: true }, dbHandle, dbStamp } : null,
   });
 }
@@ -1219,6 +1220,7 @@ async function saveToNewFile(kind) {
     try {
       const bytes = kind === 'sqlite' ? await db.exportDb(state.dbName) : new TextEncoder().encode(await projectFileText(dbMode));
       await exportFile(bytes, base + ext, kind === 'sqlite' ? 'application/x-sqlite3' : 'application/json');
+      await (kind === 'sqlite' ? trustSaved(bytes) : trustSaved(bytes, await db.exportDb(state.dbName)));
       return true;
     } catch (e) { toast(friendlyError(e.message), 'error'); return false; }
   }
@@ -1248,6 +1250,27 @@ async function projectFileText(dbMode) {
   return project.projectText({ db: dbMode.path || null, embed, sheets: project.collectSheets(state.dbName, allKeys(), state.queries) });
 }
 
+/**
+ * 手元のファイルの信用を見分ける、中身の SHA-256（16進）。名前や場所でなく中身で見分ける（同じ名前の別物・同じ場所に上書きされた別物を信用しない）。
+ * parts は .sqlite ならその中身、.sqlitesheet ならプロジェクトのファイルと DB の中身（クエリシートの SQL も信用の対象なので両方）。
+ * 計算できない（安全でない接続など）ときは null（毎回聞く）
+ */
+async function contentHash(...parts) {
+  try {
+    const hex = async (b) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const hs = await Promise.all(parts.map(hex));
+    return hs.length === 1 ? hs[0] : hex(new TextEncoder().encode(hs.join(' ')));
+  } catch { return null; }
+}
+
+/** 信用している手元のファイルを保存したら、書いた中身も信用したものとして覚える（自分の保存で信用が外れないように）。parts は contentHash と同じ */
+async function trustSaved(...parts) {
+  const m = state.manual;
+  if (m?.kind !== 'file' || store.isUntrusted(state.dbName)) return;
+  m.hash = await contentHash(...parts);
+  store.trustHash(m.hash);
+}
+
 /** ファイルに書く（createWritable は一時ファイルに書いて閉じたときに差し替えるので、途中で失敗しても元は壊れない） */
 async function writeHandle(handle, bytes) {
   if (!(await files.ensurePermission(handle, 'readwrite'))) throw new Error(tr('ファイルに書き込むことが許可されませんでした'));
@@ -1273,10 +1296,14 @@ async function writeTarget(t, force = false) {
   try {
     if (!force && await changedOutside(t.handle, t.stamp)) return resolveConflict({ saving: true });
     if (t.kind === 'sqlite') {
-      t.stamp = await writeHandle(t.handle, await db.exportDb(state.dbName));
+      const bytes = await db.exportDb(state.dbName);
+      t.stamp = await writeHandle(t.handle, bytes);
+      await trustSaved(bytes);
     } else {
       if (t.db.path && state.dataDirty && !(await writeProjectDb(t))) return false;
-      t.stamp = await writeHandle(t.handle, new TextEncoder().encode(await projectFileText(t.db)));
+      const text = new TextEncoder().encode(await projectFileText(t.db));
+      t.stamp = await writeHandle(t.handle, text);
+      await trustSaved(text, await db.exportDb(state.dbName));
     }
   } catch (e) { toast(friendlyError(e.message), 'error'); return false; }
   await db.markClean();
@@ -1567,28 +1594,28 @@ async function openProject(p, { base, key, name, link, projectUrl = null }) {
 /**
  * 読み込んだ DB をメモリで開き、シートの設定（sheets）を端末側に入れて表示する（?db=・#db_embed=・?project=・手元のファイル共通）。
  * link は開いた URL（parseUrl() の結果。手元のファイルなら null）、sheets はシートの設定（省けば link のもの）。
- * file：手元のファイルから開いた（URL に載せない）。target：保存先。
+ * file：手元のファイルから開いた（URL に載せない）。target：保存先。hash：手元のファイルの中身のハッシュ（contentHash。信用を見分ける）。
  * 端末側の設定は、前に開いたときの残りを使わず、毎回 sheets から入れ直す（閉じたら消す。dropManual()）
  */
-async function openLoaded(bytes, { url = null, embed = null, key, name, link = null, sheets = link?.sheets || [], projectUrl = null, file = false, target = null }) {
+async function openLoaded(bytes, { url = null, embed = null, key, name, link = null, sheets = link?.sheets || [], projectUrl = null, file = false, target = null, hash = null }) {
   try { await db.openBytes(key, bytes); } catch (e) { return loadFail(friendlyError(e.message)); }
   // 端末側データ（列幅など）のキー。名前に「:」を含むので OPFS の DB とは重ならない。
   // シートの設定（クエリシート・並び・列幅など）を入れる（クエリシートは SELECT しか通らないので読み取り専用）。
   // ?db= などは URL にも残すので、リロード・共有で同じものが開く
   dropManual();
-  state.manual = {
+  const m = state.manual = {
     kind: file ? 'file' : 'url', url, embed, project: projectUrl, name, wanted: link?.dbName || null,
-    keep: link?.keep || [], sig: file ? null : link?.sig ?? null, target,
+    keep: link?.keep || [], sig: file ? null : link?.sig ?? null, target, hash,
   };
   state.dbName = key;
   store.removeDb(state.dbName);
   await project.applySheets(state.dbName, sheets, async (t) => {
     try { return (await readTable(t)).pk; } catch { return null; }
   });
-  store.setUntrusted(state.dbName, true); // 外から来た DB は信用しない
+  store.setUntrusted(state.dbName, !store.isTrustedHash(hash)); // 外から来た DB は信用しない（前に信用したのと同じ中身の手元のファイルは除く）
   setDirty(false);
   await showDb(null, link?.sheet ?? null);
-  state.manual.settings = store.settingsOf(state.dbName); // 閉じると消える変更があるかを、開いたときと比べる
+  m.settings = store.settingsOf(key); // 閉じると消える変更があるかを、開いたときと比べる
 }
 
 /** プロジェクトとして書き出す（.sqlitesheet）。?db= で開いて変更が無ければ db にその URL を、それ以外は DB を埋め込む */

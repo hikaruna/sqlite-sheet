@@ -7,6 +7,8 @@
 //   meta:<DB>        {created, viewed, updated}：作成・最後に開いた・最後に書き込んだ時刻（ミリ秒）
 //   untrusted:<DB>   外から来た DB を、まだ信用していない（'1'）。信用したら '0'
 // ファイル・URL から開いた DB（メモリの DB）の分は、閉じたら消す（残したいものは .sqlitesheet に保存してもらう）。
+// DB ごとでないもの：
+//   trusted-files    信用した手元のファイルの中身の SHA-256（新しい順、TRUSTED_MAX 件まで）。名前でなく中身で見分ける
 // DB の名前変更・複製・削除・作り直しに合わせて、ここでまとめて付け替える・消す。
 import { t as tr } from './i18n.js';
 import { toast } from './ui.js';
@@ -95,6 +97,22 @@ export function isUntrusted(db) {
 
 export function setUntrusted(db, on) {
   try { localStorage.setItem('untrusted:' + db, on ? '1' : '0'); } catch { /* 無視 */ }
+}
+
+const TRUSTED = 'trusted-files', TRUSTED_MAX = 100;
+function trustedHashes() {
+  try { const v = JSON.parse(localStorage.getItem(TRUSTED) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+
+/** 中身のハッシュ（contentHash）が、前に信用したファイルのものか */
+export function isTrustedHash(hash) {
+  return !!hash && trustedHashes().includes(hash);
+}
+
+/** 中身のハッシュを信用したものとして覚える（先頭に置き、古いものは TRUSTED_MAX 件を超えた分を忘れる） */
+export function trustHash(hash) {
+  if (!hash) return;
+  try { localStorage.setItem(TRUSTED, JSON.stringify([hash, ...trustedHashes().filter((h) => h !== hash)].slice(0, TRUSTED_MAX))); } catch { /* 無視 */ }
 }
 
 /** {created, viewed, updated}（無いものは undefined） */
