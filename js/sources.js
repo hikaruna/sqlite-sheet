@@ -209,12 +209,6 @@ export function aggLabel(agg) {
   return agg?.col && fn ? tr('{0}（{1}）', [fn, agg.col]) : tr('行数');
 }
 
-/** groupStats の ORDER BY：表の行と同じグループの順（キーと集計はグループの中でそろっているので、集計は MIN で取る） */
-function groupOrderBy(view, colExpr) {
-  const t = sortTerms(keySorts(view), (c) => (c === AGG_COL ? `MIN(${colExpr(c)})` : colExpr(c)));
-  return t.length ? ' ORDER BY ' + t.join(', ') : '';
-}
-
 /** 並べ替えの全体：グループのキーと集計（比べる順は keySorts）→ 並べ替えの設定 */
 function fullSorts(view) {
   const g = view.groups || [];
@@ -422,10 +416,10 @@ export class TableSource {
     return summarize((sql, bind) => db.query(sql, bind), this.from(), specs, (n) => `${this.t}.${q(n)}`, (n) => this.labelSql(byName(n)));
   }
 
-  /** グループ（キーの組み合わせ）ごとの行数（絞り込みのあと）。[[...キーの値, 行数]]。並びは表のグループの順 */
+  /** グループ（キーの組み合わせ）ごとの行数（絞り込みのあと）。[[...キーの値, 行数]] */
   async groupStats(cols) {
-    const f = this.from(), c = (x) => `${this.t}.${q(x)}`;
-    return (await db.query(`SELECT ${cols.map(c).join(', ')}, count(*)${f.sql} GROUP BY ${cols.map((_, i) => i + 1).join(', ')}${groupOrderBy(this.view, c)}`, f.bind)).rows;
+    const f = this.from();
+    return (await db.query(`SELECT ${cols.map((x) => `${this.t}.${q(x)}`).join(', ')}, count(*)${f.sql} GROUP BY ${cols.map((_, i) => i + 1).join(', ')}`, f.bind)).rows;
   }
 
   toRow(raw) {
@@ -583,18 +577,23 @@ export class TableSource {
 
   /**
    * グループのキーの値をまとめて書き換える。キーの組み合わせが keys（[[列名, 値]]）で、絞り込みにも合う（見えている）行の
-   * 列 col を、1つの元に戻す操作で。変わった行の数を返す（元に戻すは変わった行だけを主キーで戻すので、もとから value だった行は巻き込まない）
+   * 列を sets（[[列名, 値]]）のとおりに、1つの元に戻す操作で。
+   * { n: 変わった行の数, keys: 書き換えた後のキーの値の並び（keys の列の順。行が無ければ null） } を返す
+   * （元に戻すは変わった行だけを主キーで戻すので、もとからその値だった行は巻き込まない）
    */
-  async renameGroup(col, keys, value) {
-    const c = this.model.columns.find((x) => x.name === col);
-    const p = this.toSqlPart(value, c, false);
+  async renameGroup(sets, keys) {
+    const parts = sets.map(([col, value]) => this.toSqlPart(value, this.model.columns.find((x) => x.name === col), false));
     // 変えるのは見えている行だけ：キーの組み合わせが同じで、絞り込みの条件にも合う行（集計の値での絞り込みはグループごと残すか消すかなので、見えているグループの行はすべて見えている）
     const f = this.where(), where = [...keys.map(([k]) => `${this.t}.${q(k)} IS ?`), ...(f.sql ? [`(${f.sql.replace(/^ WHERE /, '')})`] : [])].join(' AND ');
-    const stmt = { sql: `UPDATE ${this.t} SET ${q(col)} = ${p.sql} WHERE ${where}`, bind: [...(p.bind ?? []), ...keys.map(([, v]) => v), ...f.bind], checks: p.check ? [p.check] : [] };
+    const stmt = {
+      sql: `UPDATE ${this.t} SET ${sets.map(([col], i) => `${q(col)} = ${parts[i].sql}`).join(', ')} WHERE ${where} RETURNING ${keys.map(([k]) => q(k)).join(', ')}`,
+      bind: [...parts.flatMap((p) => p.bind ?? []), ...keys.map(([, v]) => v), ...f.bind],
+      checks: parts.filter((p) => p.check).map((p) => p.check),
+    };
     let r;
-    try { r = await db.batchTracked([stmt]); } catch (e) { throw this.exprFailure(e, [p], false); }
-    const entry = pushChanges(tr('「{0}」の{1}', [this.model.name, tr('結合セルの書き換え')]), 't:' + this.model.name, r);
-    return entry?.tables[this.model.name]?.update ?? 0;
+    try { r = await db.batchTracked([stmt]); } catch (e) { throw this.exprFailure(e, parts, false); }
+    const entry = pushChanges(tr('「{0}」の{1}', [this.model.name, tr('グループの書き換え')]), 't:' + this.model.name, r);
+    return { n: entry?.tables[this.model.name]?.update ?? 0, keys: r.results[0].rows[0] ?? null };
   }
 
   /** セルの変更の文。plans は行ごとの変更、uniform は同じ値を複数行にまとめた UPDATE のとき真 */
@@ -761,7 +760,7 @@ export class QuerySource {
 
   async groupStats(cols) {
     const f = this.from();
-    return (await db.readQuery(`SELECT ${cols.map(q).join(', ')}, count(*)${f.sql} GROUP BY ${cols.map((_, i) => i + 1).join(', ')}${groupOrderBy(this.view, q)}`, f.bind)).rows;
+    return (await db.readQuery(`SELECT ${cols.map(q).join(', ')}, count(*)${f.sql} GROUP BY ${cols.map((_, i) => i + 1).join(', ')}`, f.bind)).rows;
   }
 
   async fetch(offset, limit) {
@@ -778,6 +777,132 @@ export class QuerySource {
     const row = { values: this.order.map((i) => (i < raw.length - (this.titleSql ? 1 : 0) ? raw[i] : null)) };
     if (this.titleSql) row.title = raw[raw.length - 1];
     return row;
+  }
+}
+
+// ------------------------------------------------------------------------
+
+/**
+ * グループのカード：グループにしているシートの Source（base）を、キーの組み合わせごとの1行にした Source。
+ * 列はキーの列と、何かの列を集計していればその値。行は { values, labels, key: キーの値 { 列名: 値 }, title: キーの値をつないだ名前,
+ * n: 行数, start: グループの先頭が base の何行目か }。並びと絞り込みは base の表のグループのとおり。
+ * 書き換えはキーの値のまとめての書き換え（base.renameGroup がある表だけ）。行の追加・削除はしない
+ */
+export class GroupSource {
+  constructor(base) {
+    this.base = base;
+    const view = base.view;
+    const copy = (c) => ({ ...c, agg: false, auto: false, sort: null, filtered: false });
+    this.keyNames = view.groups.map((g) => g.col);
+    const agg = base.hasAgg && view.agg?.col ? base.columns.find((c) => c.agg) : null;
+    this.hasAgg = !!agg;
+    this.columns = [...this.keyNames.map((n) => copy(base.columns.find((c) => !c.agg && c.name === n))), ...(agg ? [copy(agg)] : [])];
+    this.view = { hidden: view.hidden, sorts: [], filters: [] };
+    this.editable = !!base.renameGroup && !!base.editable;
+    this.ops = { update: true, insert: false, delete: false };
+    this.widthKey = `${base.widthKey}#groups`;
+    this.labelCols = base.labelCols ?? new Map();
+    // キーの列の保護（シート全体と列の保護。行の保護は、書き込むときに DB のトリガーが止める）。Grid は this を付けずに呼ぶので関数で持つ
+    this.protect = (values, c) => {
+      const i = base.columns.findIndex((col) => !col.agg && col.name === this.columns[c]?.name);
+      return i < 0 ? [] : base.protect?.(null, i) ?? [];
+    };
+  }
+
+  /** グループごとの1行の SELECT（列は __k0…（キー）・__a（集計）・__n（行数）・__rn（何番目か）・__start（先頭の行）） */
+  select() {
+    const f = this.base.from(), x = (n) => `__g.${q(n)}`;
+    const keys = this.keyNames.map(x);
+    // 並びは表の行と同じグループの順（キーと集計はグループの中でそろっているので、集計は MIN で取る）
+    const order = `ORDER BY ${sortTerms(keySorts(this.base.view), (c) => (c === AGG_COL ? `MIN(${x(c)})` : x(c))).join(', ')}`;
+    const agg = this.hasAgg ? `, MIN(${x(AGG_COL)}) AS __a` : '';
+    return {
+      sql: `SELECT ${keys.map((k, i) => `${k} AS __k${i}`).join(', ')}${agg}, count(*) AS __n, ROW_NUMBER() OVER (${order}) - 1 AS __rn, `
+        + `SUM(count(*)) OVER (${order}) - count(*) AS __start FROM (SELECT *${f.sql}) AS __g GROUP BY ${keys.join(', ')}`,
+      bind: f.bind,
+    };
+  }
+
+  /** キーの組み合わせ key に合う行だけにする WHERE */
+  keyWhere(key) {
+    return { sql: this.keyNames.map((_, i) => `__k${i} IS ?`).join(' AND '), bind: this.keyNames.map((n) => key[n]) };
+  }
+
+  async count() {
+    const f = this.base.from(), keys = this.keyNames.map((n) => `__g.${q(n)}`).join(', ');
+    return Number((await db.readQuery(`SELECT count(*) FROM (SELECT 1 FROM (SELECT *${f.sql}) AS __g GROUP BY ${keys})`, f.bind)).rows[0][0]);
+  }
+
+  async fetch(offset, limit) {
+    const s = this.select();
+    const r = await db.readQuery(`SELECT * FROM (${s.sql}) ORDER BY __rn LIMIT ? OFFSET ?`, [...s.bind, limit, offset]);
+    return this.withLabels(r.rows.map((raw) => this.toRow(raw)));
+  }
+
+  async fetchByKey(key) {
+    const s = this.select(), w = this.keyWhere(key);
+    const raw = (await db.readQuery(`SELECT * FROM (${s.sql}) WHERE ${w.sql}`, [...s.bind, ...w.bind])).rows[0];
+    return raw ? (await this.withLabels([this.toRow(raw)]))[0] : null;
+  }
+
+  async rowIndexOf(key) {
+    const s = this.select(), w = this.keyWhere(key);
+    const raw = (await db.readQuery(`SELECT __rn FROM (${s.sql}) WHERE ${w.sql}`, [...s.bind, ...w.bind])).rows[0];
+    return raw ? Number(raw[0]) : null;
+  }
+
+  identOf(row) { return row.key; }
+
+  /** select() の1行 → 行（labels・title は withLabels で入れる） */
+  toRow(raw) {
+    const n = this.columns.length;
+    return {
+      values: raw.slice(0, n), labels: {},
+      key: Object.fromEntries(this.keyNames.map((name, i) => [name, raw[i]])),
+      n: Number(raw[n]), start: Number(raw[n + 2]),
+    };
+  }
+
+  /**
+   * 外部キーの列に参照先の行のラベルを入れ、キーの値（外部キーならラベル）を「 / 」でつないだ title を付ける。
+   * 複合外部キーは、組の列がすべてキーにあるときだけ（グループの中で参照先が1つに決まるとき）
+   */
+  async withLabels(rows) {
+    for (const [c, col] of this.columns.entries()) {
+      const lx = col.fk && this.labelCols.get(col.name);
+      if (!lx) continue;
+      const { cols = [col.name], refCols = [col.fk.refCol] } = col.fk;
+      const idx = cols.map((n) => this.keyNames.indexOf(n));
+      if (idx.includes(-1)) continue;
+      const tuples = rows.map((r) => idx.map((i) => r.values[i])).filter((t) => !t.includes(null));
+      if (!tuples.length) continue;
+      const on = refCols.map((rc, j) => `__l0.${q(rc)} = __v.column${j + 1}`).join(' AND ');
+      const res = await db.readQuery(`SELECT __v.*, (SELECT ${lx} FROM ${q(col.fk.table)} AS __l0 WHERE ${on} LIMIT 1) FROM (VALUES ${tuples.map((t) => `(${t.map(() => '?').join(', ')})`).join(', ')}) AS __v`, tuples.flat());
+      // 値の組の見分け（大きな整数は BigInt で来るので、JSON にせず文字にする）
+      const id = (t) => t.map((v) => `${typeof v}:${v}`).join('\u0000');
+      const byKey = new Map(res.rows.map((r) => [id(r.slice(0, -1)), r.at(-1)]));
+      for (const r of rows) {
+        const t = id(idx.map((i) => r.values[i]));
+        if (byKey.has(t)) r.labels[c] = byKey.get(t);
+      }
+    }
+    for (const r of rows) {
+      r.title = this.keyNames.map((_, i) => {
+        const v = r.labels[i] ?? r.values[i];
+        return v == null ? 'NULL' : v instanceof Uint8Array ? 'BLOB' : String(v);
+      }).join(' / ');
+    }
+    return rows;
+  }
+
+  /** グループのキーの値を書き換える（changes はどれも同じグループの行）。書いた後のグループの行を返す */
+  async write(changes) {
+    const row = changes[0]?.rowObj;
+    if (!row) return [];
+    const keys = this.keyNames.map((n) => [n, row.key[n]]);
+    const res = await this.base.renameGroup(changes.map((ch) => [this.columns[ch.col].name, ch.value]), keys);
+    const fresh = res.keys && await this.fetchByKey(Object.fromEntries(this.keyNames.map((n, i) => [n, res.keys[i]])));
+    return fresh ? [{ row: changes[0].row, rowObj: fresh }] : [];
   }
 }
 

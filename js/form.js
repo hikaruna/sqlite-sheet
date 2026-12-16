@@ -39,6 +39,7 @@ export class FormView {
    *   onChanged(): 書き込んだ（表を読み直す）
    *   onFieldSelect(r, c): 欄を選んだ（表の選択をそのセルへ移して、書式の対象にする）
    *   onFieldMenu(c, anchor): 欄の名前を右クリック・長押しした（列メニュー）
+   *   confirmSave(row): 既にある行を保存する前に確かめる（false なら保存しない。グループのまとめての書き換え）
    * }
    */
   constructor(host, grid, hooks = {}) {
@@ -532,6 +533,7 @@ export class FormView {
       if (value !== undefined) cells.push({ c, value });
     }
     if (!cells.length) { this.discard(); return true; }
+    if (this.hooks.confirmSave && !(await this.hooks.confirmSave(this.row))) return false;
     const edits = this.edits;
     const { ok, row } = await g.writeRow(this.row, cells);
     if (this.edits !== edits) return ok; // 書いている間に作り直した
