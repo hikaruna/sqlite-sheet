@@ -1,19 +1,20 @@
 // カードの一覧：シートの行をカードにして縦1列に並べる（左にサムネイル、題名・いくつかの列）
 // 表（Grid）を裏で使う。行の読み込みは Grid のページをそのまま使い、選んだ行は grid.cur.r。
-// 見えている分のカードだけを描く。上のバー（スマホでは右下の丸いボタン）から行を足す
+// 見えている分のカードだけを描く。上のバー（スマホでは右下の丸いボタン）から行を足す。
+// グループにしたシートでは、グループ（GroupSource の行）を1枚ずつのカードにする
 import { t as tr } from './i18n.js';
 import { el, fmtBytes, icon } from './ui.js';
 import { sniff, previewable, imageUrl } from './blob.js';
-import { NULL_LABEL, cellText, rowTitle } from './grid.js';
+import { cellText, rowTitle } from './grid.js';
 
 const THUMB = 64;    // サムネイルの一辺
 const SAMPLE = 50;   // サムネイルの列を決めるために見る行の数
-const BAND = 36;     // グループの帯の高さ
 
-// カードの見た目：sub は題名の下に出す列の数
+// カードの見た目：sub は題名の下に出す列の数、title は題名を出すか
 const DESIGNS = {
-  full: { sub: 2 },   // サムネイル・題名・その下の列（カードの一覧）
-  compact: { sub: 0 }, // サムネイルと題名だけ（カードの関連）
+  full: { sub: 2, title: true },   // サムネイル・題名・その下の列（カードの一覧）
+  compact: { sub: 0, title: true }, // サムネイルと題名だけ（カードの関連）
+  group: { sub: Infinity, title: false }, // 題名なしで列をすべて（グループのカード。横に行数）
 };
 
 /**
@@ -41,13 +42,13 @@ export class CardFace {
     if (thumb < 0 && !rows.length) thumb = cols.findIndex((col, c) => !g.isHidden(c) && isBlobCol(col));
     const usable = cols.map((col, c) => c).filter((c) => c !== thumb && !g.isHidden(c) && !isBlobCol(cols[c]) && !cols[c].auto && !cols[c].agg && !(this.opts.hideColumns ?? []).includes(cols[c].name));
     // 題名はシートのラベル列（自動の選び方も含めてラベル列に任せる。外部キーなら参照先のラベルが出る）
-    const title = cols.findIndex((col) => col.name === this.opts.labelColumn);
+    const title = this.design.title ? cols.findIndex((col) => col.name === this.opts.labelColumn) : -1;
     this.pick = { thumb, title, sub: usable.filter((c) => c !== title).slice(0, this.design.sub) };
   }
 
   /** カードの高さ */
   get height() {
-    const text = 12 + 22 + this.pick.sub.length * 20 + 12;
+    const text = 12 + (this.design.title ? 22 : 0) + this.pick.sub.length * 20 + 12;
     return Math.max(text, this.pick.thumb >= 0 ? THUMB + 20 : 0);
   }
 
@@ -57,8 +58,10 @@ export class CardFace {
     if (!row) return;
     if (thumb >= 0) card.append(el('div.g-thumb', this.thumb(row, r, thumb, used)));
     card.append(el('div.g-body',
-      el('div.g-title', rowTitle(row, title) ?? ''),
-      sub.map((c) => el('div.g-sub', el('span.g-key', g.cols[c].name), el('span.g-val', cellText(row, c))))));
+      this.design.title ? el('div.g-title', rowTitle(row, title) ?? '') : null,
+      sub.map((c) => el('div.g-sub', el('span.g-key', g.cols[c].label ?? g.cols[c].name), el('span.g-val', cellText(row, c))))));
+    // グループのカードは、横にグループの行数
+    if (this.design === DESIGNS.group) { card.classList.add('g-group'); card.append(el('span.g-n', String(row.n))); }
     // 外部キー（値のある最初の列）の参照先を開く「›」。カード自体がボタンなので、中は span で受ける
     const ref = this.opts.onRef ? g.cols.findIndex((col, c) => col.fk && row.values[c] != null) : -1;
     if (ref >= 0) {
@@ -88,7 +91,7 @@ export class CardFace {
 }
 
 export class GalleryView {
-  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし。ラベルが式なら行の title を出す）。カードの中身の指定（CardFace の opts：design・hideColumns・onRef）も hooks で渡す } */
+  /** hooks: { beforeMove(): 別の行へ移ってよいか（カードの未保存の確認）, onOpen(r): カードを開く（新しい行は newRowIndex）, onAdd(anchor): 追加の代わりの動き（null なら追加を出さない）, addButton: 追加のボタンの言葉 { label, title, icon }, countText(n): 上のバーの数の言葉（省けば「n 行」）, labelColumn: 題名にする列の名前（シートのラベル列。無ければ題名なし。ラベルが式なら行の title を出す）。カードの中身の指定（CardFace の opts：design・hideColumns・onRef）も hooks で渡す } */
   constructor(host, grid, hooks = {}) {
     this.host = host;
     this.grid = grid;
@@ -133,41 +136,6 @@ export class GalleryView {
 
   get count() { return this.grid.rowCount; }
 
-  /**
-   * グループの帯：グループにしていれば { starts: 各グループの先頭の行, runs: [{ n, keys }] }。
-   * 並びは表のグループの順（grid.groupStats）。行の数が合わない（読み込みの途中など）ときは帯を出さない
-   */
-  bands() {
-    const st = this.grid.groupStats;
-    if (!st) return null;
-    if (this.bandCache?.st === st && this.bandCache.total === this.count) return this.bandCache.b;
-    const runs = [...st.values()], starts = [];
-    let r = 0;
-    for (const x of runs) { starts.push(r); r += x.n; }
-    const b = r === this.count ? { starts, runs } : null;
-    this.bandCache = { st, total: this.count, b };
-    return b;
-  }
-
-  /** 行 r の前にある帯の数（その行のグループの帯も含む） */
-  bandsUpTo(r) {
-    const b = this.bands();
-    if (!b) return 0;
-    let lo = 0, hi = b.starts.length; // starts[i] <= r となる i の数
-    while (lo < hi) { const m = (lo + hi) >> 1; if (b.starts[m] <= r) lo = m + 1; else hi = m; }
-    return lo;
-  }
-
-  /** 行 r のカードの上端 */
-  rowY(r) { return r * this.layout.ch + this.bandsUpTo(r) * BAND; }
-
-  /** 上から y の位置にある行（帯の上なら、その帯のグループの先頭の行） */
-  rowAtY(y) {
-    let lo = 0, hi = this.count - 1;
-    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (this.rowY(m) <= y) lo = m; else hi = m - 1; }
-    return lo;
-  }
-
   /** 書式が変わったとき：サムネイルにする列から決め直して描き直す */
   refresh() { this.face.pick = null; this.picking = null; this.layout = null; return this.render(); }
 
@@ -182,14 +150,13 @@ export class GalleryView {
     this.layout ??= { ch: this.face.height };
     const { ch } = this.layout;
     const total = this.count;
-    this.countEl.textContent = tr('{0} 行', [total]);
+    this.countEl.textContent = this.hooks.countText?.(total) ?? tr('{0} 行', [total]);
     if (!total) { this.inner.style.height = ''; this.inner.replaceChildren(el('div.form-empty.muted', tr('行がありません'))); return; }
-    const b = this.bands();
-    this.inner.style.height = `${total * ch + (b ? b.starts.length * BAND : 0)}px`;
+    this.inner.style.height = `${total * ch}px`;
     // 見えている行（＋上下に1画面ぶん）
     const top = this.list.scrollTop, h = this.list.clientHeight;
-    const r0 = this.rowAtY(Math.max(0, top - h));
-    const r1 = this.rowAtY(top + 2 * h);
+    const r1 = Math.min(total - 1, Math.floor((top + 2 * h) / ch));
+    const r0 = Math.min(r1, Math.max(0, Math.floor((top - h) / ch)));
     if (!g.cachedRows(r0, r1)) {
       const token = (this.token = (this.token || 0) + 1);
       await g.rowsBetween(r0, r1);
@@ -197,16 +164,7 @@ export class GalleryView {
     }
     const used = new Set();
     const cards = [];
-    // 見えている範囲で始まるグループの帯（押しても何もしない、ただの区切り）
-    if (b) {
-      for (let i = Math.max(0, this.bandsUpTo(r0) - 1); i < b.starts.length && b.starts[i] <= r1; i++) {
-        cards.push(this.band(b.runs[i], { top: `${b.starts[i] * ch + i * BAND}px`, height: `${BAND}px` }));
-      }
-    }
-    for (let r = r0; r <= r1; r++) {
-      const style = { top: `${this.rowY(r)}px`, height: `${ch}px` };
-      cards.push(this.card(r, style, used));
-    }
+    for (let r = r0; r <= r1; r++) cards.push(this.card(r, { top: `${r * ch}px`, height: `${ch}px` }, used));
     this.inner.replaceChildren(...cards);
     // 描かなくなったカードの画像を解放する
     this.face.release(used);
@@ -217,16 +175,6 @@ export class GalleryView {
     const card = el('button.g-card', { style, class: on ? 'on' : '', dataset: { r }, on: { click: () => this.open(r) } });
     this.face.fill(card, r, used);
     return card;
-  }
-
-  /** グループの帯：キーの値を「 / 」でつなぎ、横に行数 */
-  band(run, style) {
-    const parts = [];
-    run.keys.forEach((v, i) => {
-      if (i) parts.push(el('span.g-band-sep', '/'));
-      parts.push(v == null ? el('span.g-null', NULL_LABEL) : el('span.g-band-val', v instanceof Uint8Array ? `${sniff(v).label} ${fmtBytes(v.length)}` : String(v)));
-    });
-    return el('div.g-band', { style }, ...parts, el('span.g-band-n', String(run.n)));
   }
 
   /**
@@ -256,11 +204,9 @@ export class GalleryView {
   reveal(r = this.grid.cur.r) {
     if (!this.layout) return;
     const { ch } = this.layout;
-    const y = this.rowY(r);
+    const y = r * ch;
     const s = this.list;
-    // グループの先頭の行なら、帯も見えるところまで
-    const b = this.bands(), top = b && b.starts[this.bandsUpTo(r) - 1] === r ? y - BAND : y;
-    if (top < s.scrollTop) s.scrollTop = top;
+    if (y < s.scrollTop) s.scrollTop = y;
     else if (y + ch > s.scrollTop + s.clientHeight) s.scrollTop = y + ch - s.clientHeight;
   }
 
@@ -271,7 +217,8 @@ export class GalleryView {
     const move = { ArrowUp: -1, ArrowDown: 1 }[e.key];
     if (move) {
       e.preventDefault();
-      const r = await this.confirmMove(Math.max(0, Math.min(max, g.cur.r + move)));
+      // 何も選んでいなければ、先頭の行から
+      const r = await this.confirmMove(g.none ? 0 : Math.max(0, Math.min(max, g.cur.r + move)));
       if (r == null) return;
       g.moveTo(r, g.rowCol);
       this.reveal(r);

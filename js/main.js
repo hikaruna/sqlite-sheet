@@ -8,7 +8,7 @@ import { FormView, fillTitle } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
 import { parseTsv } from './clipboard.js';
-import { TableSource, QuerySource, ViewSource, viewWriteOps, detectViewKey, viewFromTables, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
+import { TableSource, QuerySource, ViewSource, GroupSource, viewWriteOps, detectViewKey, viewFromTables, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
 import { inputModeOf, inputOptions, kindName } from './inputhint.js';
 import { DesignPanel } from './design-panel.js';
@@ -2016,17 +2016,24 @@ function sheetLabel() {
   const sql = lb?.sql ?? null;
   if (sql && state.labelSql?.sql === sql && !state.labelSql.error) return { sql, error: null, set: null, cols: [], col: null };
   const want = setColumns(lb);
-  const set = cols.map((c) => c.name).filter((n) => want.includes(n));
-  const use = set.length ? set : sheetAutoLabel(cols);
+  // 表は表の列の順（labelOf と同じ。グループで見出しの順が変わっていても）
+  const set = (state.model?.columns ?? cols).map((c) => c.name).filter((n) => want.includes(n));
+  // グループにしていれば、選んだ列からもキーの列を除く（自動と同じ）。残らなければ自動
+  const keys = groupKeyNames();
+  const rest = set.filter((n) => !keys.has(n));
+  const use = rest.length ? rest : sheetAutoLabel(cols);
   return { sql, error: sql ? state.labelSql?.error ?? null : null, set: set.length ? set : null, cols: use, col: use.length === 1 ? use[0] : null };
 }
 
+/** グループのキーの列の名前 */
+const groupKeyNames = () => new Set((state.source?.view?.groups || []).map((g) => g.col));
+
 /**
  * 自動のラベルの列の並び（無ければ空）。表・ビューは labels.js の判定（showSheet が state.autoLabel に入れる）、クエリは最初の文字の列。
- * グループのキーの列は飛ばす（グループにすると左端に動くが、題名は帯と同じ値にしない）。ほかに無ければキーでも
+ * グループのキーの列は飛ばす（グループのカードの中の行の題名に、どれも同じ値を出さない）。ほかに無ければキーでも
  */
 function sheetAutoLabel(cols = sheetCols()) {
-  const keys = new Set((state.source?.view?.groups || []).map((g) => g.col));
+  const keys = groupKeyNames();
   if (state.autoLabel?.key === state.key) {
     const auto = state.autoLabel.cols ?? [];
     const rest = auto.filter((n) => !keys.has(n));
@@ -2052,7 +2059,7 @@ async function applyLabelSql(source) {
   // 2列以上（主キーをつなぐ自動も）なら、つないだ式。表なら外部キーを参照先のラベルにする
   const { cols, col } = sheetLabel();
   if (col || !cols.length) return;
-  source.titleSql = source instanceof TableSource ? await labelExpr(db, state.dbName, source.model.name, source.t) : plainColsExpr(cols);
+  source.titleSql = source instanceof TableSource ? await colsExpr(db, state.dbName, source.model.name, source.t, cols) : plainColsExpr(cols);
 }
 
 /** ラベルを変える（{ column }・{ columns }・{ sql }、null で自動） */
@@ -2201,7 +2208,7 @@ function formatTargets(name) {
 /** 書式が変わったとき、表のほかにカードの一覧のカードとカード（シートの行）も描き直す */
 function refreshFormatViews() {
   state.gallery?.refresh();
-  state.detail?.refresh();
+  sheetRowForm()?.refresh();
 }
 
 /**
@@ -2970,7 +2977,7 @@ async function showSheet(key, { keepView = true } = {}) {
   renderSheetHead(kind, name);
   // ラベル列の見出しに札のアイコン（自動で選んだ列は薄く。式のラベルなら札は出さない）
   { const { set, cols } = sheetLabel();
-    for (const lc of state.source.columns.filter((x) => cols.includes(x.name))) lc.badges = [...(lc.badges || []).filter((b) => !b.cls?.startsWith('label')), { icon: 'label', cls: set ? 'label' : 'label auto', title: set ? tr('ラベル列') : tr('ラベル列（自動）') }]; }
+    for (const lc of state.source.columns.filter((x) => cols.includes(x.name))) { const own = !!set?.includes(lc.name); lc.badges = [...(lc.badges || []).filter((b) => !b.cls?.startsWith('label')), { icon: 'label', cls: own ? 'label' : 'label auto', title: own ? tr('ラベル列') : tr('ラベル列（自動）') }]; } }
   state.grid = new Grid($('grid-host'), state.source, gridHooks(kind));
   if (carryDraft && carryDraft.values.length === state.source.columns.length) state.grid.draft = carryDraft;
   await state.grid.reload({ keepSelection: false });
@@ -2985,7 +2992,8 @@ async function showSheet(key, { keepView = true } = {}) {
   } else if (!phone.matches) state.grid.focus();
   if (state.urlView) state.urlView.sig = selSig(state.grid);
   state.rangeReady = true;
-  if (view.mode === 'gallery') openGallery();
+  if (view.mode === 'gallery') await openGallery();
+  if (state.grid !== grid) return; // グループの表を読む間に別のシートへ移った
   if (state.gallery && state.detailOpen) await openDetail({ focus: false });
   else $('detail').hidden = true;
   updateModeBtns();
@@ -2999,19 +3007,56 @@ function oneRowSelected(g) {
   return !!g && !g.none && !g.colSelect && g.cur.r === g.ext.r && g.cur.r >= 0 && g.cur.r < g.rowCount;
 }
 
-function openGallery() {
+/** カードの一覧が並べている表：グループにしていればグループの表（state.groups）、ほかはシートの表 */
+const listGrid = () => state.groups ?? state.grid;
+
+/**
+ * グループにしたシートの、グループごとの行の表（見えないところに置く Grid）。グループにしていなければ null。
+ * シートの表を読み直すたびに読み直す（gridHooks の onReload）
+ */
+function newGroupGrid() {
+  if (!state.grid.groupN) return null;
+  return new Grid(el('div'), new GroupSource(state.source), {
+    onSelect: () => { state.gallery?.render().then(() => state.gallery?.reveal()); state.detail?.render(); },
+    onError: (e) => toast(friendlyError(e.message), 'error'), onUndo: doUndo, onRedo: doRedo, trusted: trustedDb,
+  });
+}
+
+/** グループの表を読み直す。開いているグループのカードのグループを追い、一覧とグループのカードの中の行を描き直す */
+async function reloadGroups() {
+  const gg = state.groups;
+  if (!gg) return;
+  const moved = await reloadKeeping(gg, state.detail);
+  if (gg !== state.groups) return;
+  state.detail?.refreshRelated();
+  await state.gallery?.render();
+  if (moved) state.gallery?.reveal();
+}
+
+async function openGallery() {
+  const grid = state.grid;
   // 選んでいる範囲（リンクの range・表で選んでいた所）が1行に収まっていれば、その行のカードを開く。そうでなければカードの一覧
-  const one = oneRowSelected(state.grid);
+  let one = oneRowSelected(grid);
+  // グループにしていれば、グループを1枚ずつのカードにして並べる（押すとグループのカード）。1行を選んでいれば、その行のグループを開く
+  state.groups = newGroupGrid();
+  if (state.groups) {
+    const gg = state.groups, a = grid.aggN, row = one ? grid.rowAt(grid.cur.r) : null;
+    await gg.reload({ keepSelection: false, keep: row ? Object.fromEntries(gg.source.keyNames.map((n, i) => [n, row.values[a + i]])) : null });
+    if (!row) await gg.deselect(); // 選んでいなければ、どのグループも選ばない（押したグループを開く）
+    if (state.grid !== grid) return;
+    one = !gg.none;
+  }
   state.detailOpen = one;
   if (!phone.matches) state.expanded = !one;
-  state.gallery = new GalleryView($('grid-host'), state.grid, {
+  state.gallery = new GalleryView($('grid-host'), listGrid(), {
     labelColumn: sheetLabel().col,
+    ...(state.groups ? { design: 'group', onAdd: null, countText: (n) => tr('{0} グループ', [n]) } : {}),
     beforeMove: detailCanLeave,
     onOpen: () => { state.detailOpen = true; openDetail(); },
     onExpand: expandList,
-    // カードの「›」：その行を開いて、外部キーの参照先を重ねる
+    // カードの「›」：その行（グループ）を開いて、外部キーの参照先を重ねる
     onRef: async (r, c) => {
-      const g = state.grid, row = g.rowAt(r);
+      const g = listGrid(), row = g.rowAt(r);
       if (!row) return;
       if (r !== g.cur.r && !(await detailCanLeave())) return;
       g.moveTo(r, g.rowCol);
@@ -3026,33 +3071,41 @@ function openGallery() {
   if (!phone.matches) state.gallery.focus();
 }
 
-/** カード（右側のパネル）を開く。カードの一覧でカードを開いたときに、選んでいる行を見せる */
+/** カード（右側のパネル）を開く。カードの一覧でカードを開いたときに、選んでいる行（グループにしていればグループ）を見せる */
 async function openDetail({ focus = true } = {}) {
-  const g = state.grid;
+  const g = state.grid, groups = state.groups;
   if (!g) return;
   if (g.editing) await g.commitEdit({ move: null });
   if (!state.detail) {
-    // カードはページの重ね：0 枚目がシートの行、その先は外部キーからたどった参照先（state.refs）
+    // カードはページの重ね：0 枚目がシートの行（かグループ）、その先は外部キーからたどった参照先（state.refs）
     const base = el('div.detail-page');
     $('detail').replaceChildren(el('div#detail-tabs.detail-tabs'), el('div#detail-pages.detail-pages', base));
     state.refs = [];
     state.activePage = 0;
     state.relCache = null; // 表の作りが変わっているかもしれないので、開くたびに調べ直す
-    state.detail = new FormView(base, g, {
+    // グループのカード：キーの列を欄にして、その下にグループの中の行。キーはまとめて書き換える（行の追加・削除はしない）
+    const own = groups ? {
+      ...formHooks(null, () => ({ grid: groups, source: groups.source, detail: state.detail })),
+      renderRelated: renderGroupRows,
+      confirmSave: (row) => confirmDialog({ title: tr('{0} 行を書き換えます', [row.n]), body: tr('グループ「{0}」の行を、まとめて書き換えます。', [row.title]), okLabel: tr('書き換える') }),
+    } : {
       ...formHooks(null),
       labelColumn: sheetLabel().col,
-      sheetName: state.key?.slice(2) ?? '',
       deleteRow: state.key?.[0] === 't' || (state.source?.editable && state.source?.ops?.delete) ? async () => {
         // カードの行を消す。消したらカードを閉じて一覧に戻る（次の行を出すと、続けて消したと気づきにくい）
         if (await deleteRows([state.detail.row])) toggleDetail(false);
       } : null,
+      // 欄を選んだら、表の選択をそのセルへ（ツールバーの書式がその欄に効く）
+      onFieldSelect: (r, c) => { if (g.none || g.cur.r !== r || g.cur.c !== c || g.colSelect) g.moveTo(r, c, false, { snap: false }); },
+      onFieldMenu: (c, anchor) => headerMenu(c, anchor),
+    };
+    state.detail = new FormView(base, listGrid(), {
+      ...own,
+      sheetName: state.key?.slice(2) ?? '',
       onClose: () => toggleDetail(false),
       // シートの行を移る前に、参照先のページの未保存も確かめる。移ったら参照先は閉じる
       beforeMove: () => refsCanLeave(0),
       onRowChange: () => dropRefs(0),
-      // 欄を選んだら、表の選択をそのセルへ（ツールバーの書式がその欄に効く）
-      onFieldSelect: (r, c) => { if (g.none || g.cur.r !== r || g.cur.c !== c || g.colSelect) g.moveTo(r, c, false, { snap: false }); },
-      onFieldMenu: (c, anchor) => headerMenu(c, anchor),
       // 書いた行が分からない・見つからない：別の行を見せずに一覧へ戻る
       onSavedUnknown: () => { toggleDetail(false); toast(tr('保存しました。保存した行が見つからないため、一覧に戻ります'), 'info', 6000); },
     });
@@ -3065,9 +3118,8 @@ async function openDetail({ focus = true } = {}) {
   updateModeBtns();
 }
 
-/** カードのページ（シートの行・参照先・Related）に共通の hooks。page が null ならシートの行 */
-function formHooks(page) {
-  const ctx = () => (page ? { grid: page.grid, source: page.source, detail: page.form } : sheetCtx());
+/** カードのページ（シートの行・参照先・Related）に共通の hooks。page が null ならシートの行（ctx を渡せば、値を選ぶ・BLOB の操作はその表で） */
+function formHooks(page, ctx = () => (page ? { grid: page.grid, source: page.source, detail: page.form } : sheetCtx())) {
   return {
     pick: (r, c, anchor) => valuePicker(r, c, anchor, ctx()),
     blobMenu: (r, c, anchor) => blobMenu(r, c, anchor, ctx()),
@@ -3091,6 +3143,8 @@ function formHooks(page) {
 
 const pageIndex = (page) => (page ? state.refs.indexOf(page) + 1 : 0);
 const detailPages = () => [{ form: state.detail }, ...(state.refs || [])];
+/** シートの表の行を出しているカード（ふつうは 0 枚目。グループにしていれば、グループのカードから開いた行のページ） */
+const sheetRowForm = () => detailPages().find((p) => p.form?.grid === state.grid)?.form;
 const pageLabel = (page) => (page.label ? page.label() : page.form.rowLabel());
 
 /** 列名を変えたとき、入力の補助の設定を新しい列名へ付け替える */
@@ -3170,7 +3224,7 @@ async function pushPage(from, page, build) {
   try {
     page.host = el('div.detail-page');
     if (!(await build(page))) { page.host.remove(); page.gridHost?.remove(); return false; }
-    $('detail-pages').append(page.host, page.gridHost);
+    $('detail-pages').append(...[page.host, page.gridHost].filter(Boolean)); // シートの表の行のページ（openGroupRow）は表を持たない
     state.refs.push(page);
     await page.form?.render();
     page.gallery?.render();
@@ -3217,6 +3271,32 @@ async function openRelatedRow(from, rel, values, r) {
     rowPageForm(page, r);
     return true;
   });
+}
+
+/** グループのカードの中の行（シートの表の r 行目）のカードを、グループのカードの次に開く */
+async function openGroupRow(r) {
+  const page = { table: state.key.slice(2), grid: state.grid, source: state.source, labelColumn: sheetLabel().col };
+  await pushPage(0, page, async () => { rowPageForm(page, r); return true; });
+}
+
+/**
+ * グループのカードの「関連」の代わり：グループの中の行を、has many と同じ形でラベルを1行ずつ並べる。押すとその行のカード。
+ * 行はシートの表のグループの並びのまま（グループの先頭 row.start から row.n 行）。ラベルはシートのラベル（グループのキーの列は除いてある）
+ */
+async function renderGroupRows(form, box) {
+  const token = (box._token = (box._token || 0) + 1);
+  const grp = form.row, g = state.grid;
+  if (!grp) { box.replaceChildren(); return; }
+  // 読み直しの途中で表とずれていれば、無い行（null）は飛ばす（読み直し終えると描き直す）
+  const rows = ((grp.n && await g.rowsBetween(grp.start, grp.start + grp.n - 1)) || []).filter(Boolean);
+  if (box._token !== token) return;
+  const lc = g.cols.findIndex((x) => x.name === sheetLabel().col);
+  // 行は位置で開くので、押したときに表が読み直されていたら（並びが変わったかもしれない）開かずに描き直す
+  const open = (r, k) => (g.rowAt(grp.start + k) === r ? openGroupRow(grp.start + k) : form.refreshRelated());
+  const list = el('div.rel-list', rows.map((r, k) => el('button.form-value.rel-row', { on: { click: () => open(r, k) } },
+    rowTitle(r, lc) ?? tr('{0} 行目', [k + 1]))));
+  box.replaceChildren(el('div.rel-fields', el('div.form-field.rel-many',
+    el('div.form-label.rel-label', el('span.form-name', state.key.slice(2)), el('span.rel-count', String(grp.n))), list)));
 }
 
 /** Related の「Add」：rel.table の新しい行を、外部キーの列の組 rel.cols = values を入れた状態で edit で開く。保存かやめるで元のページへ */
@@ -3355,14 +3435,17 @@ async function deleteRefRow(page) {
 
 /** 書き込んだあと：参照先・Related の表を読み直し、開いているページの Related を描き直す */
 async function refreshPages() {
-  // シートの表も読み直す（Related の Add・削除はシートの表そのものの行のこともある）
+  // シートの表も読み直す（Related の Add・削除はシートの表そのものの行のこともある。グループの表も続けて読み直す）
   // カードの行を見分け方で追う：並びが変わったら新しい位置を選んで見せる。絞り込みで一覧から外れたら選択を外す（カードはその行を出し続ける）
   const g = state.grid;
-  const moved = g && await reloadKeeping(g, state.detail);
+  const moved = g && await reloadKeeping(g, sheetRowForm());
   if (moved) g.ensureVisible();
   await state.gallery?.render();
   if (moved) state.gallery?.reveal();
-  for (const page of state.refs || []) { await reloadKeeping(page.grid, page.form); page.gallery?.render(); }
+  for (const page of state.refs || []) {
+    if (page.grid === g) continue; // シートの表は読み直した
+    await reloadKeeping(page.grid, page.form); page.gallery?.render();
+  }
   for (const page of detailPages()) page.form?.refreshRelated();
 }
 
@@ -3375,7 +3458,8 @@ function reloadKeeping(g, form) {
 /** 元に戻す・やり直すのあと：参照先・Related の表と、開いているページの Related を読み直す */
 async function refreshDetailAfterUndo() {
   if (!state.detail) return;
-  for (const page of state.refs || []) { await page.grid.reload(); page.gallery?.render(); }
+  // シートの表は showUndone が読み直す
+  for (const page of state.refs || []) if (page.grid !== state.grid) { await page.grid.reload(); page.gallery?.render(); }
   for (const page of detailPages()) page.form?.refreshRelated();
 }
 
@@ -3700,7 +3784,7 @@ async function expandList() {
 function closeViews() {
   document.body.classList.remove('view-expanded');
   if (state.refs) dropRefs(0);
-  state.gallery?.destroy(); state.gallery = null;
+  state.gallery?.destroy(); state.gallery = null; state.groups = null;
   state.detail?.destroy(); state.detail = null;
   $('grid-host')?.classList.remove('gallery-mode');
 }
@@ -3731,13 +3815,13 @@ async function setMode(mode) {
   if (mode === 'table' && !(await detailCanLeave())) return;
   viewOf(state.key).mode = mode;
   saveView(state.key);
-  if (mode === 'gallery' && !state.gallery) { openGallery(); if (state.detailOpen) await openDetail({ focus: false }); }
+  if (mode === 'gallery' && !state.gallery) { await openGallery(); if (state.gallery && state.detailOpen) await openDetail({ focus: false }); }
   if (mode === 'table' && state.gallery) {
     // カードはカードの一覧の一部なので、表に戻すと閉じる
     if (state.refs) dropRefs(0);
     if (state.detail) { state.detail.destroy(); state.detail = null; $('detail').hidden = true; }
     state.detailOpen = false;
-    state.gallery.destroy(); state.gallery = null;
+    state.gallery.destroy(); state.gallery = null; state.groups = null;
     applyExpanded();
     state.grid.ensureVisible(); state.grid.render(); state.grid.focus();
     // 表に戻ったら「選んでいる」状態を合わせ直す。スマホは開いた直後と同じく何も選ばない
@@ -4448,7 +4532,7 @@ function gridHooks(kind) {
       document.body.classList.toggle('has-sel', !!s && !state.gallery);
       updateFormatButtons();
       state.gallery?.render().then(() => state.gallery?.reveal());
-      state.detail?.render();
+      sheetRowForm()?.render();
       dropUrlView();
       // 数式バーで次のセルを打っている最中（前のセルの保存が後から終わったとき）は、打った文字を上書きしない
       if (state.grid?.editing && document.activeElement === $('fx-input')) return;
@@ -4464,6 +4548,8 @@ function gridHooks(kind) {
     onError: (e) => toast(friendlyError(e.message), 'error'),
     // 結合したグループのセルを書き換えた（絞り込みで隠れた行も変わるので、何行変えたかを知らせる）
     onGroupRenamed: (n) => toast(tr('{0} 行を変更しました', [n])),
+    // 読み直したら、カードの一覧のグループの表も
+    onReload: reloadGroups,
     // 集計の列の幅を変えたら、グループの設定として保存する
     onGroupChange: () => saveView(state.key),
     // 1セルの入力を確定できなかった。スマホは数式バーで直す（引き受けたら true。PC はこれまで通りグリッドに任せる）
@@ -5208,7 +5294,7 @@ async function jumpToRef(fk, value) {
 }
 
 /** 操作する表：シートの表か、カードで外部キーからたどった参照先の表 */
-const sheetCtx = () => ({ grid: state.grid, source: state.source, detail: state.detail });
+const sheetCtx = () => ({ grid: state.grid, source: state.source, detail: sheetRowForm() });
 
 function fkPicker(r, c, anchor, ctx = sheetCtx()) {
   if (ctx.grid.editing) ctx.grid.cancelEdit();

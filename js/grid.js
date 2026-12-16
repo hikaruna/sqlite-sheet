@@ -441,20 +441,18 @@ export class Grid {
     this.render();
     this.emitSelect();
     this.loadSummary();
+    await this.hooks.onReload?.(); // この表から作るもの（グループのカードの表）も読み直す
     return moved;
   }
 
   focus() { this.sink.focus({ preventScroll: true }); }
 
-  /**
-   * グループ（キーの組み合わせ）ごとの { n: 行数 }。キーは keyOf。グループにしていなければ null。
-   * Map の並びは表のグループの順（カードの一覧の帯はこの順で、行の数を足して位置を決める）
-   */
+  /** グループ（キーの組み合わせ）ごとの { n: 行数 }。キーは keyOf。グループにしていなければ null */
   async loadGroupStats() {
     const n = this.groupN, a = this.aggN;
     if (!n) return null;
     const rows = await this.source.groupStats(this.cols.slice(a, a + n).map((c) => c.name));
-    return new Map(rows.map((x) => [groupKey(x.slice(0, n)), { n: Number(x[n]), keys: x.slice(0, n) }]));
+    return new Map(rows.map((x) => [groupKey(x.slice(0, n)), { n: Number(x[n]) }]));
   }
 
   /** 行のグループの見分け（キーの列の値の組）。行が未読込なら null */
@@ -2219,7 +2217,7 @@ export class Grid {
       const ch = changes.length === 1 ? changes[0] : null;
       if (ch && group && this.isGroupCol(ch.c) && ch.r < this.rowCount && this.source.renameGroup) {
         const a = this.aggN, keys = this.cols.slice(a, a + this.groupN).map((col, i) => [col.name, this.rowAt(ch.r).values[a + i]]);
-        const n = await this.source.renameGroup(this.cols[ch.c].name, keys, ch.value);
+        const { n } = await this.source.renameGroup([[this.cols[ch.c].name, ch.value]], keys);
         await this.reload();
         this.hooks.onGroupRenamed?.(n);
         return { rows: null };
