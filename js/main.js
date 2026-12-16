@@ -20,7 +20,7 @@ import { APP_VERSION } from './version.js';
 import * as files from './files.js';
 import * as project from './project.js';
 import { readProtections, protectSql, unprotectSql, protectionChecker, canProtectRows, describe, KIND_ICON as PROT_ICON } from './protect.js';
-import { labelExpr, colsExpr, plainColsExpr, setColumns, autoLabel, autoLabelCols, forgetAutoLabel, KEY_SEP, labelOf, labelSqlError } from './labels.js';
+import { labelExpr, refLabelExpr, colsExpr, plainColsExpr, setColumns, autoLabel, autoLabelCols, forgetAutoLabel, KEY_SEP, labelOf, labelSqlError } from './labels.js';
 
 const MOD = isMac ? '⌘' : 'Ctrl+';
 
@@ -2880,7 +2880,7 @@ async function labelColumns(fks) {
   // 複合外部キーは組の最初の列にだけ出す（ほかの列にも同じラベルが並ぶとうるさい）
   for (const f of fks) {
     if (map.has(f.cols[0])) continue;
-    const x = await labelExpr(db, state.dbName, f.table, '__l0', f.refCols[0], { cache });
+    const x = await refLabelExpr(db, state.dbName, f.table, '__l0', f.refCols[0], { cache });
     if (x) map.set(f.cols[0], x);
   }
   return map;

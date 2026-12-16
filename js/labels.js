@@ -191,6 +191,17 @@ export async function labelExpr(db, dbName, table, alias, except, { cache = new 
 }
 
 /**
+ * 外部キーの値から見た、参照先の表 table の行のラベルの SQL 式（labelExpr と同じ。たどれなければ null）。
+ * 参照される列 refCol は、生の値と同じになるときだけラベルから除く。それ自体が外部キーなら、その先のラベルになり
+ * 生の値には無い情報なので残す（子の表から、親の持ち主の名前が見えるように）
+ */
+export async function refLabelExpr(db, dbName, table, alias, refCol, opts = {}) {
+  const cache = opts.cache ?? new Map();
+  const fks = (await tableInfo(db, table, cache))?.fks;
+  return labelExpr(db, dbName, table, alias, fks?.has(refCol) ? null : refCol, { ...opts, cache });
+}
+
+/**
  * 表 table の列の並び cols をつないだラベルの SQL 式（1列ならその値）。外部キーの列は参照先のラベルに置き換える。
  * 複合外部キーの組の列は、組の最初に出てきた列で1回だけ参照先のラベルにし、残りは飛ばす（同じラベルが並ばないように）
  */
@@ -202,7 +213,7 @@ export async function colsExpr(db, dbName, table, alias, cols, { cache = new Map
     const fk = fks?.get(col);
     if (!fk || seen.has(table) || depth >= 8) return own;
     const sub = `__l${depth + 1}`;
-    const inner = await labelExpr(db, dbName, fk.table, sub, fk.refCol, { cache, seen: new Set([...seen, table]), depth: depth + 1 });
+    const inner = await refLabelExpr(db, dbName, fk.table, sub, fk.refCol, { cache, seen: new Set([...seen, table]), depth: depth + 1 });
     if (!inner) return own;
     // 複合外部キーは組の列すべてで突き合わせる
     const where = fk.pairs.map(({ from, to }) => `${sub}.${q(to)} = ${alias}.${q(from)}`).join(' AND ');
