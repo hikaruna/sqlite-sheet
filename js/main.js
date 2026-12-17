@@ -622,6 +622,10 @@ function onGlobalKey(e) {
   if (modKey(e) && e.key === '`') { e.preventDefault(); if (state.dbName) toggleConsole(); return; }
   if (modKey(e) && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); return; }
   const inField = e.target.closest?.('input, textarea, select, [contenteditable]') && !e.target.classList.contains('grid-sink');
+  // Ctrl+F：シートを見ているときは絞り込み（ほかの欄や、絞り込みの中で押したときはブラウザの検索のまま）
+  if (modKey(e) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && !inField && state.key && !$('vb-filter')?.disabled) {
+    e.preventDefault(); quickFilter(); return;
+  }
   // 元に戻す（Z）・やり直す（Shift+Z、Y）。表のセルではグリッドが受ける
   const k = e.key.toLowerCase();
   if (!inField && modKey(e) && (k === 'z' || k === 'y') && !e.target.classList?.contains('grid-sink')) {
@@ -3841,7 +3845,7 @@ function viewBar() {
     el('span#vb-view.vb-view',
       btn('vb-mode', 'table', tr('表・カードの切り替え'), tr('表'), modeMenu, el('span.vb-caret', '▾')),
       btn('vb-sort', 'sort', tr('並べ替え'), tr('並べ替え'), viewSortMenu, count('vb-sort')),
-      btn('vb-filter', 'filter', tr('絞り込み'), tr('絞り込み'), filterMenu, count('vb-filter')),
+      btn('vb-filter', 'filter', tr('絞り込み（{0}F）', [MOD]), tr('絞り込み'), filterMenu, count('vb-filter')),
       btn('vb-group', 'group', tr('グループ'), tr('グループ'), groupMenu),
       btn('vb-cols', 'columns', tr('列の表示と集計'), tr('設定'), columnsMenu)),
     el('span.grow'),
@@ -4496,9 +4500,22 @@ function toggleSortDir(i) {
   reloadSheet();
 }
 
-function filterPopover(anchor, colName, index) {
+/**
+ * Ctrl+F：絞り込みを「含む」で開く。列は ラベルの列 → 最初の文字の列。
+ * その列の絞り込みがもうあれば、それを開く。値の欄にカーソルを置く
+ */
+function quickFilter() {
+  const cols = dataCols();
+  const col = cols.find((c) => c.name === sheetLabel().cols[0])
+    ?? cols.find((c) => !/INT|REAL|FLOA|DOUB|NUM|DEC|BOOL|DATE|TIME|BLOB/i.test(c.type || '')) ?? cols[0];
+  if (!col) return;
+  const i = viewOf(state.key).filters.findIndex((f) => f.col === col.name);
+  filterPopover($('vb-filter'), col.name, i >= 0 ? i : undefined, { op: 'contains', focusValue: true });
+}
+
+function filterPopover(anchor, colName, index, { op = 'eq', focusValue = false } = {}) {
   const view = viewOf(state.key);
-  const cur = index != null ? view.filters[index] : { col: colName, op: 'eq', value: '' };
+  const cur = index != null ? view.filters[index] : { col: colName, op, value: '' };
   const colSel = el('select.input', dataCols().map((c) => el('option', { value: c.name, selected: c.name === cur.col }, c.name)));
   const opSel = el('select.input', FILTER_OPS.map((o) => el('option', { value: o.id, selected: o.id === cur.op }, o.label)));
   const val = el('input.input', { value: cur.value ?? '', placeholder: tr('値') });
@@ -4517,6 +4534,7 @@ function filterPopover(anchor, colName, index) {
       index != null ? el('button.btn.danger-text', { type: 'button', on: { click: () => { view.filters.splice(index, 1); closePopover(); reloadSheet(); } } }, tr('解除')) : null,
       el('span.grow'),
       el('button.btn.primary', { type: 'submit' }, tr('適用')))));
+  if (focusValue && !val.hidden) { val.focus(); val.select(); }
 }
 
 // ---------- グリッドのフック ----------

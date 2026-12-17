@@ -265,6 +265,7 @@ export default {
   "削除する": "Delete",
   "値": "Value",
   "絞り込み": "Filter",
+  "絞り込み（{0}F）": "Filter ({0}F)",
   "解除": "Clear",
   "適用": "Apply",
   "「{0}」の列幅の変更": "Column width change in \"{0}\"",
