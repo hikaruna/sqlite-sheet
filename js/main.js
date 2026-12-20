@@ -4992,7 +4992,7 @@ async function exprPicker(anchor) {
   search.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); mark(); }
     if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); mark(); }
-    if (isEnter(e) && items[active]) { e.preventDefault(); insert(items[active]); }
+    if (isEnter(e) && items[active]?.run) { e.preventDefault(); insert(items[active]); }
   });
   render();
   popover(anchor, el('div.expr-picker', fileRow, search, tabs, el('div.expr-body', list, help), note), {
@@ -6467,6 +6467,7 @@ function palette() {
 /**
  * すべてのシートの一覧（≡）。非表示のシートも、選ぶと再表示して開く。種類の名前でも絞り込める。
  * 右端の ✓ はタブに出ているシートで、押すと一覧を開いたまま出し入れできる（開いているシートは隠せない）。
+ * 開いているシートの行は押しても何も起きない（隠そうとして押しがちなので、切り替えて閉じたりしない）。
  * 出し入れは一覧を閉じたときに1つの「元に戻す」にまとめる
  */
 function sheetList(anchor) {
@@ -6474,7 +6475,7 @@ function sheetList(anchor) {
   const before = loadHidden(), hidden = new Set(before);
   const keys = allKeys();
   const items = keys.map((k) => ({
-    label: k.slice(2), icon: KIND_ICON[k[0]], hint: KIND_NAME[k[0]], check: !hidden.has(k), run: () => showSheet(k),
+    label: k.slice(2), icon: KIND_ICON[k[0]], hint: KIND_NAME[k[0]], check: !hidden.has(k), run: k === state.key ? null : () => showSheet(k),
     toggle: k === state.key ? null : () => {
       const on = hidden.has(k);
       if (on) hidden.delete(k); else hidden.add(k);
@@ -6496,6 +6497,7 @@ function sheetList(anchor) {
 
 /**
  * 検索欄つきの一覧。all: [{label, hint, icon, check, toggle, run}]（check を持つ一覧は、右端に ✓ の欄を取る）。↑↓ で選び、Enter かクリックで run。
+ * run のない項目は押しても何も起きない（一覧も閉じない）。
  * toggle があれば ✓ を押せて、一覧を開いたまま toggle() の返す値に付け替える。footer: {label, icon, run} は一覧の下の操作。onClose は閉じたとき
  */
 function searchList(anchor, all, placeholder, start = 0, { focusSearch = false, footer = null, onClose = null } = {}) {
@@ -6505,8 +6507,8 @@ function searchList(anchor, all, placeholder, start = 0, { focusSearch = false, 
   const toggleTitle = (on) => (on ? tr('非表示にする') : tr('タブに出す'));
   const render = () => {
     list.replaceChildren(...items.map((c, i) => el('button.palette-item', {
-      class: i === active ? 'on' : '',
-      on: { mousedown: (e) => { e.preventDefault(); closePopover(); c.run(); } },
+      class: [i === active ? 'on' : '', c.run ? '' : 'inert'].join(' ').trim(),
+      on: { mousedown: (e) => { e.preventDefault(); if (!c.run) return; closePopover(); c.run(); } },
     }, el('span.mi-icon', c.icon), el('span.mi-label', c.label), c.hint ? el('span.muted.sm', c.hint) : null,
       'check' in c ? (c.toggle
         ? el('span.pi-check.pi-toggle', { title: toggleTitle(c.check), on: { mousedown: (e) => {
@@ -6527,7 +6529,7 @@ function searchList(anchor, all, placeholder, start = 0, { focusSearch = false, 
   input.addEventListener('keydown', (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); active = Math.min(items.length - 1, active + 1); render(); }
     if (e.key === 'ArrowUp') { e.preventDefault(); active = Math.max(0, active - 1); render(); }
-    if (isEnter(e) && items[active]) { e.preventDefault(); closePopover(); items[active].run(); }
+    if (isEnter(e) && items[active]?.run) { e.preventDefault(); closePopover(); items[active].run(); }
   });
   render(); // 中身を入れてから出す（高さで上下どちらに出すかが決まる）
   const foot = footer && el('button.palette-item.palette-foot', { on: { mousedown: (e) => { e.preventDefault(); footer.run(); closePopover(); } } },
