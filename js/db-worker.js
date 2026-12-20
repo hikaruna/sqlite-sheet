@@ -642,7 +642,16 @@ async function exportDb(name) {
   await acquire();
   if (name === currentName) need().exec('PRAGMA wal_checkpoint');
   const bytes = pool.exportFile(fileOf(name));
-  return bytes;
+  return bytes.length ? bytes : emptyDbBytes();
+}
+
+// 作ったばかりでまだ何も書いていない DB は 0 バイトで、そのまま書き出すと SQLite のファイルにならない。
+// 空のメモリ DB を書き出すと、ヘッダーのある1ページの空の DB になる
+function emptyDbBytes() {
+  const d = new sqlite3.oo1.DB(':memory:');
+  try {
+    return sqlite3.capi.sqlite3_js_db_export(d);
+  } finally { d.close(); }
 }
 
 async function importDb(name, bytes) {
