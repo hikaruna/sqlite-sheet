@@ -1040,7 +1040,7 @@ async function leaveCurrent() {
   const c = !state.dirty && !unsaved()
     ? await choiceDialog({
       title: tr('「{0}」のシートの設定は消えます', [state.manual.name]), body: note,
-      choices: [{ label: tr('キャンセル'), value: null }, { label: tr('消して閉じる'), value: 'discard' }, ...projectChoices()],
+      choices: [{ label: tr('キャンセル'), value: null }, { label: tr('消して閉じる'), value: 'discard' }, ...projectChoices(saveDefault())],
     })
     : await choiceDialog({
       title: state.dirty ? tr('「{0}」への変更を保存しますか？', [state.manual.name]) : tr('「{0}」を保存しますか？', [state.manual.name]),
@@ -1050,7 +1050,7 @@ async function leaveCurrent() {
         { label: tr('キャンセル'), value: null },
         { label: tr('保存しない'), value: 'discard' },
         { label: tr('保存する'), value: 'save', primary: !lost },
-        ...(lost ? projectChoices() : []),
+        ...(lost ? projectChoices(saveDefault()) : []),
       ],
     });
   if (c === 'save') return saveFile(false, { open: false });
@@ -1115,7 +1115,7 @@ async function openBytesFile(bytes, filename, handle, stamp) {
   if (!isSqlite(bytes)) { toast(tr('SQLite のデータベースファイルでも、SQLiteシートのプロジェクトでもありません'), 'error'); return; }
   if (!(await leaveCurrent())) return;
   await openLoaded(bytes, {
-    key: FILE + filename, name: filename, file: true, hash: await contentHash(bytes),
+    key: FILE + filename, name: filename, file: true, opened: 'sqlite', hash: await contentHash(bytes),
     target: handle ? { kind: 'sqlite', handle, stamp } : null,
   });
 }
@@ -1149,6 +1149,7 @@ async function openProjectFile(bytes, filename, handle, stamp) {
   const name = filename.replace(/\.sqlitesheet$/i, '') || tr('プロジェクト');
   await openLoaded(dbBytes, {
     key: FILE + filename, name, file: true, url: dbUrl, sheets: p.sheets, hash: await contentHash(bytes, dbBytes),
+    opened: p.db && !isUrlLike(p.db) ? 'pair' : 'project',
     target: handle ? { kind: 'project', handle, stamp, db: p.db ? { path: p.db } : { embed: true }, dbHandle, dbStamp } : null,
   });
 }
@@ -1197,6 +1198,7 @@ async function saveAs({ open = true } = {}) {
   if (!state.manual) return false;
   if (state.grid && !(await state.grid.flushDraft())) return false;
   if (state.inTx) { toast(tr('トランザクション中です。先に確定か取り消しをしてください'), 'error'); return false; }
+  const def = saveDefault();
   const c = await choiceDialog({
     title: tr('保存先を選んでください'),
     body: files.supported ? tr('ファイルに保存すると、次からは {0}S でそのファイルに上書きします。', [MOD])
@@ -1204,26 +1206,43 @@ async function saveAs({ open = true } = {}) {
     choices: [
       { label: tr('キャンセル'), value: null },
       { label: tr('ブラウザに保存'), hint: tr('このブラウザの中に名前を付けて置き、以後は自動で保存します'), value: 'browser' },
-      { label: tr('.sqlite ファイル'), hint: tr('データだけを保存します'), value: 'sqlite' },
-      ...projectChoices(),
+      { label: tr('.sqlite ファイル'), hint: tr('データだけを保存します'), value: 'sqlite', primary: def === 'sqlite' },
+      ...projectChoices(def),
     ],
   });
   if (c === 'browser') return saveToBrowser({ open });
+  if (c === 'sqlite' && settingsWillBeLost() && !(await confirmDialog({
+    title: tr('シートの設定は .sqlite に入りません'),
+    body: tr('列の幅・保存クエリなどのシートの設定を変えています。.sqlite にはデータだけを保存するので、閉じると設定は消えます。残すには .sqlitesheet に保存してください。'),
+    okLabel: tr('.sqlite に保存'),
+  }))) return false;
   if (c === 'sqlite' || c === 'project' || c === 'pair') return saveToNewFile(c);
   return false;
 }
 
 /**
- * .sqlitesheet の保存の2通り（選択肢）。value は 'project'（単体）か 'pair'（組）。
+ * 保存先の選択肢の既定（緑で示し、Enter で選べる）。開いたものの形に合わせる：
+ * 手元の .sqlite なら .sqlite。ただしシートの設定を変えていれば、それを残せる組。.sqlitesheet ならその DB の指し方（埋め込み・URL は単体、パスは組）。
+ * 保存先を選んだ後はその形。それ以外（URL・リンクから開いたもの）は既定なし。返り値 'sqlite'・'project'・'pair' か null
+ */
+function saveDefault() {
+  const m = state.manual, t = m?.target;
+  if (t?.kind === 'project') return t.db.path && !isUrlLike(t.db.path) ? 'pair' : 'project';
+  if (t?.kind === 'sqlite' || m?.opened === 'sqlite') return settingsWillBeLost() ? 'pair' : 'sqlite';
+  return m?.opened || null;
+}
+
+/**
+ * .sqlitesheet の保存の2通り（選択肢）。value は 'project'（単体）か 'pair'（組）。def は既定にする value
  * 単体は DB を埋め込む。ただし URL から開いて変更が無ければ、DB はその URL を指す（どちらもこのファイル1つで開ける）。
  * 組は、データを同じフォルダの .sqlite に置き、.sqlitesheet からはその名前（相対パス）で指す
  */
-function projectChoices() {
+function projectChoices(def = null) {
   const byUrl = !!state.manual?.url && !state.dataDirty;
   return [
-    { label: tr('.sqlitesheet ファイル（単体）'), value: 'project', primary: true,
+    { label: tr('.sqlitesheet ファイル（単体）'), value: 'project', primary: def === 'project',
       hint: byUrl ? tr('シートの設定と、データの URL を、このファイル1つに入れます') : tr('データ（DB を埋め込む）とシートの設定を、このファイル1つに入れます') },
-    { label: tr('.sqlitesheet と .sqlite の組'), value: 'pair', hint: tr('シートの設定を .sqlitesheet に、データを同じフォルダの .sqlite に分けて保存します') },
+    { label: tr('.sqlitesheet と .sqlite の組'), value: 'pair', primary: def === 'pair', hint: tr('シートの設定を .sqlitesheet に、データを同じフォルダの .sqlite に分けて保存します') },
   ];
 }
 
@@ -1675,7 +1694,7 @@ async function openProject(p, { base, key, name, link, projectUrl = null }) {
  * file：手元のファイルから開いた（URL に載せない）。target：保存先。hash：手元のファイルの中身のハッシュ（contentHash。信用を見分ける）。
  * 端末側の設定は、前に開いたときの残りを使わず、毎回 sheets から入れ直す（閉じたら消す。dropManual()）
  */
-async function openLoaded(bytes, { url = null, embed = null, key, name, link = null, sheets = link?.sheets || [], projectUrl = null, file = false, target = null, hash = null }) {
+async function openLoaded(bytes, { url = null, embed = null, key, name, link = null, sheets = link?.sheets || [], projectUrl = null, file = false, opened = null, target = null, hash = null }) {
   try { await db.openBytes(key, bytes); } catch (e) { return loadFail(friendlyError(e.message)); }
   // 端末側データ（列幅など）のキー。名前に「:」を含むので OPFS の DB とは重ならない。
   // シートの設定（クエリシート・並び・列幅など）を入れる（クエリシートは SELECT しか通らないので読み取り専用）。
@@ -1683,7 +1702,7 @@ async function openLoaded(bytes, { url = null, embed = null, key, name, link = n
   dropManual();
   const m = state.manual = {
     kind: file ? 'file' : 'url', url, embed, project: projectUrl, name, wanted: link?.dbName || null,
-    keep: link?.keep || [], sig: file ? null : link?.sig ?? null, target, hash,
+    keep: link?.keep || [], sig: file ? null : link?.sig ?? null, opened, target, hash,
   };
   state.dbName = key;
   store.removeDb(state.dbName);

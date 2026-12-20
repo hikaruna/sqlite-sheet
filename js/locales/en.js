@@ -1059,4 +1059,7 @@ export default {
   "「{0}」と同じフォルダに保存してください。「{0}」には、この .sqlite のファイル名だけを書きます。": "Save it in the same folder as “{0}”. Only the file name of this .sqlite is written in “{0}”.",
   "書き出し方を選んでください": "Choose how to export",
   "「{0}」と「{1}」に書き出しました": "Exported to “{0}” and “{1}”",
+  "シートの設定は .sqlite に入りません": "Sheet settings are not saved in a .sqlite",
+  "列の幅・保存クエリなどのシートの設定を変えています。.sqlite にはデータだけを保存するので、閉じると設定は消えます。残すには .sqlitesheet に保存してください。": "You have changed sheet settings such as column widths and saved queries. A .sqlite holds only the data, so the settings are lost when you close it. To keep them, save as .sqlitesheet.",
+  ".sqlite に保存": "Save as .sqlite",
 };
