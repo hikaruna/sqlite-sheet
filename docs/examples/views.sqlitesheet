@@ -16,6 +16,7 @@
     { "type": "table", "name": "履修" },
     { "type": "table", "name": "シラバス" },
     { "type": "view", "name": "v_授業" },
-    { "type": "view", "name": "v_シラバス" }
+    { "type": "view", "name": "v_シラバス" },
+    { "type": "view", "name": "v_担当" }
   ]
 }
