@@ -965,7 +965,7 @@ async function simpleViewFrom(name) {
   sql = sql.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim().replace(/;$/, '');
   const m = /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?VIEW\s+[\s\S]*?\bAS\s+SELECT\s+([\s\S]*?)\s+FROM\s+([\s\S]*)$/i.exec(sql);
   if (!m) return null;
-  if (/\(\s*SELECT\b|\bOVER\b|\bUNION\b|\bINTERSECT\b|\bEXCEPT\b|\bVALUES\b|\bNATURAL\b|\bWITH\b/i.test(sql)) return null;
+  if (/\(\s*SELECT\b|\bOVER\b|\bUNION\b|\bINTERSECT\b|\bEXCEPT\b|\bVALUES\b|\bWITH\b/i.test(sql)) return null;
   const [, list, rest] = m;
   if (/^(DISTINCT|ALL)\b/i.test(list)) return null;
   return rest;
@@ -1070,6 +1070,7 @@ async function pkCols(table) {
  *   相手の列が1つの「重ならない表」の主キーなら、新しい表も重ならない
  * - USING (x, y) は「左.x = 新.x AND 左.y = 新.y」と読む。左は、それまでの表のうちその列を持つ最初の表
  *   （SQLite が USING の列を探す順と同じ）
+ * - NATURAL は、新しい表とそれまでの表に共通する列を並べた USING と読む（共通の列がなければ掛け合わせ）
  * - LEFT：それまでの表は INNER と同じ。新しい表は重なりうる（相手のない行で NULL が出る）
  * - RIGHT：それまでの表は重なりうる。新しい表は INNER と同じ
  * - FULL・掛け合わせ（CROSS・カンマ・ON なし）：どの表も重なりうる
@@ -1083,15 +1084,28 @@ async function parseFrom(from) {
   const tables = [{ name: first, alias: m[2] ? ident(m[2]) : first, preserved: true }];
   tables.eqs = []; // INNER JOIN の ON・USING で等しいと決まる列の組 [[別名, 列], [別名, 列]]
   let rest = from.slice(m[0].length);
-  // カンマ / [INNER|CROSS|LEFT|RIGHT|FULL [OUTER]] JOIN 表 [別名] [ON 列 = 列 | USING (列, …)]。どちらも無ければ掛け合わせ
+  // カンマ / [NATURAL] [INNER|CROSS|LEFT|RIGHT|FULL [OUTER]] JOIN 表 [別名] [ON 列 = 列 | USING (列, …)]。どれも無ければ掛け合わせ
   const joinRe = new RegExp(String.raw`^\s*(?:,|(?:(INNER|CROSS)\s+|(LEFT|RIGHT|FULL)(?:\s+OUTER)?\s+)?JOIN)\s+(${IDENT})(?:\s+(?:AS\s+)?${KW}(${IDENT}))?(?:\s+ON\s+(?:(${IDENT})\s*\.\s*)?(${IDENT})\s*=\s*(?:(${IDENT})\s*\.\s*)?(${IDENT})|\s+USING\s*\(([^)]*)\))?`, 'i');
   const joins = [];
+  const hasCol = async (table, col) => (await db.query(`SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE`, [table, col])).rows.length > 0;
+  const anyHas = async (tables, col) => { for (const t of tables) if (await hasCol(t, col)) return true; return false; };
   while (rest.trim()) {
+    const nat = /^\s*NATURAL\s+/i.exec(rest);
+    if (nat) rest = rest.slice(nat[0].length);
     m = joinRe.exec(rest);
     if (!m) return null;
     const name = ident(m[3]);
-    const using = m[9] !== undefined ? splitTop(m[9]).map(ident) : null;
+    if (nat && (m[6] !== undefined || m[9] !== undefined || /^\s*,/.test(m[0]))) return null;
+    let using = m[9] !== undefined ? splitTop(m[9]).map(ident) : null;
     if (using && (!using.length || using.some((c) => !c))) return null;
+    if (nat) {
+      // 新しい表の列のうち、それまでの表のどれかにもある列（表の列の順）
+      const earlier = [first, ...joins.map((j) => j.name)];
+      const cols = (await db.query(`SELECT name FROM pragma_table_info(?)`, [name])).rows.map(([c]) => c);
+      using = [];
+      for (const c of cols) if (await anyHas(earlier, c)) using.push(c);
+      if (!using.length) using = null;
+    }
     const kind = (m[6] === undefined && !using) || /^CROSS$/i.test(m[1] || '') ? 'cross' : (m[2] || 'inner').toLowerCase();
     joins.push({ name, kind, alias: m[4] ? ident(m[4]) : name, using, a: [m[5] && ident(m[5]), m[6] && ident(m[6])], b: [m[7] && ident(m[7]), m[8] && ident(m[8])] });
     rest = rest.slice(m[0].length);
@@ -1100,7 +1114,6 @@ async function parseFrom(from) {
   if (tables[0].pk === undefined) return null;
   // cols（列名の配列）がちょうど x の主キーの列の組か
   const isPk = (x, cols) => x.pk.length === cols.length && x.pk.every((p) => cols.some((c) => sameName(c, p)));
-  const hasCol = async (x, col) => (await db.query(`SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE`, [x.name, col])).rows.length > 0;
   const clear = () => { for (const x of tables) x.preserved = false; };
   for (const j of joins) {
     const t = { name: j.name, alias: j.alias, pk: await pkCols(j.name), preserved: false };
@@ -1111,7 +1124,7 @@ async function parseFrom(from) {
       if (j.using) {
         for (const col of j.using) {
           let left = null;
-          for (const x of tables) if (await hasCol(x, col)) { left = x; break; }
+          for (const x of tables) if (await hasCol(x.name, col)) { left = x; break; }
           if (!left) return null;
           pairs.push([col, left, col]);
         }
