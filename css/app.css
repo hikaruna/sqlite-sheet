@@ -747,6 +747,12 @@ body.at-home .viewbar { display: none; }
 /* 並べ替えのポップオーバー：つまみ・列名・向き・解除の行を、上ほど優先で並べる */
 .sort-pop { display: grid; gap: 8px; padding: 12px; width: 300px; }
 .sort-pop:focus, .filter-form:focus { outline: none; }
+/* 絞り込みの「いずれかに等しい」の候補：チェック・値・行数の行を並べる */
+.filter-cands { display: grid; max-height: 240px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px; }
+.filter-cand { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 6px; border-radius: 4px; cursor: pointer; }
+.filter-cand:hover { background: var(--surface-2); }
+.filter-cand .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-cand .is-null { color: var(--text-3); font-style: italic; }
 .sort-list:empty { display: none; }
 .sort-row { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 2px; border-radius: 6px; }
 .sort-row.dragging { background: var(--surface-2); }
