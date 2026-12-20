@@ -965,7 +965,7 @@ async function simpleViewFrom(name) {
   sql = sql.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim().replace(/;$/, '');
   const m = /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?VIEW\s+[\s\S]*?\bAS\s+SELECT\s+([\s\S]*?)\s+FROM\s+([\s\S]*)$/i.exec(sql);
   if (!m) return null;
-  if (/\(\s*SELECT\b|\bOVER\b|\bUNION\b|\bINTERSECT\b|\bEXCEPT\b|\bVALUES\b|\bNATURAL\b|\bUSING\b|\bWITH\b/i.test(sql)) return null;
+  if (/\(\s*SELECT\b|\bOVER\b|\bUNION\b|\bINTERSECT\b|\bEXCEPT\b|\bVALUES\b|\bNATURAL\b|\bWITH\b/i.test(sql)) return null;
   const [, list, rest] = m;
   if (/^(DISTINCT|ALL)\b/i.test(list)) return null;
   return rest;
@@ -1064,10 +1064,12 @@ async function pkCols(table) {
 }
 
 /**
- * FROM の「表 [AS 別名] {結合 表 [AS 別名] [ON a.x = b.y]}」を読み、表ごとに行が重ならないか（preserved）を決める。
+ * FROM の「表 [AS 別名] {結合 表 [AS 別名] [ON a.x = b.y | USING (x, …)]}」を読み、表ごとに行が重ならないか（preserved）を決める。
  * 結合はカンマ・[INNER|CROSS|LEFT|RIGHT|FULL [OUTER]] JOIN。形が違えば null。左から1つずつ：
- * - INNER：新しい表の側の列がその表の主キー（1列）なら、それまでの表は重ならないまま。
- *   相手の列が「重ならない表」の主キー（1列）なら、新しい表も重ならない
+ * - INNER：新しい表の側の列がその表の主キー（複合なら全部）なら、それまでの表は重ならないまま。
+ *   相手の列が1つの「重ならない表」の主キーなら、新しい表も重ならない
+ * - USING (x, y) は「左.x = 新.x AND 左.y = 新.y」と読む。左は、それまでの表のうちその列を持つ最初の表
+ *   （SQLite が USING の列を探す順と同じ）
  * - LEFT：それまでの表は INNER と同じ。新しい表は重なりうる（相手のない行で NULL が出る）
  * - RIGHT：それまでの表は重なりうる。新しい表は INNER と同じ
  * - FULL・掛け合わせ（CROSS・カンマ・ON なし）：どの表も重なりうる
@@ -1079,40 +1081,58 @@ async function parseFrom(from) {
   if (!m) return null;
   const first = ident(m[1]);
   const tables = [{ name: first, alias: m[2] ? ident(m[2]) : first, preserved: true }];
-  tables.eqs = []; // INNER JOIN の ON で等しいと決まる列の組 [[別名, 列], [別名, 列]]
+  tables.eqs = []; // INNER JOIN の ON・USING で等しいと決まる列の組 [[別名, 列], [別名, 列]]
   let rest = from.slice(m[0].length);
-  // カンマ / [INNER|CROSS|LEFT|RIGHT|FULL [OUTER]] JOIN 表 [別名] [ON 列 = 列]。ON が無ければ掛け合わせ
-  const joinRe = new RegExp(String.raw`^\s*(?:,|(?:(INNER|CROSS)\s+|(LEFT|RIGHT|FULL)(?:\s+OUTER)?\s+)?JOIN)\s+(${IDENT})(?:\s+(?:AS\s+)?${KW}(${IDENT}))?(?:\s+ON\s+(?:(${IDENT})\s*\.\s*)?(${IDENT})\s*=\s*(?:(${IDENT})\s*\.\s*)?(${IDENT}))?`, 'i');
+  // カンマ / [INNER|CROSS|LEFT|RIGHT|FULL [OUTER]] JOIN 表 [別名] [ON 列 = 列 | USING (列, …)]。どちらも無ければ掛け合わせ
+  const joinRe = new RegExp(String.raw`^\s*(?:,|(?:(INNER|CROSS)\s+|(LEFT|RIGHT|FULL)(?:\s+OUTER)?\s+)?JOIN)\s+(${IDENT})(?:\s+(?:AS\s+)?${KW}(${IDENT}))?(?:\s+ON\s+(?:(${IDENT})\s*\.\s*)?(${IDENT})\s*=\s*(?:(${IDENT})\s*\.\s*)?(${IDENT})|\s+USING\s*\(([^)]*)\))?`, 'i');
   const joins = [];
   while (rest.trim()) {
     m = joinRe.exec(rest);
     if (!m) return null;
     const name = ident(m[3]);
-    const kind = m[6] === undefined || /^CROSS$/i.test(m[1] || '') ? 'cross' : (m[2] || 'inner').toLowerCase();
-    joins.push({ name, kind, alias: m[4] ? ident(m[4]) : name, a: [m[5] && ident(m[5]), m[6] && ident(m[6])], b: [m[7] && ident(m[7]), m[8] && ident(m[8])] });
+    const using = m[9] !== undefined ? splitTop(m[9]).map(ident) : null;
+    if (using && (!using.length || using.some((c) => !c))) return null;
+    const kind = (m[6] === undefined && !using) || /^CROSS$/i.test(m[1] || '') ? 'cross' : (m[2] || 'inner').toLowerCase();
+    joins.push({ name, kind, alias: m[4] ? ident(m[4]) : name, using, a: [m[5] && ident(m[5]), m[6] && ident(m[6])], b: [m[7] && ident(m[7]), m[8] && ident(m[8])] });
     rest = rest.slice(m[0].length);
   }
   tables[0].pk = await pkCols(first);
   if (tables[0].pk === undefined) return null;
-  const isPk = (x, col) => x.pk.length === 1 && sameName(x.pk[0], col);
+  // cols（列名の配列）がちょうど x の主キーの列の組か
+  const isPk = (x, cols) => x.pk.length === cols.length && x.pk.every((p) => cols.some((c) => sameName(c, p)));
+  const hasCol = async (x, col) => (await db.query(`SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE`, [x.name, col])).rows.length > 0;
   const clear = () => { for (const x of tables) x.preserved = false; };
   for (const j of joins) {
     const t = { name: j.name, alias: j.alias, pk: await pkCols(j.name), preserved: false };
     if (t.pk === undefined) return null;
     if (j.kind !== 'cross') {
-      let mine, other;
-      if (sameName(j.a[0], t.alias)) { mine = j.a; other = j.b; } else if (sameName(j.b[0], t.alias)) { mine = j.b; other = j.a; } else return null;
-      const left = tables.find((x) => sameName(x.alias, other[0]));
-      if (!left) return null;
-      // 新しい表が重ならないか（相手の列が重ならない表の主キー）は、それまでの表の印を変える前に決める
-      const toOne = !!left.preserved && isPk(left, other[1]);
+      // 等しい列の組 [新しい表の列, 相手の表, 相手の列]
+      const pairs = [];
+      if (j.using) {
+        for (const col of j.using) {
+          let left = null;
+          for (const x of tables) if (await hasCol(x, col)) { left = x; break; }
+          if (!left) return null;
+          pairs.push([col, left, col]);
+        }
+      } else {
+        let mine, other;
+        if (sameName(j.a[0], t.alias)) { mine = j.a; other = j.b; } else if (sameName(j.b[0], t.alias)) { mine = j.b; other = j.a; } else return null;
+        const left = tables.find((x) => sameName(x.alias, other[0]));
+        if (!left) return null;
+        pairs.push([mine[1], left, other[1]]);
+      }
+      const mineCols = pairs.map((p) => p[0]);
+      // 新しい表が重ならないか（相手の列が1つの重ならない表の主キー）は、それまでの表の印を変える前に決める
+      const left = pairs[0][1];
+      const toOne = !!left.preserved && pairs.every((p) => p[1] === left) && isPk(left, pairs.map((p) => p[2]));
       if (j.kind === 'inner') {
-        if (!isPk(t, mine[1])) clear();
+        if (!isPk(t, mineCols)) clear();
         t.preserved = toOne;
-        tables.eqs.push([[t.alias, mine[1]], [left.alias, other[1]]]);
+        for (const [mc, x, oc] of pairs) tables.eqs.push([[t.alias, mc], [x.alias, oc]]);
       } else if (j.kind === 'left') {
         // 右の表は、相手のない行で NULL が何行も出るので重ならないとは言えない
-        if (!isPk(t, mine[1])) clear();
+        if (!isPk(t, mineCols)) clear();
       } else if (j.kind === 'right') {
         // それまでの表は、相手のない行で NULL が何行も出る。新しい表は INNER と同じ
         clear();
