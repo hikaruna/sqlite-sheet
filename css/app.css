@@ -788,6 +788,8 @@ label.agg-title { margin-bottom: 6px; }
 .palette-item { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border: 0; border-radius: 6px; background: none; text-align: left; }
 .palette-item.on { background: var(--accent-soft); }
 .pi-check { flex: none; width: 1em; text-align: center; color: var(--accent); }
+.pi-toggle { width: 1.6em; height: 1.6em; line-height: 1.6em; border: 1px solid var(--border, #ccc); border-radius: 4px; cursor: pointer; }
+.palette-foot { flex: none; border-top: 1px solid var(--border, #ccc); border-radius: 0; }
 
 /* ---------- ダイアログ ---------- */
 .modal {

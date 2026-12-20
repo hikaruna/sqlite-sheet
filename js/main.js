@@ -2549,6 +2549,22 @@ async function doHideSheet(key) {
   return true;
 }
 
+const sameSet = (a, b) => a.size === b.size && [...a].every((k) => b.has(k));
+/** 非表示のシートをまとめて入れ替える（開いているシートは隠さない）。元に戻すは1回で前の組に戻る */
+function setHiddenSheets(next, label) {
+  const prev = loadHidden();
+  next = new Set([...next].filter((k) => k !== state.key));
+  if (sameSet(prev, next)) return;
+  const apply = (set) => { saveHidden(new Set(set)); markSettingsDirty(); renderTabs(); };
+  apply(next);
+  undo.push({ label, undoFn: async () => apply(prev), redoFn: async () => apply(next) });
+}
+/** このシート以外を非表示にする（そのシートを開いてから） */
+async function hideOtherSheets(key) {
+  if (state.key !== key) { await showSheet(key); if (state.key !== key) return; }
+  setHiddenSheets(allKeys().filter((k) => k !== key), tr('{0}「{1}」以外の非表示', [KIND_NAME[key[0]], key.slice(2)]));
+}
+
 function allKeys() {
   const keys = [...state.objects.map((o) => (o.type === 'table' ? 't:' : 'v:') + o.name), ...state.queries.map((x) => 'q:' + x.name)];
   const order = loadOrder();
@@ -2693,6 +2709,7 @@ function tabMenu(key, anchor) {
     kind !== 'q' ? { label: tr('設計…'), icon: '⚙', action: () => withSheet(key, () => togglePanel(true)) } : null,
     kind === 't' ? { label: tr('複製…'), icon: '⧉', action: () => duplicateTable(name, anchor) } : null,
     { label: tr('シートを非表示'), icon: '◌', disabled: tabKeys().length < 2, action: () => hideSheet(key) },
+    { label: tr('このシート以外を非表示'), icon: '◎', disabled: tabKeys().every((k) => k === key), action: () => hideOtherSheets(key) },
     '-',
     kind === 't' ? (state.lockedSheets?.has(name)
       ? { label: tr('シートの保護を外す…'), icon: '🔓', action: () => withSheet(key, () => unprotect(state.prots.find((p) => p.kind === 'sheet'))) }
@@ -6380,28 +6397,56 @@ function palette() {
   searchList({ x: innerWidth / 2 - 260, y: 72 }, commands, tr('シートやコマンドを検索…'), 0, { focusSearch: true });
 }
 
-/** すべてのシートの一覧（≡）。非表示のシートも、選ぶと再表示して開く。種類の名前でも絞り込める */
+/**
+ * すべてのシートの一覧（≡）。非表示のシートも、選ぶと再表示して開く。種類の名前でも絞り込める。
+ * 右端の ✓ はタブに出ているシートで、押すと一覧を開いたまま出し入れできる（開いているシートは隠せない）。
+ * 出し入れは一覧を閉じたときに1つの「元に戻す」にまとめる
+ */
 function sheetList(anchor) {
   if (!state.dbName) return;
-  // 右端の ✓ はタブに出ているシート（非表示のものには付けない）
-  const hidden = loadHidden();
-  const items = allKeys().map((k) => ({
+  const before = loadHidden(), hidden = new Set(before);
+  const keys = allKeys();
+  const items = keys.map((k) => ({
     label: k.slice(2), icon: KIND_ICON[k[0]], hint: KIND_NAME[k[0]], check: !hidden.has(k), run: () => showSheet(k),
+    toggle: k === state.key ? null : () => {
+      const on = hidden.has(k);
+      if (on) hidden.delete(k); else hidden.add(k);
+      saveHidden(hidden); renderTabs();
+      return on;
+    },
   }));
-  searchList(anchor, items, tr('シートを検索…'), Math.max(0, allKeys().indexOf(state.key)));
+  // すべて再表示も、それまでの出し入れと合わせて閉じたときの1つの「元に戻す」にする
+  const showAll = { label: tr('すべて再表示'), icon: '◉', run: () => hidden.clear() };
+  searchList(anchor, items, tr('シートを検索…'), Math.max(0, keys.indexOf(state.key)), {
+    footer: before.size ? showAll : null,
+    onClose: () => {
+      if (sameSet(before, hidden)) return;
+      saveHidden(before);
+      setHiddenSheets(hidden, tr('シートの表示の切り替え'));
+    },
+  });
 }
 
-/** 検索欄つきの一覧。all: [{label, hint, icon, check, run}]（check を持つ一覧は、右端に ✓ の欄を取る）。↑↓ で選び、Enter かクリックで run */
-function searchList(anchor, all, placeholder, start = 0, { focusSearch = false } = {}) {
+/**
+ * 検索欄つきの一覧。all: [{label, hint, icon, check, toggle, run}]（check を持つ一覧は、右端に ✓ の欄を取る）。↑↓ で選び、Enter かクリックで run。
+ * toggle があれば ✓ を押せて、一覧を開いたまま toggle() の返す値に付け替える。footer: {label, icon, run} は一覧の下の操作。onClose は閉じたとき
+ */
+function searchList(anchor, all, placeholder, start = 0, { focusSearch = false, footer = null, onClose = null } = {}) {
   const input = el('input.input.palette-input', { class: focusSearch ? '' : 'pop-search', placeholder, autofocus: true });
   const list = el('div.palette-list.sheet-scroll');
   let items = all, active = start;
+  const toggleTitle = (on) => (on ? tr('非表示にする') : tr('タブに出す'));
   const render = () => {
     list.replaceChildren(...items.map((c, i) => el('button.palette-item', {
       class: i === active ? 'on' : '',
       on: { mousedown: (e) => { e.preventDefault(); closePopover(); c.run(); } },
     }, el('span.mi-icon', c.icon), el('span.mi-label', c.label), c.hint ? el('span.muted.sm', c.hint) : null,
-      'check' in c ? el('span.pi-check', c.check ? '✓' : '') : null)));
+      'check' in c ? (c.toggle
+        ? el('span.pi-check.pi-toggle', { title: toggleTitle(c.check), on: { mousedown: (e) => {
+          e.preventDefault(); e.stopPropagation();
+          c.check = c.toggle(); e.currentTarget.textContent = c.check ? '✓' : ''; e.currentTarget.title = toggleTitle(c.check);
+        } } }, c.check ? '✓' : '')
+        : el('span.pi-check', c.check ? '✓' : '')) : null)));
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
   };
   input.addEventListener('input', () => {
@@ -6418,7 +6463,9 @@ function searchList(anchor, all, placeholder, start = 0, { focusSearch = false }
     if (isEnter(e) && items[active]) { e.preventDefault(); closePopover(); items[active].run(); }
   });
   render(); // 中身を入れてから出す（高さで上下どちらに出すかが決まる）
-  popover(anchor, el('div.palette', input, list), { className: 'palette-pop', onClose: () => state.grid?.focus() });
+  const foot = footer && el('button.palette-item.palette-foot', { on: { mousedown: (e) => { e.preventDefault(); footer.run(); closePopover(); } } },
+    el('span.mi-icon', footer.icon), el('span.mi-label', footer.label));
+  popover(anchor, el('div.palette', input, list, foot), { className: 'palette-pop', onClose: () => { onClose?.(); state.grid?.focus(); } });
   list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
 }
 
