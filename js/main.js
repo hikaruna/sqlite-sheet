@@ -1036,12 +1036,11 @@ async function leaveCurrent() {
   if (!(await settleTx())) return false;
   const lost = settingsWillBeLost();
   if (!state.manual || !(state.dirty || unsaved() || lost)) return true;
-  const toProject = { label: tr('.sqlitesheet に保存'), value: 'project', primary: true };
   const note = tr('列の幅・保存クエリなどのシートの設定は、閉じると消えます。残すには .sqlitesheet ファイルに保存してください。');
   const c = !state.dirty && !unsaved()
     ? await choiceDialog({
       title: tr('「{0}」のシートの設定は消えます', [state.manual.name]), body: note,
-      choices: [{ label: tr('キャンセル'), value: null }, { label: tr('消して閉じる'), value: 'discard' }, toProject],
+      choices: [{ label: tr('キャンセル'), value: null }, { label: tr('消して閉じる'), value: 'discard' }, ...projectChoices()],
     })
     : await choiceDialog({
       title: state.dirty ? tr('「{0}」への変更を保存しますか？', [state.manual.name]) : tr('「{0}」を保存しますか？', [state.manual.name]),
@@ -1051,11 +1050,11 @@ async function leaveCurrent() {
         { label: tr('キャンセル'), value: null },
         { label: tr('保存しない'), value: 'discard' },
         { label: tr('保存する'), value: 'save', primary: !lost },
-        ...(lost ? [toProject] : []),
+        ...(lost ? projectChoices() : []),
       ],
     });
   if (c === 'save') return saveFile(false, { open: false });
-  if (c === 'project') return saveToNewFile('project');
+  if (c === 'project' || c === 'pair') return saveToNewFile(c);
   if (c === 'discard') { await db.close(); setDirty(false); return true; }
   return false;
 }
@@ -1066,7 +1065,7 @@ async function leaveCurrent() {
 // 保存先は、開いたファイルか、初めて保存したときに選んだもの：
 //   { kind: 'sqlite', handle, stamp }
 //   { kind: 'project', handle, stamp, db: { path } | { embed: true }, dbHandle, dbStamp }
-// 保存先がまだ無ければ、保存するときに「ブラウザに保存」「.sqlite」「.sqlitesheet」から選んでもらう。
+// 保存先がまだ無ければ、保存するときに「ブラウザに保存」「.sqlite」「.sqlitesheet（単体）」「.sqlitesheet と .sqlite の組」から選んでもらう。
 // ブラウザに保存すると、ブラウザの DB（OPFS）になり、以後は自動保存
 // ======================================================================
 const stampOf = (f) => `${f.lastModified}:${f.size}`;
@@ -1193,7 +1192,7 @@ async function saveFile(force = false, { open = true } = {}) {
   return writeTarget(state.manual.target, force);
 }
 
-/** 「💾 別の場所に保存…」：ブラウザ・.sqlite・.sqlitesheet から選ぶ */
+/** 「💾 別の場所に保存…」：ブラウザ・.sqlite・.sqlitesheet（単体・組）から選ぶ */
 async function saveAs({ open = true } = {}) {
   if (!state.manual) return false;
   if (state.grid && !(await state.grid.flushDraft())) return false;
@@ -1206,44 +1205,118 @@ async function saveAs({ open = true } = {}) {
       { label: tr('キャンセル'), value: null },
       { label: tr('ブラウザに保存'), hint: tr('このブラウザの中に名前を付けて置き、以後は自動で保存します'), value: 'browser' },
       { label: tr('.sqlite ファイル'), hint: tr('データだけを保存します'), value: 'sqlite' },
-      { label: tr('.sqlitesheet ファイル'), hint: tr('データと、クエリシート・列の幅などのシートの設定を保存します'), value: 'project', primary: true },
+      ...projectChoices(),
     ],
   });
   if (c === 'browser') return saveToBrowser({ open });
-  if (c === 'sqlite' || c === 'project') return saveToNewFile(c);
+  if (c === 'sqlite' || c === 'project' || c === 'pair') return saveToNewFile(c);
   return false;
 }
 
-/** 新しいファイルに保存し、以後の保存先にする（上書きできないブラウザでは書き出すだけ） */
+/**
+ * .sqlitesheet の保存の2通り（選択肢）。value は 'project'（単体）か 'pair'（組）。
+ * 単体は DB を埋め込む。ただし URL から開いて変更が無ければ、DB はその URL を指す（どちらもこのファイル1つで開ける）。
+ * 組は、データを同じフォルダの .sqlite に置き、.sqlitesheet からはその名前（相対パス）で指す
+ */
+function projectChoices() {
+  const byUrl = !!state.manual?.url && !state.dataDirty;
+  return [
+    { label: tr('.sqlitesheet ファイル（単体）'), value: 'project', primary: true,
+      hint: byUrl ? tr('シートの設定と、データの URL を、このファイル1つに入れます') : tr('データ（DB を埋め込む）とシートの設定を、このファイル1つに入れます') },
+    { label: tr('.sqlitesheet と .sqlite の組'), value: 'pair', hint: tr('シートの設定を .sqlitesheet に、データを同じフォルダの .sqlite に分けて保存します') },
+  ];
+}
+
+/** 単体の .sqlitesheet で、DB をどう指すか：URL から開いて変更が無ければその URL、それ以外は埋め込む */
+function singleDbMode() {
+  const m = state.manual;
+  return m?.url && !state.dataDirty ? { path: new URL(m.url, location.href).href } : { embed: true };
+}
+
+/** 保存の名前の候補（拡張子を除く） */
+const saveBase = () => {
+  const m = state.manual;
+  return (m ? (m.wanted || m.name) : state.dbName).replace(/\.(sqlite3?|db|sqlitesheet)$/i, '');
+};
+
+/** 保存ピッカーを出す。やめたら null（やめた以外の失敗は知らせる） */
+async function savePicker(opts) {
+  try { return await window.showSaveFilePicker(opts); } catch (e) {
+    if (e.name !== 'AbortError') toast(friendlyError(e.message), 'error');
+    return null;
+  }
+}
+
+/**
+ * 組の2つのファイルを選んでもらう：.sqlitesheet を選び、続けて同じフォルダから始めて .sqlite を選ぶ。
+ * ブラウザはフォルダが同じかを確かめられないので、同じフォルダに置くよう頼む。返り値 { handle, dbHandle } か、やめたら null
+ */
+async function pickPair(base) {
+  const t = state.manual?.target;
+  const startIn = t?.dbHandle || t?.handle;
+  const handle = await savePicker({ suggestedName: base + project.EXT, types: project.PICKER_TYPES, id: 'sqlite-sheet-project', ...(startIn ? { startIn } : {}) });
+  if (!handle) return null;
+  // 手元の .sqlite から開いたなら、その名前を候補にする（同じフォルダなら元のファイルに上書きする）
+  const dbName = t?.kind === 'sqlite' ? t.handle.name : t?.dbHandle ? t.dbHandle.name : base + '.sqlite';
+  // 2つ目のピッカーは、ボタンを押してもらってから出す（1つ目で時間がかかると、ブラウザがピッカーを出さないことがある）
+  const ok = await confirmDialog({
+    title: tr('データを保存する .sqlite を選んでください'),
+    body: tr('「{0}」と同じフォルダに保存してください。「{0}」には、この .sqlite のファイル名だけを書きます。', [handle.name]),
+    okLabel: tr('ファイルを選ぶ…'),
+  });
+  const dbHandle = ok ? await savePicker({ suggestedName: dbName, types: files.PICKER_TYPES, startIn: handle }) : null;
+  if (dbHandle) return { handle, dbHandle };
+  // やめたら、1つ目のピッカーが作った空のファイルを消す（Chrome は選んだ時点で作る。中身のある既存のファイルは消さない）
+  try { if ((await handle.getFile()).size === 0) await handle.remove?.(); } catch { /* 消せなくてもよい */ }
+  return null;
+}
+
+/** 上書きできないブラウザで、組の2つのファイルを書き出す。返り値は信用に使う中身 [.sqlitesheet, .sqlite] */
+async function exportPair(base) {
+  const dbFile = base + '.sqlite', dbBytes = await db.exportDb(state.dbName);
+  const text = new TextEncoder().encode(await projectFileText({ path: dbFile }));
+  await exportFile(dbBytes, dbFile, 'application/x-sqlite3');
+  await exportFile(text, base + project.EXT, 'application/json');
+  return [text, dbBytes];
+}
+
+/** 新しいファイルに保存し、以後の保存先にする（上書きできないブラウザでは書き出すだけ）。kind は 'sqlite'・'project'（単体）・'pair'（組） */
 async function saveToNewFile(kind) {
   const m = state.manual;
-  const base = (m.wanted || m.name).replace(/\.(sqlite3?|db|sqlitesheet)$/i, '');
-  const ext = kind === 'sqlite' ? '.sqlite' : project.EXT;
-  // プロジェクトの DB：URL から開いて変更が無ければその URL を指し、それ以外は埋め込む
-  const dbMode = kind === 'project' && m.url && !state.dataDirty ? { path: new URL(m.url, location.href).href } : { embed: true };
+  const base = saveBase();
   if (typeof window.showSaveFilePicker !== 'function') {
     try {
-      const bytes = kind === 'sqlite' ? await db.exportDb(state.dbName) : new TextEncoder().encode(await projectFileText(dbMode));
-      await exportFile(bytes, base + ext, kind === 'sqlite' ? 'application/x-sqlite3' : 'application/json');
-      await (kind === 'sqlite' ? trustSaved(bytes) : trustSaved(bytes, await db.exportDb(state.dbName)));
+      if (kind === 'pair') {
+        await trustSaved(...await exportPair(base));
+      } else if (kind === 'sqlite') {
+        const bytes = await db.exportDb(state.dbName);
+        await exportFile(bytes, base + '.sqlite', 'application/x-sqlite3');
+        await trustSaved(bytes);
+      } else {
+        const bytes = new TextEncoder().encode(await projectFileText(singleDbMode()));
+        await exportFile(bytes, base + project.EXT, 'application/json');
+        await trustSaved(bytes, await db.exportDb(state.dbName));
+      }
       return true;
     } catch (e) { toast(friendlyError(e.message), 'error'); return false; }
   }
-  let handle;
-  try {
-    handle = await window.showSaveFilePicker({
-      suggestedName: base + ext, types: kind === 'sqlite' ? files.PICKER_TYPES : project.PICKER_TYPES,
+  let target;
+  if (kind === 'pair') {
+    const p = await pickPair(base);
+    if (!p) return false;
+    target = { kind: 'project', handle: p.handle, stamp: null, db: { path: p.dbHandle.name }, dbHandle: p.dbHandle, dbStamp: null };
+  } else {
+    const handle = await savePicker({
+      suggestedName: base + (kind === 'sqlite' ? '.sqlite' : project.EXT), types: kind === 'sqlite' ? files.PICKER_TYPES : project.PICKER_TYPES,
       id: kind === 'sqlite' ? 'sqlite-sheet' : 'sqlite-sheet-project',
     });
-  } catch (e) {
-    if (e.name !== 'AbortError') toast(friendlyError(e.message), 'error');
-    return false;
+    if (!handle) return false;
+    target = kind === 'sqlite' ? { kind, handle, stamp: null } : { kind, handle, stamp: null, db: singleDbMode(), dbHandle: null, dbStamp: null };
   }
-  const target = kind === 'sqlite' ? { kind, handle, stamp: null } : { kind, handle, stamp: null, db: dbMode, dbHandle: null, dbStamp: null };
-  if (!(await writeTarget(target, true))) return false;
+  if (!(await writeTarget(target, true, { writeDb: kind === 'pair' }))) return false;
   m.target = target;
-  m.name = kind === 'sqlite' ? handle.name : handle.name.replace(/\.sqlitesheet$/i, '');
-  files.add(handle).catch(() => {});
+  m.name = target.kind === 'sqlite' ? target.handle.name : target.handle.name.replace(/\.sqlitesheet$/i, '');
+  files.add(target.handle).catch(() => {});
   Object.assign($('db-name'), { value: dbLabel(), title: dbNameTitle() });
   setDirty(false);
   return true;
@@ -1295,9 +1368,9 @@ async function changedOutside(handle, stamp) {
 
 /**
  * 保存先に上書きする。force でなければ、ほかのアプリでの変更を確かめる。
- * プロジェクトの DB がパスなら、データが変わったときだけ DB ファイルにも書く（書き込み先は初回に選んでもらう）
+ * プロジェクトの DB がパスなら、データが変わったとき（writeDb なら必ず）DB ファイルにも書く（書き込み先は初回に選んでもらう）
  */
-async function writeTarget(t, force = false) {
+async function writeTarget(t, force = false, { writeDb = false } = {}) {
   try {
     if (!force && await changedOutside(t.handle, t.stamp)) return resolveConflict({ saving: true });
     if (t.kind === 'sqlite') {
@@ -1305,7 +1378,7 @@ async function writeTarget(t, force = false) {
       t.stamp = await writeHandle(t.handle, bytes);
       await trustSaved(bytes);
     } else {
-      if (t.db.path && state.dataDirty && !(await writeProjectDb(t))) return false;
+      if (t.db.path && (writeDb || state.dataDirty) && !(await writeProjectDb(t))) return false;
       const text = new TextEncoder().encode(await projectFileText(t.db));
       t.stamp = await writeHandle(t.handle, text);
       await trustSaved(text, await db.exportDb(state.dbName));
@@ -1623,26 +1696,32 @@ async function openLoaded(bytes, { url = null, embed = null, key, name, link = n
   m.settings = store.settingsOf(key); // 閉じると消える変更があるかを、開いたときと比べる
 }
 
-/** プロジェクトとして書き出す（.sqlitesheet）。?db= で開いて変更が無ければ db にその URL を、それ以外は DB を埋め込む */
+/** プロジェクトとして書き出す（.sqlitesheet）。単体（DB を埋め込む）か、.sqlite との組かを選んでもらう。書き出した先は保存先にしない */
 async function exportProject() {
   if (!state.dbName) return;
   if (state.grid && !(await state.grid.flushDraft())) return;
-  const m = state.manual;
-  const filename = `${(m ? (m.wanted || m.name) : state.dbName).replace(/\.(sqlite3?|db)$/i, '')}${project.EXT}`;
+  const kind = await choiceDialog({ title: tr('書き出し方を選んでください'), choices: [{ label: tr('キャンセル'), value: null }, ...projectChoices()] });
+  if (!kind) return;
+  const base = saveBase();
   try {
-    const dbUrl = m?.kind === 'url' && m.url && !state.dirty ? new URL(m.url, location.href).href : null;
-    const embed = dbUrl ? null : toBase64Url(await deflate(await db.exportDb(state.dbName)));
-    const text = project.projectText({ db: dbUrl, embed, sheets: project.collectSheets(state.dbName, allKeys(), state.queries) });
-    const bytes = new TextEncoder().encode(text);
-    if (typeof window.showSaveFilePicker !== 'function') { await exportFile(bytes, filename, 'application/json'); return; }
-    let handle;
-    try { handle = await window.showSaveFilePicker({ suggestedName: filename, types: project.PICKER_TYPES, id: 'sqlite-sheet-project' }); } catch (e) {
-      if (e.name === 'AbortError') return;
-      throw e;
+    if (typeof window.showSaveFilePicker !== 'function') {
+      if (kind === 'pair') await exportPair(base);
+      else await exportFile(new TextEncoder().encode(await projectFileText(singleDbMode())), base + project.EXT, 'application/json');
+      return;
     }
-    const w = await handle.createWritable();
-    await w.write(bytes); await w.close();
-    toast(dbUrl ? tr('「{0}」に書き出しました（DB は元のファイルの URL を指します）', [handle.name]) : tr('「{0}」に書き出しました（DB を埋め込みました）', [handle.name]), 'success');
+    if (kind === 'pair') {
+      const p = await pickPair(base);
+      if (!p) return;
+      await writeHandle(p.dbHandle, await db.exportDb(state.dbName));
+      await writeHandle(p.handle, new TextEncoder().encode(await projectFileText({ path: p.dbHandle.name })));
+      toast(tr('「{0}」と「{1}」に書き出しました', [p.handle.name, p.dbHandle.name]), 'success');
+      return;
+    }
+    const handle = await savePicker({ suggestedName: base + project.EXT, types: project.PICKER_TYPES, id: 'sqlite-sheet-project' });
+    if (!handle) return;
+    const dbMode = singleDbMode();
+    await writeHandle(handle, new TextEncoder().encode(await projectFileText(dbMode)));
+    toast(dbMode.path ? tr('「{0}」に書き出しました（DB は元のファイルの URL を指します）', [handle.name]) : tr('「{0}」に書き出しました（DB を埋め込みました）', [handle.name]), 'success');
   } catch (e) { toast(friendlyError(e.message), 'error'); }
 }
 

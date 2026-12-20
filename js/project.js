@@ -615,7 +615,7 @@ export async function applySheets(dbKey, sheets, pkOf) {
   }
 }
 
-/** 書き出すプロジェクトの JSON（文字列）。db は絶対 URL か null、embed は db_embed の文字列か null */
+/** 書き出すプロジェクトの JSON（文字列）。db は URL・相対パスか null、embed は db_embed の文字列か null */
 export function projectText({ db, embed, sheets }) {
   const o = { format: FORMAT, version: VERSION };
   if (db) o.db = db; else o.db_embed = embed;
