@@ -167,8 +167,8 @@
       },
       "Filter": {
         "type": "array",
-        "description": "絞り込みの条件1つ。`[列名, 演算子, 値]`。演算子が `null`・`notnull`・`empty` なら値は使わない（省ける）",
-        "prefixItems": [ { "type": "string" }, { "type": "string", "enum": ["eq", "ne", "contains", "starts", "gt", "ge", "lt", "le", "null", "notnull", "empty"] }, { "type": "string" } ],
+        "description": "絞り込みの条件1つ。`[列名, 演算子, 値]`。演算子が `null`・`notnull`・`empty` なら値は使わない（省ける）。`in`（いずれかに等しい）なら値は配列で、どれかに等しい行に絞る（`null` は NULL の行）",
+        "prefixItems": [ { "type": "string" }, { "type": "string", "enum": ["eq", "in", "ne", "contains", "starts", "gt", "ge", "lt", "le", "null", "notnull", "empty"] }, { "oneOf": [ { "type": "string" }, { "type": "array", "items": { "type": ["string", "null"] } } ] } ],
         "minItems": 2, "maxItems": 3,
         "example": ["分類", "eq", "食費"]
       },

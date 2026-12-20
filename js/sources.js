@@ -8,6 +8,8 @@ import { txMarks } from './txmarks.js';
 
 export const FILTER_OPS = [
   { id: 'eq', label: tr('＝ 等しい'), sql: (c) => `${c} = ?` },
+  // 値は配列（null は NULL の行）。候補から選ぶ
+  { id: 'in', label: tr('∈ いずれかに等しい'), multi: true },
   { id: 'ne', label: tr('≠ 等しくない'), sql: (c) => `${c} IS NOT ?` },
   { id: 'contains', label: tr('含む'), sql: (c) => `instr(${c}, ?) > 0` },
   { id: 'starts', label: tr('で始まる'), sql: (c) => `substr(${c}, 1, length(?1)) = ?1`, named: true },
@@ -150,11 +152,29 @@ function exprError(msg, newRow) {
   return friendlyError(m);
 }
 
+/** 絞り込みの候補の数の上限 */
+const CANDIDATE_MAX = 500;
+
+/** 絞り込みの候補：from（絞り込みを当てない FROM）の列 col の値ごとの {value, label, count}。値の順 */
+async function candidates(query, from, col, label) {
+  const r = await query(`SELECT ${col}, ${label ?? 'NULL'}, count(*)${from} GROUP BY 1 ORDER BY 1 LIMIT ${CANDIDATE_MAX}`, []);
+  return r.rows.map(([v, l, n]) => ({ value: v, label: l, count: Number(n) }));
+}
+
 function whereClause(filters, colExpr) {
   const parts = [], bind = [];
   for (const f of filters) {
     const op = FILTER_OPS.find((o) => o.id === f.op);
     if (!op) continue;
+    if (op.multi) {
+      // 選んだ値のどれか。NULL は IN では比べられないので IS NULL で足す。何も選んでいなければ条件にしない
+      const vals = Array.isArray(f.value) ? f.value : [];
+      const some = vals.filter((v) => v != null), c = colExpr(f.col), or = [];
+      if (some.length) { or.push(`${c} IN (${some.map(() => '?').join(', ')})`); bind.push(...some); }
+      if (some.length < vals.length) or.push(`${c} IS NULL`);
+      if (or.length) parts.push(`(${or.join(' OR ')})`);
+      continue;
+    }
     let sql = op.sql(colExpr(f.col));
     if (op.named) {
       // ?1 を使うものは位置引数に展開
@@ -274,6 +294,7 @@ function sortInfo(sorts, name) {
 function filterValue(f, type) {
   const op = FILTER_OPS.find((o) => o.id === f.op);
   if (['contains', 'starts'].includes(f.op)) return { ...f };
+  if (op?.multi) return { ...f, value: (Array.isArray(f.value) ? f.value : []).map((v) => (v == null ? null : convertInput(v, type))) };
   return op?.noValue ? f : { ...f, value: convertInput(f.value, type) };
 }
 
@@ -348,6 +369,12 @@ export class TableSource {
   }
 
   keyCols() { return this.hasRowid ? ['_rowid_'] : this.model.pk; }
+
+  /** 絞り込みの候補（candidates）。ほかの絞り込みは当てない */
+  filterCandidates(name) {
+    const c = this.columns.find((x) => x.name === name);
+    return candidates((sql, bind) => db.query(sql, bind), ` FROM ${this.t}`, `${this.t}.${q(name)}`, this.labelSql(c));
+  }
 
   /** 外部キーの列の、参照先の行のラベルを引く SQL 式（ラベルが無ければ null） */
   labelSql(c) {
@@ -739,6 +766,13 @@ export class QuerySource {
   }
 
   where() { return whereClause(this.view.filters.map((f) => filterValue(f, 'ANY')), (c) => q(c)); }
+
+  /** 絞り込みの候補（candidates）。ほかの絞り込みは当てない。ビューの外部キーから来た列は参照先のラベルも */
+  filterCandidates(name) {
+    const c = this.columns.find((x) => x.name === name), lx = c?.fk && this.labelCols?.get(name);
+    const label = lx && `(SELECT ${lx} FROM ${q(c.fk.table)} AS __l0 WHERE __l0.${q(c.fk.refCol)} = __c.${q(name)} LIMIT 1)`;
+    return candidates((sql, bind) => db.readQuery(sql, bind), ` FROM (${this.sql}\n) AS __c`, `__c.${q(name)}`, label);
+  }
   orderBy() { const t = sortTerms(fullSorts(this.view), q); return t.length ? ' ORDER BY ' + t.join(', ') : ''; }
 
   /** 行を取り出す FROM（と WHERE）。グループにしていれば集計の列を最後に足し、集計での絞り込みはその外で効かせる */

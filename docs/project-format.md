@@ -263,9 +263,9 @@ DB の指し方は、`db`・`db_embed`・`project` のどれか1つか、どれ�
 
 ### Filter
 
-絞り込みの条件1つ。`[列名, 演算子, 値]`。演算子が `null`・`notnull`・`empty` なら値は使わない（省ける）
+絞り込みの条件1つ。`[列名, 演算子, 値]`。演算子が `null`・`notnull`・`empty` なら値は使わない（省ける）。`in`（いずれかに等しい）なら値は配列で、どれかに等しい行に絞る（`null` は NULL の行）
 
-型：[文字列, `"eq"` / `"ne"` / `"contains"` / `"starts"` / `"gt"` / `"ge"` / `"lt"` / `"le"` / `"null"` / `"notnull"` / `"empty"`, 文字列]
+型：[文字列, `"eq"` / `"in"` / `"ne"` / `"contains"` / `"starts"` / `"gt"` / `"ge"` / `"lt"` / `"le"` / `"null"` / `"notnull"` / `"empty"`, 文字列 か （文字列 / null）の配列]
 
 例：
 

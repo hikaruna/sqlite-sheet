@@ -16,7 +16,7 @@ const TYPE_OF = { t: 'table', v: 'view', q: 'query' };
 /** URL だけのキー（ファイルに書いてあれば無視して知らせる） */
 const URL_ONLY = ['db_name', 'project', 'sheet', 'range'];
 /** 絞り込みの演算子（sources.js の FILTER_OPS と同じ。sources.js は DB を読み込むので、ここでは名前だけ持つ） */
-const FILTER_OP_IDS = ['eq', 'ne', 'contains', 'starts', 'gt', 'ge', 'lt', 'le', 'null', 'notnull', 'empty'];
+const FILTER_OP_IDS = ['eq', 'in', 'ne', 'contains', 'starts', 'gt', 'ge', 'lt', 'le', 'null', 'notnull', 'empty'];
 /** 集計行の集計の種類の id */
 const SUMMARY_IDS = SUMMARY_KINDS.map((k) => k.id);
 
@@ -291,7 +291,9 @@ export function cleanSheetView(s) {
   }
   if (Array.isArray(s.filter)) {
     const filter = s.filter.filter((f) => Array.isArray(f) && typeof f[0] === 'string' && f[0] && FILTER_OP_IDS.includes(f[1]))
-      .map(([col, op, value]) => [col, op, value == null ? '' : String(value)]);
+      .map(([col, op, value]) => [col, op, op === 'in'
+        ? (Array.isArray(value) ? value : []).map((v) => (v == null ? null : String(v)))
+        : value == null ? '' : String(value)]);
     if (filter.length) out.filter = filter;
   }
   if (s.mode === 'gallery') out.mode = 'gallery';
