@@ -2534,6 +2534,7 @@ async function refreshObjects() {
   state.queries = store.getQueries(state.dbName);
   // アプリの中で DB の形が変わったら（コンソールの DROP・ALTER も）、無い表・列を指すシートの設定を黙って外す
   const ver = (await db.query('PRAGMA schema_version')).rows[0]?.[0];
+  if (ver !== state.schemaVer) state.relCache = null; // 関連（外部キーでこの表を指す表）も調べ直す
   if (state.schemaVer != null && ver !== state.schemaVer) await fitSettingsToDb();
   state.schemaVer = ver;
   // もう無い表・シートの列幅を掃除（表は名前、ビュー・クエリは内部キーで保存している）
