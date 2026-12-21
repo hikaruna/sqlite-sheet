@@ -3,7 +3,7 @@ import { t as tr, lang, LANGS, setLang, locale } from './i18n.js';
 import { db, q } from './db-client.js';
 import { el, toast, menu, popover, closePopover, ask, confirmDialog, choiceDialog, modal, pickFile, download, exportFile, fmtBytes, isTouch, narrow, modKey, isMac, icon, appIcon, phone } from './ui.js';
 import { listObjects, readTable, createTableSql, migrationSql, constantDefault, TYPES, affinity } from './schema.js';
-import { Grid, BANDS, CELL_FORMATS, NULL_LABEL, summaryKinds, defaultSummaryKind, titleText, rowTitle } from './grid.js';
+import { Grid, BANDS, CELL_FORMATS, moveRowKeys, NULL_LABEL, summaryKinds, defaultSummaryKind, titleText, rowTitle } from './grid.js';
 import { FormView, fillTitle } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
@@ -2111,6 +2111,17 @@ function editItems() {
     { label: undo.canUndo() ? tr('元に戻す：{0}', [undo.peekUndo()]) : tr('元に戻す'), icon: '↶', kbd: `${MOD}Z`, disabled: !undo.canUndo(), action: doUndo },
     { label: undo.canRedo() ? tr('やり直す：{0}', [undo.peekRedo()]) : tr('やり直す'), icon: '↷', kbd: `${MOD}Y`, disabled: !undo.canRedo(), action: doRedo },
   ];
+}
+
+/** 開いていないシートの、端末に保存した行の高さ・セルの書式で、行の見分け方を付け替える（元に戻す・やり直すから） */
+function moveStoredRowSettings(key, moves) {
+  try {
+    const heights = JSON.parse(localStorage.getItem('h:' + key) || '{}');
+    const fs = Object.values(CELL_FORMATS).map((f) => [f.store, new Set(JSON.parse(localStorage.getItem(f.store + key) || '[]'))]);
+    if (!moveRowKeys(heights, fs.map(([, set]) => set), moves).length) return;
+    if (Object.keys(heights).length) localStorage.setItem('h:' + key, JSON.stringify(heights)); else localStorage.removeItem('h:' + key);
+    for (const [store, set] of fs) { if (set.size) localStorage.setItem(store + key, JSON.stringify([...set])); else localStorage.removeItem(store + key); }
+  } catch { /* 無視 */ }
 }
 
 // ---------- セルごとの書式の UI（定義は grid.js の CELL_FORMATS） ----------
@@ -4902,6 +4913,19 @@ function gridHooks(kind) {
       };
       const sheet = state.key;
       undo.push({ label: tr('「{0}」の行の高さの変更', [sheet.slice(2)]), sheet, undoFn: () => apply((x) => x.before), redoFn: () => apply((x) => x.after) });
+    },
+    // 主キーを書き換えて行の高さ・書式を移したら、そのデータの変更の記録に付け足し、一緒に戻す・やり直す
+    onRowKeysMoved: (key, moves) => {
+      const e = undo.last();
+      if (!e) return;
+      const move = async (pairs) => {
+        const g = state.grid?.source.widthKey === key ? state.grid : null;
+        if (g) { g.moveRowSettings(pairs); await g.refreshRowSettings(); return; }
+        moveStoredRowSettings(key, pairs);
+      };
+      const { undoFn, redoFn } = e;
+      e.undoFn = async () => { await undoFn(); await move(moves.map(([a, b]) => [b, a])); };
+      e.redoFn = async () => { await redoFn(); await move(moves); };
     },
     onAddColumn: isTable ? (anchor) => quickAddColumn(anchor) : null,
     onContextMenu: (pos, range) => cellMenu(pos, range),

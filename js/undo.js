@@ -24,6 +24,8 @@ export const undo = {
   resetTx() { for (const e of [...past, ...future]) delete e.tx; },
   canUndo: () => past.length > 0,
   canRedo: () => future.length > 0,
+  /** 最後に積んだ記録（データの変更に、それに伴う設定の変更を付け足すため） */
+  last: () => past.at(-1),
   peekUndo: () => past.at(-1)?.label,
   peekRedo: () => future.at(-1)?.label,
   /** 戻した記録を返す（どのシートのどこを戻したかを見せるため。entry.sheet / entry.cells / entry.col） */

@@ -951,6 +951,32 @@ export class Grid {
     this.renderHeader(); this.render(); this.placeSink();
   }
 
+  /**
+   * 主キーを書き換えた行の、高さとセルの書式を新しい見分け方へ移す。moves: [[前の見分け方, 新しい見分け方]]（rowId の形）。
+   * 移した組を返す（何も無ければ空）。元に戻すときは前後を入れ替えて呼ぶ
+   */
+  moveRowSettings(moves) {
+    const done = moveRowKeys(this.heights, Object.values(this.formats), moves);
+    if (!done.length) return done;
+    this.saveHeights();
+    for (const [name, f] of Object.entries(CELL_FORMATS)) this.saveCellSet(f.store, this.formats[name]);
+    return done;
+  }
+  /** 書く前の行と書いた後の行を比べ、見分け方（主キー）が変わった行の設定を移して、元に戻すに付ける */
+  followKeys(pairs) {
+    const moves = pairs.map(([a, b]) => [this.rowId(0, a), this.rowId(0, b)]).filter(([a, b]) => !a.startsWith('#') && a !== b);
+    const done = moves.length ? this.moveRowSettings(moves) : [];
+    if (!done.length) return;
+    // 書いた直後は画面の並びを変えないので、何行目ごとの高さはそのまま。書式が付いたセルだけ測り直す
+    this.remeasure();
+    this.hooks.onRowKeysMoved?.(this.source.widthKey, done);
+  }
+  /** 保存してある高さ・書式を今の並びに当て直して描き直す（元に戻す・やり直すで移したあと） */
+  async refreshRowSettings() {
+    this.setHeightMap(await this.heightMap());
+    this.remeasure();
+  }
+
   /** 元に戻す・やり直すから：{行の見分け方: 高さ（undefined なら標準）} */
   async setRowHeights(map) {
     for (const [id, h] of Object.entries(map)) { if (h == null) delete this.heights[id]; else this.heights[id] = h; }
@@ -2027,6 +2053,7 @@ export class Grid {
     const updates = changes.filter((ch) => !this.cols[ch.c]?.readonly).map((ch) => ({ row: 0, col: ch.c, value: ch.value, rowObj: row }));
     try {
       const res = await this.source.write(updates, []);
+      if (res?.[0]) this.followKeys([[row, res[0].rowObj]]);
       return { ok: true, row: res?.[0]?.rowObj ?? null };
     } catch (err) {
       this.hooks.onError?.(err);
@@ -2248,6 +2275,8 @@ export class Grid {
           const page = this.pages.get(p);
           if (page) { page[row - p * PAGE] = rowObj; touched.add(p); }
         }
+        // 主キーを書き換えた行は、高さとセルの書式を新しいキーへ移す
+        if (res) this.followKeys(res.map(({ row, rowObj }) => [updates.find((u) => u.row === row).rowObj, rowObj]));
         // 書き換えた値に合わせて、折り返した列の行の高さを測り直す
         let grew = false;
         for (const p of touched) if (this.measurePage(p, this.pages.get(p))) grew = true;
@@ -2610,6 +2639,27 @@ function aggText(v) {
 }
 
 function isMacCtrl() { return /Mac/.test(navigator.platform); }
+
+/**
+ * 行の高さ {見分け方: 高さ} とセルの書式の集まり（[見分け方, 列名] の JSON）で、見分け方 from を to に付け替える（その場で書き換える）。
+ * moves: [[from, to]]。実際に何かを移した組を返す
+ */
+export function moveRowKeys(heights, sets, moves) {
+  const done = [];
+  for (const [from, to] of moves) {
+    let moved = false;
+    if (from in heights) { heights[to] = heights[from]; delete heights[from]; moved = true; }
+    for (const set of sets) {
+      for (const k of [...set]) {
+        const [id, col] = JSON.parse(k);
+        if (id !== from) continue;
+        set.delete(k); set.add(JSON.stringify([to, col])); moved = true;
+      }
+    }
+    if (moved) done.push([from, to]);
+  }
+  return done;
+}
 
 /**
  * セルごとの書式の定義。書式を足すときはここ（と main.js の FORMAT_UI）に1つ足す。
