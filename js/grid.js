@@ -624,8 +624,12 @@ export class Grid {
     if (changes.length) this.hooks.onColumnWidth?.(this.source.widthKey, changes);
   }
 
-  /** 境目を操作した列 c と一緒に変える列。列ごと選んでいて c がその中にあれば選んだ列すべて（スプレッドシートと同じ） */
+  /**
+   * 境目を操作した列 c と一緒に変える列。列ごと選んでいて c がその中にあれば選んだ列すべて（スプレッドシートと同じ）。
+   * 見出しのセルを選んでいるときも同じ
+   */
   resizeCols(c) {
+    if (this.headSel) return this.headStage(c) ? this.headCols() : [c];
     const { c0, c1 } = this.range();
     if (!this.colSelect || c < c0 || c > c1) return [c];
     return this.colsIn(c0, c1); // 隠した列は、幅・保護・削除などの対象にしない
@@ -1235,7 +1239,7 @@ export class Grid {
   startResize(e, c, kind) {
     if (e.button !== 0) return;
     e.preventDefault(); e.stopPropagation();
-    // 列ごと複数選んでいれば、選んだ列すべてを同じ幅にする
+    // 列ごと（または見出しのセルを）複数選んでいれば、選んだ列すべてを同じ幅にする
     const targets = this.resizeCols(c).map((i) => this.cols[i].name);
     const startX = e.clientX, startW = this.colW(c);
     const befores = Object.fromEntries(targets.map((name) => [name, this.widths[name]]));
