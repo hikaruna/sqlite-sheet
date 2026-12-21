@@ -617,6 +617,73 @@ export async function applySheets(dbKey, sheets, pkOf) {
   }
 }
 
+// ======================================================================
+// DB とのずれ：プロジェクトのシートの設定が指す表・ビュー・列が、DB に無いもの
+// ======================================================================
+const colOf = (v) => parseGroupKey(v)?.col;
+/** 列を指す設定ごとの、[指す列名の一覧, 無い列を除いた値（空なら undefined）] */
+const COLUMN_REFS = {
+  widths: (v, ok) => { const x = Object.fromEntries(Object.entries(v).filter(([c]) => ok(c))); return [Object.keys(v), Object.keys(x).length ? x : undefined]; },
+  headWrap: (v, ok) => { const x = v.filter(ok); return [v, x.length ? x : undefined]; },
+  inputs: (v, ok) => COLUMN_REFS.widths(v, ok),
+  hidden: (v, ok) => COLUMN_REFS.headWrap(v, ok),
+  summary: (v, ok) => COLUMN_REFS.widths(v, ok),
+  sort: (v, ok) => { const x = v.filter((k) => ok(colOf(k))); return [v.map(colOf), x.length ? x : undefined]; },
+  filter: (v, ok) => { const x = v.filter((f) => ok(f[0])); return [v.map((f) => f[0]), x.length ? x : undefined]; },
+  label: (v, ok) => {
+    if (v.column) return [[v.column], ok(v.column) ? v : undefined];
+    if (v.columns) { const x = v.columns.filter(ok); return [v.columns, x.length > 1 ? { columns: x } : x.length ? { column: x[0] } : undefined]; }
+    return [[], v]; // 式は列名を読み取れないので、そのまま（エラーになれば使うときに自動に戻る）
+  },
+  group: (v, ok) => {
+    const agg = v.agg && v.agg.slice(v.agg.indexOf(':') + 1);
+    const by = v.by.filter((k) => ok(colOf(k)));
+    if (!by.length) return [[...v.by.map(colOf), ...(agg ? [agg] : [])], undefined];
+    const x = { ...v, by };
+    if (agg && !ok(agg)) delete x.agg;
+    if (x.order) { const names = new Set(by.map(colOf)); x.order = x.order.filter((n) => n === 'Σ' || names.has(n)); if (!x.order.length) delete x.order; }
+    return [[...v.by.map(colOf), ...(agg ? [agg] : [])], x];
+  },
+  viewKey: (v, ok) => { if (v.mode !== 'set') return [[], v]; const cols = v.cols.filter(ok); return [v.cols, cols.length ? { mode: 'set', cols } : undefined]; },
+  viewColumns: (v, ok) => { const x = v.byTrigger.filter(ok); return [v.byTrigger, x.length ? { byTrigger: x } : undefined]; },
+  format: (v, ok) => {
+    const x = Object.fromEntries(Object.entries(v).map(([n, cells]) => [n, cells.filter(([, c]) => ok(c))]).filter(([, cells]) => cells.length));
+    return [Object.values(v).flatMap((cells) => cells.map(([, c]) => c)), Object.keys(x).length ? x : undefined];
+  },
+};
+
+/**
+ * プロジェクトのシートの設定と DB（schema は [{ type, name, columns }]）のずれ。
+ * 返り値 { sheets: 無い表・ビューのシート [{ type, name }], columns: [{ type, name, columns: [無い列名…] }], total: 表・ビューのシートの数 }
+ */
+export function findMismatch(sheets, schema) {
+  const objs = new Map(schema.map((o) => [o.type + ':' + o.name, new Set(o.columns)]));
+  const out = { sheets: [], columns: [], total: 0 };
+  for (const s of sheets) {
+    if (s.type === 'query') continue;
+    out.total++;
+    const cols = objs.get(s.type + ':' + s.name);
+    if (!cols) { out.sheets.push({ type: s.type, name: s.name }); continue; }
+    const missing = new Set();
+    for (const [k, ref] of Object.entries(COLUMN_REFS)) if (s[k]) for (const c of ref(s[k], () => true)[0]) if (c && !cols.has(c)) missing.add(c);
+    if (missing.size) out.columns.push({ type: s.type, name: s.name, columns: [...missing] });
+  }
+  return out;
+}
+
+/** ずれた設定を消したシートの設定（無い表・ビューのシートは除き、無い列を指す設定は外す） */
+export function fitSheets(sheets, schema) {
+  const objs = new Map(schema.map((o) => [o.type + ':' + o.name, new Set(o.columns)]));
+  return sheets.flatMap((s) => {
+    if (s.type === 'query') return [s];
+    const cols = objs.get(s.type + ':' + s.name);
+    if (!cols) return [];
+    const x = { ...s }, ok = (c) => cols.has(c);
+    for (const [k, ref] of Object.entries(COLUMN_REFS)) if (x[k]) { const v = ref(x[k], ok)[1]; if (v === undefined) delete x[k]; else x[k] = v; }
+    return [x];
+  });
+}
+
 /** 書き出すプロジェクトの JSON（文字列）。db は URL・相対パスか null、embed は db_embed の文字列か null */
 export function projectText({ db, embed, sheets }) {
   const o = { format: FORMAT, version: VERSION };

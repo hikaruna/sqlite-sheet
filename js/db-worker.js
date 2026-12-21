@@ -161,6 +161,28 @@ async function openBytes(name, bytes) {
   return true;
 }
 
+/**
+ * SQLite ファイルの中身の表・ビューと列の名前を、開いている DB に触らずに読む（開く前にプロジェクトとのずれを調べる）。
+ * 返り値 [{ type: 'table'|'view', name, columns: [列名…] }]
+ */
+function schemaOfBytes(bytes) {
+  const d = new sqlite3.oo1.DB(':memory:');
+  try {
+    if (bytes.length) {
+      const p = sqlite3.wasm.allocFromTypedArray(bytes);
+      const { capi } = sqlite3;
+      d.checkRc(capi.sqlite3_deserialize(d.pointer, 'main', p, bytes.length, bytes.length,
+        capi.SQLITE_DESERIALIZE_FREEONCLOSE | capi.SQLITE_DESERIALIZE_READONLY));
+    }
+    const objs = d.selectObjects("SELECT type, name FROM sqlite_schema WHERE type IN ('table','view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'");
+    return objs.map(({ type, name }) => {
+      let columns = [];
+      try { columns = d.selectValues('SELECT name FROM pragma_table_xinfo(?) WHERE hidden IN (0, 2, 3)', [name]); } catch { /* 読めないビュー */ }
+      return { type, name, columns };
+    });
+  } finally { d.close(); }
+}
+
 function need() {
   if (!db) throw new Error('DB が開かれていません');
   return db;
@@ -687,7 +709,7 @@ async function copy(from, to) {
   return true;
 }
 
-const api = { init, acquire, release, list, open, allowAttach, openFile, openBytes, close, save, checkFile, markClean, begin, commit, rollback, run, exec, checkQuery, checkTrigger, readQuery, columnOrigins, batch, batchTracked, applyChangeset, consoleRun, rebuild, create, exportDb, importDb, remove, rename, copy };
+const api = { init, acquire, release, list, open, allowAttach, openFile, openBytes, schemaOfBytes, close, save, checkFile, markClean, begin, commit, rollback, run, exec, checkQuery, checkTrigger, readQuery, columnOrigins, batch, batchTracked, applyChangeset, consoleRun, rebuild, create, exportDb, importDb, remove, rename, copy };
 
 // 呼び出しは1つずつ順に処理する（ファイルの読み書きを待つ間に、次の呼び出しが割り込まないように）
 let queue = Promise.resolve();

@@ -1127,7 +1127,6 @@ async function openBytesFile(bytes, filename, handle, stamp) {
 async function openProjectFile(bytes, filename, handle, stamp) {
   const r = project.parseProjectFile(new TextDecoder().decode(bytes));
   if (r.error) { toast(r.error, 'error', 8000); return; }
-  if (!(await leaveCurrent())) return;
   for (const w of r.warnings) toast(w, 'info', 6000);
   const p = r.project;
   let dbBytes, dbUrl = null, dbHandle = null, dbStamp = null;
@@ -1146,9 +1145,14 @@ async function openProjectFile(bytes, filename, handle, stamp) {
     ({ bytes: dbBytes, handle: dbHandle, stamp: dbStamp } = picked);
   }
   if (!isSqlite(dbBytes)) { toast(tr('SQLite のデータベースファイルではありません'), 'error'); return; }
+  // 埋め込みの DB はプロジェクトと一緒にしか変わらないので、ずれを調べるのは別のファイル・URL の DB だけ
+  const fit = p.db ? await fitProjectToDb(p.sheets, dbBytes) : { sheets: p.sheets, fitted: false };
+  if (!fit) return;
+  // ずれを確かめてから今の DB を離れる（開かないなら、今の画面のまま）
+  if (!(await leaveCurrent())) return;
   const name = filename.replace(/\.sqlitesheet$/i, '') || tr('プロジェクト');
   await openLoaded(dbBytes, {
-    key: FILE + filename, name, file: true, url: dbUrl, sheets: p.sheets, hash: await contentHash(bytes, dbBytes),
+    key: FILE + filename, name, file: true, url: dbUrl, sheets: fit.sheets, fitted: fit.fitted, hash: await contentHash(bytes, dbBytes),
     opened: p.db && !isUrlLike(p.db) ? 'pair' : 'project',
     target: handle ? { kind: 'project', handle, stamp, db: p.db ? { path: p.db } : { embed: true }, dbHandle, dbStamp } : null,
   });
@@ -1597,11 +1601,11 @@ async function makeSample(sample) {
   } catch (e) { toast(friendlyError(e.message), 'error'); }
 }
 
-/** 読み込みに失敗したとき：知らせてホームへ（ほかのものを開いていればそのまま） */
-function loadFail(msg) {
+/** 読み込みに失敗したとき・開くのをやめたとき（kind は知らせの種類）：知らせてホームへ（ほかのものを開いていればそのまま） */
+function loadFail(msg, kind = 'error') {
   if (state.manual?.kind === 'url' || !state.dbName) { history.replaceState(null, '', BASE); showWelcome(); }
   else setUrl();
-  toast(msg, 'error', 8000);
+  toast(msg, kind, 8000);
 }
 
 /** URL のファイルを取得する。失敗したら知らせて null */
@@ -1685,7 +1689,9 @@ async function openProject(p, { base, key, name, link, projectUrl = null }) {
     if (!bytes) return loadFail(tr('プロジェクトに埋め込まれた DB（db_embed）を読めませんでした'));
   }
   if (!isSqlite(bytes)) return loadFail(tr('SQLite のデータベースファイルではありません'));
-  await openLoaded(bytes, { url: dbUrl, key, name, link, sheets: p.sheets, projectUrl });
+  const fit = p.db ? await fitProjectToDb(p.sheets, bytes) : { sheets: p.sheets, fitted: false };
+  if (!fit) return loadFail(tr('プロジェクトを開きませんでした'), 'info');
+  await openLoaded(bytes, { url: dbUrl, key, name, link, sheets: fit.sheets, fitted: fit.fitted, projectUrl });
 }
 
 /**
@@ -1694,7 +1700,7 @@ async function openProject(p, { base, key, name, link, projectUrl = null }) {
  * file：手元のファイルから開いた（URL に載せない）。target：保存先。hash：手元のファイルの中身のハッシュ（contentHash。信用を見分ける）。
  * 端末側の設定は、前に開いたときの残りを使わず、毎回 sheets から入れ直す（閉じたら消す。dropManual()）
  */
-async function openLoaded(bytes, { url = null, embed = null, key, name, link = null, sheets = link?.sheets || [], projectUrl = null, file = false, opened = null, target = null, hash = null }) {
+async function openLoaded(bytes, { url = null, embed = null, key, name, link = null, sheets = link?.sheets || [], projectUrl = null, file = false, opened = null, target = null, hash = null, fitted = false }) {
   try { await db.openBytes(key, bytes); } catch (e) { return loadFail(friendlyError(e.message)); }
   // 端末側データ（列幅など）のキー。名前に「:」を含むので OPFS の DB とは重ならない。
   // シートの設定（クエリシート・並び・列幅など）を入れる（クエリシートは SELECT しか通らないので読み取り専用）。
@@ -1713,6 +1719,33 @@ async function openLoaded(bytes, { url = null, embed = null, key, name, link = n
   setDirty(false);
   await showDb(null, link?.sheet ?? null);
   m.settings = store.settingsOf(key); // 閉じると消える変更があるかを、開いたときと比べる
+  if (fitted) markSettingsDirty(); // DB に合わせて消した設定は、保存するまでファイルに書かない
+}
+
+/**
+ * プロジェクトのシートの設定が、組の DB に無い表・ビュー・列を指していないか調べる（DB だけが外で変わったとき）。
+ * ずれていれば一覧を見せて、DB に合わせて開くか、開かないかを選んでもらう。
+ * 返り値 { sheets: 開くときに使う設定, fitted: ずれた設定を消したか }、開かないなら null
+ */
+async function fitProjectToDb(sheets, dbBytes) {
+  let schema;
+  try { schema = await db.schemaOfBytes(dbBytes); } catch { return { sheets, fitted: false }; } // 読めなければ開くときに知らせる
+  const m = project.findMismatch(sheets, schema);
+  if (!m.sheets.length && !m.columns.length) return { sheets, fitted: false };
+  const kind = (s) => KIND_NAME[s.type === 'view' ? 'v' : 't'];
+  const lines = [
+    ...m.sheets.map((s) => tr('{0}「{1}」が DB にありません', [kind(s), s.name])),
+    ...m.columns.map((s) => tr('{0}「{1}」の列 {2} が DB にありません', [kind(s), s.name, s.columns.map((c) => `「${c}」`).join('・')])),
+  ];
+  const far = m.total > 0 && m.sheets.length * 2 >= m.total;
+  const c = await choiceDialog({
+    title: tr('プロジェクトと DB がずれています'),
+    body: tr('プロジェクトにある次のものが、DB にありません。DB に合わせて開くと、これらの設定を消して開きます（ファイルには保存するまで書きません）。'),
+    code: lines.join('\n'),
+    note: far ? tr('シートの半分以上が DB にありません。別の DB と組になっていませんか。') : null,
+    choices: [{ label: tr('開かない'), value: null }, { label: tr('DB に合わせて開く'), value: 'fit', primary: !far }],
+  });
+  return c === 'fit' ? { sheets: project.fitSheets(sheets, schema), fitted: true } : null;
 }
 
 /** プロジェクトとして書き出す（.sqlitesheet）。単体（DB を埋め込む）か、.sqlite との組かを選んでもらう。書き出した先は保存先にしない */

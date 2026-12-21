@@ -53,6 +53,8 @@ export const db = {
   /** 端末のファイル（FileSystemFileHandle）をメモリに読み込んで開く（読み直しにも使う） */
   openFile: (name, handle) => call('openFile', name, handle),
   openBytes: (name, bytes) => call('openBytes', name, bytes),
+  /** SQLite ファイルの中身の表・ビューと列の名前（開いている DB はそのまま）。[{ type, name, columns }] */
+  schemaOfBytes: (bytes) => call('schemaOfBytes', bytes),
   close: () => call('close'),
   /** 端末のほかの DB を参照してよいか（開くたびに false に戻る） */
   allowAttach: (on) => call('allowAttach', on),
