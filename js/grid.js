@@ -1059,7 +1059,7 @@ export class Grid {
     h.style.height = this.hh + 'px';
     if (this.sumEl) this.sumEl.style.top = this.hh + 'px';
     this.inner.style.width = this.totalW() + 'px';
-    h.append(el('div.gh-corner', { style: { width: RHW + 'px' }, title: tr('すべて選択'), on: { mousedown: (e) => { e.preventDefault(); this.selectAll(); } } },
+    h.append(el('div.gh-corner', { style: { width: RHW + 'px' }, title: tr('全列の見出しを選択（もう一度で全セル）'), on: { mousedown: (e) => { e.preventDefault(); this.cornerClick(); } } },
       // 見出しの下の境目（ドラッグで高さを変える・ダブルクリックで見出しの文字に合わせる）
       el('div.gh-hresize', { title: tr('ドラッグで見出しの高さを変更・ダブルクリックで中身に合わせる'), on: {
         pointerdown: (e) => this.startBandResize(e, 'head'), mousedown: (e) => e.stopPropagation(), dblclick: (e) => { e.preventDefault(); e.stopPropagation(); },
@@ -1186,6 +1186,7 @@ export class Grid {
     const { c0, c1 } = this.headSel ? this.headRange() : this.range();
     return c0 === c && c1 === c;
   }
+  isHeadRange(c0, c1) { const r = this.headRange(); return r.c0 === c0 && r.c1 === c1; }
   headRange() { const { a, b } = this.headSel; return { c0: Math.min(a, b), c1: Math.max(a, b) }; }
   /** 選んだ見出しのセルの列（隠した列は除く） */
   headCols() { if (!this.headSel) return []; const { c0, c1 } = this.headRange(); return this.colsIn(c0, c1); }
@@ -1210,6 +1211,16 @@ export class Grid {
     const stage = this.headStage(c);
     if (stage === 'head' && this.isOneCol(c)) return this.selectCol(c, false);
     this.selectHead(c, false);
+  }
+
+  /**
+   * 左上の角のクリック。見出しと同じく、押すたびに 全列の見出しのセル ⇄ すべてのセル と巡る
+   */
+  cornerClick() {
+    const c0 = this.visibleCol(0), c1 = this.visibleCol(this.cols.length - 1, -1);
+    if (this.headSel && this.isHeadRange(c0, c1)) return this.selectAll();
+    this.selectHead(c1, false);
+    this.selectHead(c0, true); // 始めを右端にして左端まで広げる。カーソル（と表示）は左端の列に来る
   }
 
   /** 見出しのセル（列そのもの）を選ぶ。extend なら始めの列のまま c まで広げる */

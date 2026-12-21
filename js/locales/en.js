@@ -579,6 +579,7 @@ export default {
   "一度に高さを変えられるのは {0} 行までです": "You can change the height of up to {0} rows at a time",
   "ドラッグで高さを変更・ダブルクリックで中身に合わせる": "Drag to change the height, double-click to fit the contents",
   "すべて選択": "Select all",
+  "全列の見出しを選択（もう一度で全セル）": "Select all column headers (click again for all cells)",
   "並べ替えの第{0}基準": "Sort key #{0}",
   "並べ替え中": "Sorted",
   "絞り込み中": "Filtered",
