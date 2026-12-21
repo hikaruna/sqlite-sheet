@@ -568,7 +568,14 @@ function buildChrome() {
   // タブ列の幅が変わったら（窓の大きさ・‹ › の出し入れ）ボタンの状態を合わせ直す
   new ResizeObserver(() => updateTabNav()).observe($('tabs'));
   sqlConsole = new SqlConsole($('console'), {
-    onSchemaMaybeChanged: async () => { undo.clear(); await refreshObjects(); await showSheet(state.key, { keepView: true }); },
+    onSchemaMaybeChanged: async () => {
+      undo.clear();
+      // シートがないときに表・ビューを作ったら、増えたもののうち先頭を開く（開いているシートがあれば切り替えない）
+      const before = state.key ? null : new Set(allKeys(false));
+      await refreshObjects();
+      const key = state.key ?? allKeys(false).find((k) => !before.has(k)) ?? null;
+      await showSheet(key, { keepView: true });
+    },
     onDataChanged: async () => { undo.clear(); await state.grid?.reload(); },
     // データの変更を元に戻せる形で記録した（記録は消さない）
     onDataRecorded: async () => { await state.grid?.reload(); },
