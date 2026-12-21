@@ -586,34 +586,37 @@ export async function applySheets(dbKey, sheets, pkOf) {
   writeJson('order:' + dbKey, sheets.map((s) => TYPES[s.type] + ':' + s.name));
   const hidden = sheets.filter((s) => s.sheetHidden).map((s) => TYPES[s.type] + ':' + s.name);
   if (hidden.length) writeJson('hidden:' + dbKey, hidden);
-  for (const s of sheets) {
-    const key = TYPES[s.type] + ':' + s.name, sk = sheetKey(dbKey, key);
-    // ラベルは列名か式だけ（無い列・エラーになる式なら使うときに自動に戻る）
-    if (s.label) writeLabel(dbKey, key, s.label);
-    // グループも列名だけ（無い列は開くときに外す）
-    if (s.group) writeGroup(dbKey, key, s.group);
-    const sv = cleanSheetView(s);
-    if (sv) writeSheetView(dbKey, key, sv);
-    if (s.viewKey) writeViewKey(dbKey, key, s.viewKey);
-    if (s.viewColumns) writeViewColumns(dbKey, key, s.viewColumns);
-    if (s.inputs) writeInputs(dbKey, key, s.inputs);
-    // 見出しの高さと折り返し（折り返しは列名だけ。無い列は使わないだけ）
-    if (s.headHeight) try { localStorage.setItem('hh:' + sk, String(Math.round(s.headHeight))); } catch { /* 無視 */ }
-    if (s.summaryHeight) try { localStorage.setItem('sh:' + sk, String(Math.round(s.summaryHeight))); } catch { /* 無視 */ }
-    if (s.headWrap) writeJson('hw:' + sk, s.headWrap);
-    if (!s.widths && !s.heights && !s.format) continue;
-    const pk = s.type === 'table' ? await pkOf(s.name) : null;
-    if (s.type === 'table' && !pk) continue; // 無いテーブル
-    if (s.widths) writeJson('w:' + sk, s.widths);
-    if (s.heights) {
-      const h = {};
-      for (const [rk, px] of s.heights) { const id = fromRowKey(rk, pk); if (id !== undefined) h[id] = px; }
-      if (Object.keys(h).length) writeJson('h:' + sk, h);
-    }
-    for (const [name, cells] of Object.entries(s.format || {})) {
-      const list = cells.map(([rk, col]) => { const id = fromRowKey(rk, pk); return id === undefined ? null : JSON.stringify([id, col]); }).filter(Boolean);
-      if (list.length) writeJson(CELL_FORMATS[name].store + sk, list);
-    }
+  for (const s of sheets) await applySheet(dbKey, s, pkOf);
+}
+
+/** 1つのシートの設定を端末側に入れる（前の値は呼ぶ側で消しておく） */
+export async function applySheet(dbKey, s, pkOf) {
+  const key = TYPES[s.type] + ':' + s.name, sk = sheetKey(dbKey, key);
+  // ラベルは列名か式だけ（無い列・エラーになる式なら使うときに自動に戻る）
+  if (s.label) writeLabel(dbKey, key, s.label);
+  // グループも列名だけ（無い列は開くときに外す）
+  if (s.group) writeGroup(dbKey, key, s.group);
+  const sv = cleanSheetView(s);
+  if (sv) writeSheetView(dbKey, key, sv);
+  if (s.viewKey) writeViewKey(dbKey, key, s.viewKey);
+  if (s.viewColumns) writeViewColumns(dbKey, key, s.viewColumns);
+  if (s.inputs) writeInputs(dbKey, key, s.inputs);
+  // 見出しの高さと折り返し（折り返しは列名だけ。無い列は使わないだけ）
+  if (s.headHeight) try { localStorage.setItem('hh:' + sk, String(Math.round(s.headHeight))); } catch { /* 無視 */ }
+  if (s.summaryHeight) try { localStorage.setItem('sh:' + sk, String(Math.round(s.summaryHeight))); } catch { /* 無視 */ }
+  if (s.headWrap) writeJson('hw:' + sk, s.headWrap);
+  if (!s.widths && !s.heights && !s.format) return;
+  const pk = s.type === 'table' ? await pkOf(s.name) : null;
+  if (s.type === 'table' && !pk) return; // 無いテーブル
+  if (s.widths) writeJson('w:' + sk, s.widths);
+  if (s.heights) {
+    const h = {};
+    for (const [rk, px] of s.heights) { const id = fromRowKey(rk, pk); if (id !== undefined) h[id] = px; }
+    if (Object.keys(h).length) writeJson('h:' + sk, h);
+  }
+  for (const [name, cells] of Object.entries(s.format || {})) {
+    const list = cells.map(([rk, col]) => { const id = fromRowKey(rk, pk); return id === undefined ? null : JSON.stringify([id, col]); }).filter(Boolean);
+    if (list.length) writeJson(CELL_FORMATS[name].store + sk, list);
   }
 }
 
@@ -652,13 +655,31 @@ const COLUMN_REFS = {
   },
 };
 
+// 関連の設定：表のシートは [表, 列]、ビューのシートは [ビューの列, 表, 列]（列は組のこともある）。
+// 指す表（relOrigins はビューのことも）と列、ビューのシートなら出発のビューの列が、どれも DB にあれば残す
+const REL_KEYS = ['hiddenRelations', 'shownRelations', 'relOrigins'];
+const namesOf = (c) => (Array.isArray(c) ? c : [c]);
+function relAlive(r, own, objs) {
+  const [vc, rt, c] = r.length === 3 ? r : [null, ...r];
+  if (vc != null && !namesOf(vc).every((x) => own.has(x))) return false;
+  const t = objs.get('table:' + rt) || objs.get('view:' + rt);
+  return !!t && namesOf(c).every((x) => t.has(x));
+}
+/** 一覧に出す関連の書き方（「表.列」。ビューのシートは「ビューの列 → 表.列」） */
+function relText(r) {
+  const [vc, rt, c] = r.length === 3 ? r : [null, ...r];
+  const cols = (x) => (Array.isArray(x) ? `(${x.join(', ')})` : x);
+  return `「${vc != null ? cols(vc) + ' → ' : ''}${rt}.${cols(c)}」`;
+}
+
 /**
  * プロジェクトのシートの設定と DB（schema は [{ type, name, columns }]）のずれ。
- * 返り値 { sheets: 無い表・ビューのシート [{ type, name }], columns: [{ type, name, columns: [無い列名…] }], total: 表・ビューのシートの数 }
+ * 返り値 { sheets: 無い表・ビューのシート [{ type, name }], columns: [{ type, name, columns: [無い列名…] }],
+ *   relations: [{ type, name, relations: [指す先の無い関連の書き方…] }], total: 表・ビューのシートの数 }
  */
 export function findMismatch(sheets, schema) {
   const objs = new Map(schema.map((o) => [o.type + ':' + o.name, new Set(o.columns)]));
-  const out = { sheets: [], columns: [], total: 0 };
+  const out = { sheets: [], columns: [], relations: [], total: 0 };
   for (const s of sheets) {
     if (s.type === 'query') continue;
     out.total++;
@@ -667,11 +688,13 @@ export function findMismatch(sheets, schema) {
     const missing = new Set();
     for (const [k, ref] of Object.entries(COLUMN_REFS)) if (s[k]) for (const c of ref(s[k], () => true)[0]) if (c && !cols.has(c)) missing.add(c);
     if (missing.size) out.columns.push({ type: s.type, name: s.name, columns: [...missing] });
+    const rels = new Set(REL_KEYS.flatMap((k) => (s[k] || []).filter((r) => !relAlive(r, cols, objs)).map(relText)));
+    if (rels.size) out.relations.push({ type: s.type, name: s.name, relations: [...rels] });
   }
   return out;
 }
 
-/** ずれた設定を消したシートの設定（無い表・ビューのシートは除き、無い列を指す設定は外す） */
+/** ずれた設定を消したシートの設定（無い表・ビューのシートは除き、無い列・表を指す設定は外す） */
 export function fitSheets(sheets, schema) {
   const objs = new Map(schema.map((o) => [o.type + ':' + o.name, new Set(o.columns)]));
   return sheets.flatMap((s) => {
@@ -680,6 +703,7 @@ export function fitSheets(sheets, schema) {
     if (!cols) return [];
     const x = { ...s }, ok = (c) => cols.has(c);
     for (const [k, ref] of Object.entries(COLUMN_REFS)) if (x[k]) { const v = ref(x[k], ok)[1]; if (v === undefined) delete x[k]; else x[k] = v; }
+    for (const k of REL_KEYS) if (x[k]) { const v = x[k].filter((r) => relAlive(r, cols, objs)); if (v.length) x[k] = v; else delete x[k]; }
     return [x];
   });
 }

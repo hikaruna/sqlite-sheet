@@ -891,6 +891,7 @@ async function showDb(key, param) {
   state.views = new Map();
   viewSnaps.clear();
   state.key = null;
+  state.schemaVer = null; // 開いたときの形を、最初の refreshObjects() で覚える
   undo.clear();
   Object.assign($('db-name'), {
     value: dbLabel(), hidden: false, readOnly: !!state.manual,
@@ -995,7 +996,10 @@ async function settleTx() {
 
 function setDirty(v) {
   state.dirty = !!v;
-  if (!v) { state.settingsDirty = false; state.dataDirty = false; } // 読み込み・保存・破棄で、シートの設定の変更も済んだことになる
+  if (!v) { // 読み込み・保存・破棄で、シートの設定の変更も済んだことになる。比べる元も今の設定にする
+    state.settingsDirty = false; state.dataDirty = false;
+    if (state.manual?.ready) state.manual.base = projectSnap();
+  }
   const b = $('save-state');
   if (!b) return;
   b.hidden = !state.manual;
@@ -1719,7 +1723,10 @@ async function openLoaded(bytes, { url = null, embed = null, key, name, link = n
   setDirty(false);
   await showDb(null, link?.sheet ?? null);
   m.settings = store.settingsOf(key); // 閉じると消える変更があるかを、開いたときと比べる
-  if (fitted) markSettingsDirty(); // DB に合わせて消した設定は、保存するまでファイルに書かない
+  // 未保存の印も、開いたときの設定と比べる。DB に合わせて消した設定は、保存するまでファイルに書かないので、元に戻しても未保存のまま
+  m.base = fitted ? null : projectSnap();
+  m.ready = true; // ここまでは開いている途中（シートの一覧がまだ前の DB のこともある）なので比べない
+  if (fitted) markSettingsDirty(); else checkSettings();
 }
 
 /**
@@ -1731,11 +1738,12 @@ async function fitProjectToDb(sheets, dbBytes) {
   let schema;
   try { schema = await db.schemaOfBytes(dbBytes); } catch { return { sheets, fitted: false }; } // 読めなければ開くときに知らせる
   const m = project.findMismatch(sheets, schema);
-  if (!m.sheets.length && !m.columns.length) return { sheets, fitted: false };
+  if (!m.sheets.length && !m.columns.length && !m.relations.length) return { sheets, fitted: false };
   const kind = (s) => KIND_NAME[s.type === 'view' ? 'v' : 't'];
   const lines = [
     ...m.sheets.map((s) => tr('{0}「{1}」が DB にありません', [kind(s), s.name])),
     ...m.columns.map((s) => tr('{0}「{1}」の列 {2} が DB にありません', [kind(s), s.name, s.columns.map((c) => `「${c}」`).join('・')])),
+    ...m.relations.map((s) => tr('{0}「{1}」の関連 {2} の指す先が DB にありません', [kind(s), s.name, s.relations.join('・')])),
   ];
   const far = m.total > 0 && m.sheets.length * 2 >= m.total;
   const c = await choiceDialog({
@@ -2524,6 +2532,10 @@ async function deleteDb(name = state.dbName) {
 async function refreshObjects() {
   state.objects = await listObjects();
   state.queries = store.getQueries(state.dbName);
+  // アプリの中で DB の形が変わったら（コンソールの DROP・ALTER も）、無い表・列を指すシートの設定を黙って外す
+  const ver = (await db.query('PRAGMA schema_version')).rows[0]?.[0];
+  if (state.schemaVer != null && ver !== state.schemaVer) await fitSettingsToDb();
+  state.schemaVer = ver;
   // もう無い表・シートの列幅を掃除（表は名前、ビュー・クエリは内部キーで保存している）
   const tables = new Set(state.objects.filter((o) => o.type === 'table').map((o) => o.name));
   const keys = new Set(allKeys());
@@ -2534,6 +2546,27 @@ async function refreshObjects() {
   state.lockedSheets = new Set((await db.query(`SELECT tbl_name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'protect_[0-9]*_ins'`)).rows.map(([n]) => n));
   renderTabs();
   sqlConsole?.refreshSchema(); // SQL コンソールの補完に出す表と列
+}
+
+/** 今の DB の形に合わせて、全シートの設定から無い表・列を指すものを外す（開くときの「DB に合わせて開く」と同じ処理） */
+async function fitSettingsToDb() {
+  const schema = await Promise.all(state.objects.map(async (o) => ({
+    type: o.type === 'table' ? 'table' : 'view', name: o.name,
+    columns: (await db.query('SELECT name FROM pragma_table_xinfo(?) WHERE hidden IN (0, 2, 3)', [o.name]).catch(() => ({ rows: [] }))).rows.map(([c]) => c),
+  })));
+  // 設定の残っている、もう無い表・ビューのシートの分も比べる（DROP したもの）
+  const order = loadOrder(), live = allKeys(), gone = order.filter((k) => k[0] !== 'q' && !live.includes(k)); // allKeys() は並びから無いものを外すので、先に読む
+  const before = project.collectSheets(state.dbName, [...live, ...gone], state.queries);
+  const after = new Map(project.fitSheets(before, schema).map((s) => [s.type + ':' + s.name, s]));
+  for (const s of before) {
+    const x = after.get(s.type + ':' + s.name);
+    if (x && JSON.stringify(x) === JSON.stringify(s)) continue;
+    const key = { table: 't', view: 'v' }[s.type] + ':' + s.name;
+    store.removeSheet(state.dbName, key[0] === 't' ? s.name : key);
+    state.views.delete(key);
+    viewSnaps.delete(key);
+    if (x) await project.applySheet(state.dbName, x, async (t) => { try { return (await readTable(t)).pk; } catch { return null; } });
+  }
 }
 
 // シートの並び順は端末ごとに保存（テーブルを作り直しても順番が変わらないように）
@@ -2598,12 +2631,12 @@ async function hideOtherSheets(key) {
   setHiddenSheets(allKeys().filter((k) => k !== key), tr('{0}「{1}」以外の非表示', [KIND_NAME[key[0]], key.slice(2)]));
 }
 
-function allKeys() {
+function allKeys(save = true) {
   const keys = [...state.objects.map((o) => (o.type === 'table' ? 't:' : 'v:') + o.name), ...state.queries.map((x) => 'q:' + x.name)];
   const order = loadOrder();
   const rank = (k) => { const i = order.indexOf(k); return i < 0 ? order.length + keys.indexOf(k) : i; };
   const sorted = keys.sort((a, b) => rank(a) - rank(b));
-  if (JSON.stringify(sorted) !== JSON.stringify(order)) saveOrder(sorted);
+  if (save && JSON.stringify(sorted) !== JSON.stringify(order)) saveOrder(sorted);
   return sorted;
 }
 
@@ -2785,6 +2818,28 @@ function saveQueries() {
 function markSettingsDirty() {
   if (state.manual && state.manual.target?.kind !== 'sqlite') { state.settingsDirty = true; setDirty(true); }
 }
+
+/**
+ * プロジェクトに入るシートの設定（列の幅・書式・入力の補助・関連・ラベル・クエリ・行の高さなど、端末に保存しているものすべて）が、
+ * 開いたとき・保存したときから変わったかを見て、未保存の印を付ける（元に戻れば、データの変更がない限り外す）
+ */
+function checkSettings() {
+  const m = state.manual;
+  if (!m?.ready || m.target?.kind === 'sqlite') return;
+  const changed = projectSnap() !== m.base;
+  if (changed && !state.settingsDirty) markSettingsDirty();
+  else if (!changed && state.settingsDirty && !state.dataDirty) setDirty(false);
+}
+/** プロジェクトに書き出すシートの設定（空の設定は書かないので、空になった設定と無い設定を同じに見る） */
+function projectSnap() {
+  return JSON.stringify(project.collectSheets(state.dbName, allKeys(false), state.queries)); // 比べるだけなので並び順は書かない（改名の途中などで一覧が古いことがある）
+}
+let settingsCheck = false;
+store.onChange(() => {
+  if (settingsCheck) return;
+  settingsCheck = true;
+  queueMicrotask(() => { settingsCheck = false; checkSettings(); });
+});
 
 async function newTable(anchor) {
   const name = await ask(anchor, {

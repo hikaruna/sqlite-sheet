@@ -141,6 +141,20 @@ export function settingsOf(db) {
   } catch { return ''; }
 }
 
+/** 1つのシートの設定を消す。rest は「<接頭辞><DB>/」より後ろ（表は名前、ビュー・クエリは内部キー） */
+export function removeSheet(db, rest) {
+  try { for (const p of perSheet) localStorage.removeItem(`${p}${db}/${rest}`); } catch { /* 無視 */ }
+}
+
+/** localStorage への書き込み・削除のたびに f() を呼ぶ（シートの設定が変わったかを見るため） */
+export function onChange(f) {
+  const proto = Object.getPrototypeOf(localStorage);
+  for (const m of ['setItem', 'removeItem']) {
+    const orig = proto[m];
+    proto[m] = function (...args) { const r = orig.apply(this, args); if (this === localStorage) f(); return r; };
+  }
+}
+
 export function removeDb(db) {
   try { for (const k of keysOf(db)) localStorage.removeItem(k); } catch { /* 無視 */ }
 }

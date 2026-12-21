@@ -1075,6 +1075,7 @@ export default {
   ".sqlite に保存": "Save as .sqlite",
   "{0}「{1}」が DB にありません": "{0} “{1}” is not in the DB",
   "{0}「{1}」の列 {2} が DB にありません": "Columns of {0} “{1}” not in the DB: {2}",
+  "{0}「{1}」の関連 {2} の指す先が DB にありません": "Relations of {0} “{1}” point to something not in the DB: {2}",
   "プロジェクトと DB がずれています": "The project does not match the DB",
   "プロジェクトにある次のものが、DB にありません。DB に合わせて開くと、これらの設定を消して開きます（ファイルには保存するまで書きません）。": "The following items in the project are not in the DB. Opening to match the DB removes their settings (the file is not changed until you save).",
   "シートの半分以上が DB にありません。別の DB と組になっていませんか。": "More than half of the sheets are not in the DB. Is the project paired with a different DB?",
