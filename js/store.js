@@ -146,6 +146,18 @@ export function removeSheet(db, rest) {
   try { for (const p of perSheet) localStorage.removeItem(`${p}${db}/${rest}`); } catch { /* 無視 */ }
 }
 
+/** 1つのシートの設定を、別の名前（rest）へ移す */
+export function renameSheet(db, from, to) {
+  try {
+    for (const p of perSheet) {
+      const v = localStorage.getItem(`${p}${db}/${from}`);
+      if (v == null) continue;
+      localStorage.setItem(`${p}${db}/${to}`, v);
+      localStorage.removeItem(`${p}${db}/${from}`);
+    }
+  } catch { /* 無視 */ }
+}
+
 /** localStorage への書き込み・削除のたびに f() を呼ぶ（シートの設定が変わったかを見るため） */
 export function onChange(f) {
   const proto = Object.getPrototypeOf(localStorage);

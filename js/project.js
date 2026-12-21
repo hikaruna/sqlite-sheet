@@ -708,6 +708,29 @@ export function fitSheets(sheets, schema) {
   });
 }
 
+/** シートの設定の、自分の列を指すところを ren(列名) → 新しい列名 で付け替えたもの。fields は付け替える設定の名前 */
+export function renameSheetColumns(s, ren, fields) {
+  const x = { ...s }, rk = (k) => { const g = parseGroupKey(k); return g ? `${ren(g.col)}:${g.dir}` : k; };
+  const R = {
+    widths: (v) => Object.fromEntries(Object.entries(v).map(([c, w]) => [ren(c), w])),
+    headWrap: (v) => v.map(ren),
+    hidden: (v) => v.map(ren),
+    inputs: (v) => R.widths(v),
+    summary: (v) => R.widths(v),
+    sort: (v) => v.map(rk),
+    filter: (v) => v.map(([c, ...r]) => [ren(c), ...r]),
+    label: (v) => (v.column ? { column: ren(v.column) } : v.columns ? { columns: v.columns.map(ren) } : v),
+    group: (v) => ({
+      ...v, by: v.by.map(rk),
+      ...(v.agg ? { agg: v.agg.slice(0, v.agg.indexOf(':') + 1) + ren(v.agg.slice(v.agg.indexOf(':') + 1)) } : {}),
+      ...(v.order ? { order: v.order.map((n) => (n === 'Σ' ? n : ren(n))) } : {}),
+    }),
+    format: (v) => Object.fromEntries(Object.entries(v).map(([n, cells]) => [n, cells.map(([r, c]) => [r, ren(c)])])),
+  };
+  for (const k of fields) if (x[k] && R[k]) x[k] = R[k](x[k]);
+  return x;
+}
+
 /** 書き出すプロジェクトの JSON（文字列）。db は URL・相対パスか null、embed は db_embed の文字列か null */
 export function projectText({ db, embed, sheets }) {
   const o = { format: FORMAT, version: VERSION };

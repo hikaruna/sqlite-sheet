@@ -2942,11 +2942,24 @@ async function renameSchema({ fromTable, toTable, cols }) {
   const fromKey = 't:' + fromTable, toKey = 't:' + toTable;
   const wasOpen = state.key === fromKey;
   // 未確定の印・並べ替えや絞り込み・列幅を、新しい名前に付け替える
+  if (fromTable !== toTable) store.renameSheet(state.dbName, fromTable, toTable); // 列の幅・行の高さ・書式・ラベルなど、表の名前で持つ設定すべて
   txMarks.renameTable(fromTable, toTable);
   for (const [a, b] of cols) txMarks.renameColumn(toTable, a, b);
   moveSheetState(fromKey, toKey);
   for (const [a, b] of cols) renameInput(toKey, a, b);
   const view = state.views.get(toKey);
+  if (cols.length) {
+    // 列の幅・見出しの折り返し・ラベルの列・セルの書式（ビューを読んでいなければ並べ替え・絞り込み・グループなども）を新しい列名へ。
+    // 付け替えないと、DB の形が変わったときの片づけ（fitSettingsToDb）で無い列を指す設定として消える
+    const ren = (c) => cols.find(([a]) => a === c)?.[1] ?? c;
+    const fields = ['widths', 'headWrap', 'label', 'format', ...(view ? [] : ['sort', 'filter', 'hidden', 'summary', 'group'])];
+    const [s] = project.collectSheets(state.dbName, [toKey], state.queries);
+    const x = project.renameSheetColumns(s, ren, fields);
+    if (JSON.stringify(x) !== JSON.stringify(s)) {
+      store.removeSheet(state.dbName, toTable);
+      await project.applySheet(state.dbName, x, async () => (await readTable(toTable)).pk);
+    }
+  }
   if (view) {
     const ren = (c) => cols.find(([a]) => a === c)?.[1] ?? c;
     view.sorts.forEach((s) => { s.col = ren(s.col); });
@@ -2980,24 +2993,6 @@ async function renameSchema({ fromTable, toTable, cols }) {
       v.shownRelations = (v.shownRelations || []).map(fixRel);
       v.relOrigins = (v.relOrigins || []).map(fixRel);
       saveView(vk);
-    }
-    const wk = (t) => `w:${state.dbName}/${t}`;
-    const widths = JSON.parse(localStorage.getItem(wk(fromTable)) || 'null');
-    if (widths) {
-      for (const [a, b] of cols) if (a in widths) { widths[b] = widths[a]; delete widths[a]; }
-      localStorage.removeItem(wk(fromTable));
-      localStorage.setItem(wk(toTable), JSON.stringify(widths));
-    }
-    // 見出しと集計行の高さ、見出しを折り返す列も新しい名前へ
-    for (const { store } of Object.values(BANDS)) {
-      const k = (t) => `${store}${state.dbName}/${t}`, h = localStorage.getItem(k(fromTable));
-      if (h != null) { localStorage.removeItem(k(fromTable)); localStorage.setItem(k(toTable), h); }
-    }
-    const hwk = (t) => `hw:${state.dbName}/${t}`;
-    const hw = JSON.parse(localStorage.getItem(hwk(fromTable)) || 'null');
-    if (hw) {
-      localStorage.removeItem(hwk(fromTable));
-      localStorage.setItem(hwk(toTable), JSON.stringify(hw.map((c) => cols.find(([a]) => a === c)?.[1] ?? c)));
     }
   } catch { /* 見た目の設定なので失敗しても続ける */ }
   await refreshObjects();
