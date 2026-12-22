@@ -1,5 +1,7 @@
 # main に push されたら GitHub Pages へ公開する。
-# 公開する前に、アプリの版（js/version.js）と Service Worker のキャッシュ名（sw.js）をコミットハッシュに書き換える
+# 公開する前に、アプリの版（js/version.js）と Service Worker のキャッシュ名（sw.js）をコミットハッシュに書き換える。
+# 成果物の用意（build）と公開（deploy）はジョブを分ける。同じジョブでアップロードの直後に公開すると、
+# deploy-pages が成果物を探す時点でまだ一覧に出ておらず「No artifacts named "github-pages"」で落ちることがあるため
 name: Pages
 
 on:
@@ -17,11 +19,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - name: 版を書き込む
@@ -34,5 +33,13 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: .
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v4
