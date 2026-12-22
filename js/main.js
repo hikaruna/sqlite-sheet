@@ -3167,14 +3167,14 @@ async function showSheet(key, { keepView = true } = {}) {
         // トリガーが無くても ViewSource にして、キーの列に印を付ける（書き込めるかは ViewSource が決める）
         state.source = await new ViewSource(`${state.dbName}/${key}`, name, view, await viewWriteOps(name), state.viewKey.cols,
           project.readViewColumns(state.dbName, key).byTrigger, project.readInputs(state.dbName, key), (t) => project.readInputs(state.dbName, 't:' + t)).init();
-        // 出どころが外部キーの列（col.fk）にも、表と同じく参照先のラベルを出す
-        state.source.labelCols = await labelColumns(state.source.columns.filter((c) => c.fk).map((c) => c.fk));
         dropBadInputs(key, state.source);
         state.source.onNotice = (m) => toast(m, 'info', 6000);
       } else {
         const sql = state.queries.find((x) => x.name === name)?.sql || 'SELECT 1';
-        state.source = await new QuerySource(`${state.dbName}/${key}`, sql, view).init();
+        state.source = await new QuerySource(`${state.dbName}/${key}`, sql, view, (t) => project.readInputs(state.dbName, 't:' + t)).init();
       }
+      // 元が外部キーの列の、参照先のラベル（ビューのセルの表示 col.fk と、絞り込みの候補 col.filterFk に使う）
+      state.source.labelCols = await labelColumns(state.source.columns.filter((c) => c.filterFk).map((c) => c.filterFk));
     }
   } catch (e) {
     state.source = null; state.grid = null;
@@ -4802,16 +4802,17 @@ function candText(x) {
 
 /**
  * 列の絞り込みの候補 [{value, label, count, bool}]。列挙とみなす列（CHECK の IN・チェック・外部キー）でなければ null。
+ * ビューとクエリの列は、元の表の列で決める（filterHint・filterFk）。チェックの見え方（☑/☐）はセルに合わせる
  * CHECK の IN の値で、まだ行の無いものも 0 件で並べる
  */
 async function filterCandidates(source, col) {
-  const kind = col?.hint?.kind;
-  if (!col || !source?.filterCandidates || !(col.fk || kind === 'choice' || kind === 'bool')) return null;
+  const hint = col?.filterHint ?? col?.hint, kind = hint?.kind;
+  if (!col || !source?.filterCandidates || !(col.fk || col.filterFk || kind === 'choice' || kind === 'bool')) return null;
   const rows = await source.filterCandidates(col.name);
   const out = rows.filter((x) => !(x.value instanceof Uint8Array));
-  if (kind === 'choice') for (const v of col.hint.options) if (!out.some((x) => candKey(x.value) === candKey(v))) out.push({ value: v, label: null, count: 0 });
+  if (kind === 'choice') for (const v of hint.options) if (!out.some((x) => candKey(x.value) === candKey(v))) out.push({ value: v, label: null, count: 0 });
   if (kind === 'bool') for (const v of [1, 0]) if (!out.some((x) => candKey(x.value) === candKey(v))) out.push({ value: v, label: null, count: 0 });
-  return out.map((x) => ({ ...x, bool: kind === 'bool' && (candKey(x.value) === '1' || candKey(x.value) === '0') }));
+  return out.map((x) => ({ ...x, bool: col.hint?.kind === 'bool' && (candKey(x.value) === '1' || candKey(x.value) === '0') }));
 }
 
 // ---------- グリッドのフック ----------

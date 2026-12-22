@@ -723,14 +723,33 @@ export class TableSource {
 
 // ------------------------------------------------------------------------
 
+/** 元の表の列 { model, col } を、入力の補助を決める関数（inputhint.js）に渡す形にする */
+function sourceDef({ model, col }) {
+  return { name: col.name, check: col.check, checks: model.checks, type: col.type, strict: !!model.strict };
+}
+
+/** 入力の補助：settings のうち先に効くもの、なければ CHECK からの推測。{ hint, bad: 効かなかった設定の番号 } */
+function resolveHint(def, settings) {
+  const bad = [];
+  for (const [i, setting] of settings.entries()) {
+    if (!setting) continue;
+    const hint = columnHint(def, setting);
+    if (hint !== undefined) return { hint, bad };
+    bad.push(i);
+  }
+  return { hint: columnHint(def), bad };
+}
+
 export class QuerySource {
-  /** sql: ユーザーの SELECT（末尾の ; は除去）。view: {sorts, filters} */
-  constructor(widthKey, sql, view) {
+  /** sql: ユーザーの SELECT（末尾の ; は除去）。view: {sorts, filters}。tableInputs(表の名前): 元の表の列ごとの入力の補助の設定 */
+  constructor(widthKey, sql, view, tableInputs = () => ({})) {
     this.sql = sql.trim().replace(/;+\s*$/, '');
     this.view = view;
     this.editable = false;
     this.widthKey = widthKey;
+    this.tableInputs = tableInputs;
     this.columns = [];
+    this.labelCols = new Map(); // 列名 → 参照先の行のラベルの SQL 式（TableSource と同じ。開く側が init の後に入れる）
   }
 
   async init() {
@@ -762,15 +781,44 @@ export class QuerySource {
     const n = this.columns.length;
     this.columns = [...(this.hasAgg ? [aggColumn(this.view)] : []), ...this.order.map((i) => this.columns[i])];
     if (this.hasAgg) this.order = [n, ...this.order];
+    await this.traceSources();
     return this;
+  }
+
+  /**
+   * 値がそのまま元の表（main の DB）から来ている列に、元の列 source: { model, col } を持たせる。どれが元かは SQLite が教える。
+   * 絞り込みの候補を出すための filterHint（元の列の入力の補助）と filterFk（元の列が1列の外部キーなら、その参照先）も付ける。
+   * 読むだけなので、GROUP BY・副問い合わせ・WITH などの SQL でも、書き込めないビューでも使う
+   */
+  async traceSources() {
+    const origins = await db.columnOrigins(`SELECT * FROM (${this.sql}\n)`).catch(() => null);
+    if (!origins) return;
+    const models = new Map();
+    for (const c of this.columns) {
+      if (c.agg) continue;
+      const o = origins.find((x) => x.name === c.name);
+      if (!o?.table || !o.column || o.database !== 'main') continue;
+      if (!models.has(o.table)) models.set(o.table, await readTable(o.table).catch(() => null));
+      const model = models.get(o.table), col = model?.columns.find((x) => sameName(x.name, o.column));
+      if (!col || col.generated) continue;
+      c.source = { model, col };
+      c.filterHint = this.sourceHint(c).hint;
+      const f = model.fks.find((x) => x.cols.length === 1 && sameName(x.cols[0], col.name));
+      if (f) c.filterFk = { table: f.table, refCol: f.refCols[0], cols: [c.name], refCols: f.refCols };
+    }
+  }
+
+  /** 元の列（c.source）から決める入力の補助（resolveHint）。own（この列だけの設定）→ 元の表の列の設定 → CHECK の順 */
+  sourceHint({ source }, own) {
+    return resolveHint(sourceDef(source), [own, this.tableInputs(source.model.name)[source.col.name]]);
   }
 
   where() { return whereClause(this.view.filters.map((f) => filterValue(f, 'ANY')), (c) => q(c)); }
 
-  /** 絞り込みの候補（candidates）。ほかの絞り込みは当てない。ビューの外部キーから来た列は参照先のラベルも */
+  /** 絞り込みの候補（candidates）。ほかの絞り込みは当てない。元の表の外部キーから来た列は参照先のラベルも */
   filterCandidates(name) {
-    const c = this.columns.find((x) => x.name === name), lx = c?.fk && this.labelCols?.get(name);
-    const label = lx && `(SELECT ${lx} FROM ${q(c.fk.table)} AS __l0 WHERE __l0.${q(c.fk.refCol)} = __c.${q(name)} LIMIT 1)`;
+    const c = this.columns.find((x) => x.name === name), fk = c?.filterFk, lx = fk && this.labelCols.get(name);
+    const label = lx && `(SELECT ${lx} FROM ${q(fk.table)} AS __l0 WHERE __l0.${q(fk.refCol)} = __c.${q(name)} LIMIT 1)`;
     return candidates((sql, bind) => db.readQuery(sql, bind), ` FROM (${this.sql}\n) AS __c`, `__c.${q(name)}`, label);
   }
   orderBy() { const t = sortTerms(fullSorts(this.view), q); return t.length ? ' ORDER BY ' + t.join(', ') : ''; }
@@ -1201,16 +1249,14 @@ export class ViewSource extends QuerySource {
    * inputs: ビューの列ごとの入力の補助の設定、tableInputs(表の名前): 元の表の列ごとの設定
    */
   constructor(widthKey, name, view, ops, keyCols = [], byTrigger = [], inputs = {}, tableInputs = () => ({})) {
-    super(widthKey, `SELECT * FROM ${q(name)}`, view);
+    super(widthKey, `SELECT * FROM ${q(name)}`, view, tableInputs);
     this.name = name;
     this.t = q(name);
     this.ops = ops;
     this.keyCols = keyCols;
     this.byTrigger = byTrigger;
     this.inputs = inputs;
-    this.tableInputs = tableInputs;
     this.editable = keyCols.length > 0 && this.hasTriggers;
-    this.labelCols = new Map(); // 列名 → 参照先の行のラベルの SQL 式（TableSource と同じ。開く側が init の後に入れる）
   }
 
   /** 書き込みの INSTEAD OF トリガーがあるか */
@@ -1248,14 +1294,11 @@ export class ViewSource extends QuerySource {
       if (c.agg) continue;
       const o = c.originInput;
       c.inputDef = o?.def ?? { name: c.name, check: null, checks: [], type: c.type, strict: false };
-      let hint;
-      for (const [i, setting] of [this.inputs[c.name], o && this.tableInputs(o.table)[o.def.name]].entries()) {
-        if (!setting) continue;
-        hint = columnHint(c.inputDef, setting);
-        if (hint !== undefined) break;
-        if (i === 0) this.badInputs.push(c.name);
-      }
-      if (hint === undefined) hint = columnHint(c.inputDef);
+      const own = this.inputs[c.name], traced = c.source && this.sourceHint(c, own);
+      const { hint, bad } = o ? traced : resolveHint(c.inputDef, [own]);
+      if (bad.includes(0)) this.badInputs.push(c.name);
+      // 絞り込みの候補は、決まりを当てはめない列（書き込めないビュー・トリガーが値を決める列）でも元の列から出す
+      c.filterHint = (traced ?? { hint }).hint;
       Object.assign(c, { hint, title: hintLabel(hint) });
     }
   }
@@ -1271,31 +1314,22 @@ export class ViewSource extends QuerySource {
   async followOrigins() {
     const from = await simpleViewFrom(this.name).catch(() => null);
     if (from == null || /\bGROUP\s+BY\b/i.test(from)) return;
-    const origins = await db.columnOrigins(this.sql).catch(() => null);
-    if (!origins) return;
     this.followed = true; // 単純なビュー（列ごとに元の表の列をたどった）
-    const models = new Map();
     for (const c of this.columns) {
-      if (c.agg) continue;
-      const o = origins.find((x) => x.name === c.name);
-      if (!o?.table || !o.column || o.database !== 'main') continue;
-      if (!models.has(o.table)) models.set(o.table, await readTable(o.table).catch(() => null));
-      const m = models.get(o.table);
-      const mc = m?.columns.find((x) => sameName(x.name, o.column));
-      if (!mc || mc.generated) continue;
+      if (!c.source) continue;
+      const { model: m, col: mc } = c.source;
       const auto = m.rowidAlias === mc.name;
       c.origin = { table: m.name, column: mc.name, dflt: mc.defaultSql ?? null, auto, notnull: !!mc.notnull,
         required: !!mc.notnull && mc.defaultSql == null && !auto };
       // 出どころが1列の外部キーなら、表の列と同じく参照先を持つ（ラベル・参照先を開く・参照先から選ぶ）
-      const f = m.fks.find((x) => x.cols.length === 1 && sameName(x.cols[0], mc.name));
-      if (f) {
-        c.fk = { table: f.table, refCol: f.refCols[0], cols: [c.name], refCols: f.refCols };
-        c.badges = [...(c.badges || []), { text: '→', cls: 'fk', title: tr('外部キー → {0}({1})', [f.table, f.refCols.join(', ')]) }];
+      if (c.filterFk) {
+        c.fk = c.filterFk;
+        c.badges = [...(c.badges || []), { text: '→', cls: 'fk', title: tr('外部キー → {0}({1})', [c.fk.table, c.fk.refCols.join(', ')]) }];
       }
       // 決まりを当てはめるのは書き込めるとき（トリガーがある）だけ。出どころは関連にも使うので、いつでも持つ
       if (!this.hasTriggers || this.byTrigger.includes(c.name)) continue;
       // 入力の補助も元の表の列から（assignHints で、表の列と同じ関数で決める）
-      c.originInput = { table: m.name, def: { name: mc.name, check: mc.check, checks: m.checks, type: mc.type, strict: !!m.strict } };
+      c.originInput = { table: m.name, def: sourceDef(c.source) };
       Object.assign(c, { dflt: c.origin.dflt, auto, notnull: c.origin.notnull, required: c.origin.required });
       // 印はテーブルの列と同じく NOT NULL の列に付ける（主キー・自動採番の列は除く）
       if (c.notnull && !m.pk.includes(mc.name)) c.badges = [...(c.badges || []), { text: tr('必須'), cls: 'nn', title: tr('元の表（{0}）で空にできない列です', [m.name]) }];
