@@ -1396,10 +1396,10 @@ button.rel-via:hover { color: var(--accent); }
 @media (max-width: 760px) {
   .form-close .fc-pc { display: none; }
   .form-close .fc-sp { display: inline; }
-  /* show の上部バーは AppSheet にならい、← とゴミ箱のアイコンだけ（タイトルなし、枠なし） */
+  /* show の上部バーは AppSheet にならい、← とリンク・ゴミ箱のアイコンだけ（タイトルなし、枠なし） */
   .form-nav.is-show { padding: 6px 8px; }
   .form-nav.is-show .form-title { display: none; }
-  .form-nav.is-show .form-close, .form-nav.is-show .form-del { width: 40px; height: 40px; padding: 0; border: 0; background: none; display: inline-grid; place-items: center; color: var(--text); }
+  .form-nav.is-show .form-close, .form-nav.is-show .form-link, .form-nav.is-show .form-del { width: 40px; height: 40px; padding: 0; border: 0; background: none; display: inline-grid; place-items: center; color: var(--text); }
   .form-nav.is-show .form-close .fc-sp, .form-nav.is-show .form-del .fd-sp { display: inline-grid; }
   .form-nav.is-show .form-del .fd-pc { display: none; }
   .form-nav.is-show .ico { width: 22px; height: 22px; }

@@ -33,6 +33,7 @@ export class FormView {
    *   pick(r, c, anchor): 値を選ぶ（外部キーなら参照先から、入力の補助があればその選び方で）
    *   blobMenu(r, c, anchor): BLOB の操作（表示・読み込み・保存・NULL）
    *   deleteRow(): 今の行を削除
+   *   onLink(): このカードへのリンクを作る
    *   onError(err): 知らせる
    *   onUndo(), onRedo(): 元に戻す・やり直す
    *   onClose(): パネルを閉じる
@@ -190,13 +191,15 @@ export class FormView {
       ? el('button.btn.sm.form-expand', { title: expanded ? tr('並べて表示に戻す') : tr('広げて表示'), 'aria-label': expanded ? tr('並べて表示に戻す') : tr('広げて表示'),
         on: { click: () => this.hooks.onExpand(!expanded) } }, expanded ? '⤡' : '⤢')
       : null;
-    // 参考（AppSheet）の並び：タイトル ／ 削除 編集 ｜ ‹ › ⤢ ✕（✕ は PC では右端、スマホでは左端の ←。CSS の order で入れ替える）
+    // 参考（AppSheet）の並び：タイトル ／ リンク 削除 編集 ｜ ‹ › ⤢ ✕（✕ は PC では右端、スマホでは左端の ←。CSS の order で入れ替える）
     const nav = el('div.form-nav', { class: (show ? 'is-show' : 'is-edit') + (expanded ? ' is-expanded' : '') },
       close,
       this.titleEl,
       el('span.grow'),
       show
-        ? [this.hooks.deleteRow ? el('button.btn.sm.danger-text.form-del', { title: tr('削除'), 'aria-label': tr('削除'), on: { click: () => this.hooks.deleteRow() } },
+        // 絞り込みで一覧に出ていない行は、リンクで開いても見つからないので出さない
+        ? [listed && this.hooks.onLink ? el('button.btn.sm.form-link', { title: tr('このカードへのリンクを作る'), 'aria-label': tr('このカードへのリンクを作る'), on: { click: () => this.hooks.onLink() } }, icon('link')) : null,
+          this.hooks.deleteRow ? el('button.btn.sm.danger-text.form-del', { title: tr('削除'), 'aria-label': tr('削除'), on: { click: () => this.hooks.deleteRow() } },
             el('span.fd-pc', tr('削除')), el('span.fd-sp', icon('trash'))) : null,
           canEdit ? el('button.btn.sm.primary.form-edit', { on: { click: () => this.setMode('edit') } }, tr('編集')) : null,
           ...steps,
