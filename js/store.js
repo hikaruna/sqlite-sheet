@@ -133,14 +133,6 @@ export function ensureCreated(dbs) {
   for (const db of dbs) if (getMeta(db).created == null) touch(db, 'created');
 }
 
-/** シートの設定（クエリ・並び・列の幅など）の今の中身。開いたときと比べて、閉じると消える変更があるかを見る（時刻・信用・最後のシートは除く） */
-export function settingsOf(db) {
-  try {
-    const skip = new Set(['meta:', 'untrusted:', 'last-sheet:'].map((p) => p + db));
-    return JSON.stringify(keysOf(db).filter((k) => !skip.has(k)).sort().map((k) => [k, localStorage.getItem(k)]));
-  } catch { return ''; }
-}
-
 /** 1つのシートの設定を消す。rest は「<接頭辞><DB>/」より後ろ（表は名前、ビュー・クエリは内部キー） */
 export function removeSheet(db, rest) {
   try { for (const p of perSheet) localStorage.removeItem(`${p}${db}/${rest}`); } catch { /* 無視 */ }

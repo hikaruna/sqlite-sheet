@@ -844,7 +844,7 @@ async function openFileDialog() {
     el('h2', tr('📂 ファイルから開く')),
     el('ul.file-mode-notes',
       el('li', tr('.sqlite（データベース）と .sqlitesheet（プロジェクト）を開けます')),
-      el('li', tr('保存（{0}S）すると、開いたファイルに上書きします。ほかのアプリでファイルが変更されていたら知らせます', [MOD])),
+      el('li', tr('保存（{0}S）すると、開いたファイルに上書きします（.sqlite でシートの設定も変えていれば、保存先を選べます）。ほかのアプリでファイルが変更されていたら知らせます', [MOD])),
       el('li', tr('「別の場所に保存」でブラウザに保存すると、以後は自動で保存されます'))),
     el('button.btn.primary.file-mode-pick', { on: { click: () => { m.close(); pickAndOpen(); } } }, tr('📂 ファイルを選ぶ…')),
     list,
@@ -1017,7 +1017,7 @@ function setDirty(v) {
     b.classList.toggle('dirty', state.dirty);
     b.disabled = !state.dirty;
     b.title = !state.dirty ? (saved ? tr('ファイルに保存されています') : tr('開いたときのままです'))
-      : saved ? tr('クリックしてファイルに上書き保存（{0}S）', [MOD]) : tr('クリックして保存先を選ぶ（{0}S）', [MOD]);
+      : needsSaveTarget() ? tr('クリックして保存先を選ぶ（{0}S）', [MOD]) : tr('クリックしてファイルに上書き保存（{0}S）', [MOD]);
   }
   if (state.dbName) setUrl(); // タブのタイトルの「● 」
 }
@@ -1031,10 +1031,16 @@ function dropManual() {
   state.manual = null;
 }
 
-/** 手元のファイルから開いて、閉じると消えるシートの設定の変更があるか（.sqlitesheet に保存するなら、設定もそこに入る） */
+/** 手元のファイル（開いたもの・保存したもの）で、閉じると消えるシートの設定の変更があるか（.sqlitesheet に保存するなら、設定もそこに入る） */
 function settingsWillBeLost() {
   const m = state.manual;
-  return m?.kind === 'file' && m.target?.kind !== 'project' && store.settingsOf(state.dbName) !== m.settings;
+  return !!m?.ready && (m.kind === 'file' || !!m.target) && m.target?.kind !== 'project' && !sameSnap(m.initial, projectSnap());
+}
+
+/** 保存するときに、保存先を選んでもらうか：保存先がまだ無いか、保存先が .sqlite で、そこに入らないシートの設定も変えているとき */
+function needsSaveTarget() {
+  const t = state.manual.target;
+  return !t || (t.kind === 'sqlite' && state.settingsDirty);
 }
 
 /**
@@ -1048,7 +1054,11 @@ async function leaveCurrent() {
   const lost = settingsWillBeLost();
   if (!state.manual || !(state.dirty || unsaved() || lost)) return true;
   const note = tr('列の幅・保存クエリなどのシートの設定は、閉じると消えます。残すには .sqlitesheet ファイルに保存してください。');
-  const c = !state.dirty && !unsaved()
+  const toSqlite = state.manual.target?.kind === 'sqlite';
+  // 消えるのがシートの設定だけなら、データの保存は尋ねない
+  const settingsOnly = !unsaved() && !state.dataDirty && (toSqlite || !state.dirty);
+  const dataOnly = lost && toSqlite; // 保存先を選ぶ画面を重ねて出さないよう、ここで一緒に選んでもらう
+  const c = settingsOnly
     ? await choiceDialog({
       title: tr('「{0}」のシートの設定は消えます', [state.manual.name]), body: note,
       choices: [{ label: tr('キャンセル'), value: null }, { label: tr('消して閉じる'), value: 'discard' }, ...projectChoices(saveDefault())],
@@ -1060,11 +1070,11 @@ async function leaveCurrent() {
       choices: [
         { label: tr('キャンセル'), value: null },
         { label: tr('保存しない'), value: 'discard' },
-        { label: tr('保存する'), value: 'save', primary: !lost },
+        dataOnly ? dataOnlyChoice('save') : { label: tr('保存する'), value: 'save', primary: !lost },
         ...(lost ? projectChoices(saveDefault()) : []),
       ],
     });
-  if (c === 'save') return saveFile(false, { open: false });
+  if (c === 'save') return saveFile(false, { open: false, dataOnly });
   if (c === 'project' || c === 'pair') return saveToNewFile(c);
   if (c === 'discard') { await db.close(); setDirty(false); return true; }
   return false;
@@ -1076,7 +1086,7 @@ async function leaveCurrent() {
 // 保存先は、開いたファイルか、初めて保存したときに選んだもの：
 //   { kind: 'sqlite', handle, stamp }
 //   { kind: 'project', handle, stamp, db: { path } | { embed: true }, dbHandle, dbStamp }
-// 保存先がまだ無ければ、保存するときに「ブラウザに保存」「.sqlite」「.sqlitesheet（単体）」「.sqlitesheet と .sqlite の組」から選んでもらう。
+// 保存先がまだ無いか、保存先が .sqlite でシートの設定も変えていれば（needsSaveTarget()）、保存するときに「ブラウザに保存」「.sqlite」「.sqlitesheet（単体）」「.sqlitesheet と .sqlite の組」から選んでもらう。
 // ブラウザに保存すると、ブラウザの DB（OPFS）になり、以後は自動保存
 // ======================================================================
 const stampOf = (f) => `${f.lastModified}:${f.size}`;
@@ -1199,33 +1209,43 @@ async function pickDbFile(path, mode) {
   return { bytes: new Uint8Array(await f.arrayBuffer()), handle: null, stamp: null };
 }
 
-/** 「💾 保存」（Ctrl+S）：保存先があれば上書き、なければ保存先を選ぶ。保存できたら true */
-async function saveFile(force = false, { open = true } = {}) {
+/**
+ * 「💾 保存」（Ctrl+S）：保存先に上書きする。保存先を選ぶ必要があれば（needsSaveTarget()）選んでもらう。保存できたら true。
+ * force でなければ、先にほかのアプリでの変更を確かめる。dataOnly は、保存先の .sqlite にデータだけを上書きすると決めているとき
+ */
+async function saveFile(force = false, { open = true, dataOnly = false } = {}) {
   if (!state.manual) return false;
   if (state.grid && !(await state.grid.flushDraft())) return false;
   if (state.inTx) { toast(tr('トランザクション中です。先に確定か取り消しをしてください'), 'error'); return false; }
-  if (!state.manual.target) return saveAs({ open });
-  return writeTarget(state.manual.target, force);
+  const t = state.manual.target;
+  if (t && !force && await changedOutside(t.handle, t.stamp)) return resolveConflict({ saving: true, open, dataOnly });
+  if (!dataOnly && needsSaveTarget()) return saveAs({ open, overwrite: !!t });
+  return writeTarget(t);
 }
 
-/** 「💾 別の場所に保存…」：ブラウザ・.sqlite・.sqlitesheet（単体・組）から選ぶ */
-async function saveAs({ open = true } = {}) {
+/**
+ * 「💾 別の場所に保存…」：ブラウザ・.sqlite・.sqlitesheet（単体・組）から選ぶ。
+ * overwrite は、保存先の .sqlite に入らないシートの設定も変えて「保存」したとき。.sqlite の選択肢は、元のファイルへのデータだけの上書きにする
+ */
+async function saveAs({ open = true, overwrite = false } = {}) {
   if (!state.manual) return false;
   if (state.grid && !(await state.grid.flushDraft())) return false;
   if (state.inTx) { toast(tr('トランザクション中です。先に確定か取り消しをしてください'), 'error'); return false; }
   const def = saveDefault();
   const c = await choiceDialog({
     title: tr('保存先を選んでください'),
-    body: files.supported ? tr('ファイルに保存すると、次からは {0}S でそのファイルに上書きします。', [MOD])
+    body: overwrite ? tr('列の幅・保存クエリ・絞り込みなどのシートの設定も変えています。.sqlite にはデータしか入らないので、設定も残すには .sqlitesheet に保存してください。')
+      : files.supported ? tr('ファイルに保存すると、次からは {0}S でそのファイルに上書きします。', [MOD])
       : tr('このブラウザでは、ファイルに上書き保存できません（書き出すだけです）。'),
     choices: [
       { label: tr('キャンセル'), value: null },
       { label: tr('ブラウザに保存'), hint: tr('このブラウザの中に名前を付けて置き、以後は自動で保存します'), value: 'browser' },
-      { label: tr('.sqlite ファイル'), hint: tr('データだけを保存します'), value: 'sqlite', primary: def === 'sqlite' },
+      overwrite ? dataOnlyChoice('overwrite') : { label: tr('.sqlite ファイル'), hint: tr('データだけを保存します'), value: 'sqlite', primary: def === 'sqlite' },
       ...projectChoices(def),
     ],
   });
   if (c === 'browser') return saveToBrowser({ open });
+  if (c === 'overwrite') return writeTarget(state.manual.target);
   if (c === 'sqlite' && settingsWillBeLost() && !(await confirmDialog({
     title: tr('シートの設定は .sqlite に入りません'),
     body: tr('列の幅・保存クエリなどのシートの設定を変えています。.sqlite にはデータだけを保存するので、閉じると設定は消えます。残すには .sqlitesheet に保存してください。'),
@@ -1246,6 +1266,11 @@ function saveDefault() {
   if (t?.kind === 'sqlite' || m?.opened === 'sqlite') return settingsWillBeLost() ? 'pair' : 'sqlite';
   return m?.opened || null;
 }
+
+/** 保存先の .sqlite に、シートの設定を残さずデータだけを上書きする選択肢 */
+const dataOnlyChoice = (value) => ({
+  label: tr('「{0}」にデータだけ上書き', [state.manual.target.handle.name]), hint: tr('シートの設定は残らず、閉じると消えます'), value,
+});
 
 /**
  * .sqlitesheet の保存の2通り（選択肢）。value は 'project'（単体）か 'pair'（組）。def は既定にする value
@@ -1347,7 +1372,7 @@ async function saveToNewFile(kind) {
     if (!handle) return false;
     target = kind === 'sqlite' ? { kind, handle, stamp: null } : { kind, handle, stamp: null, db: singleDbMode(), dbHandle: null, dbStamp: null };
   }
-  if (!(await writeTarget(target, true, { writeDb: kind === 'pair' }))) return false;
+  if (!(await writeTarget(target, { writeDb: kind === 'pair' }))) return false;
   m.target = target;
   m.name = target.kind === 'sqlite' ? target.handle.name : target.handle.name.replace(/\.sqlitesheet$/i, '');
   files.add(target.handle).catch(() => {});
@@ -1401,12 +1426,11 @@ async function changedOutside(handle, stamp) {
 }
 
 /**
- * 保存先に上書きする。force でなければ、ほかのアプリでの変更を確かめる。
+ * 保存先に書く（ほかのアプリでの変更は、呼ぶ側で確かめておく）。
  * プロジェクトの DB がパスなら、データが変わったとき（writeDb なら必ず）DB ファイルにも書く（書き込み先は初回に選んでもらう）
  */
-async function writeTarget(t, force = false, { writeDb = false } = {}) {
+async function writeTarget(t, { writeDb = false } = {}) {
   try {
-    if (!force && await changedOutside(t.handle, t.stamp)) return resolveConflict({ saving: true });
     if (t.kind === 'sqlite') {
       const bytes = await db.exportDb(state.dbName);
       t.stamp = await writeHandle(t.handle, bytes);
@@ -1495,9 +1519,9 @@ async function reloadFile() {
   return true;
 }
 
-// ほかのアプリでファイルが変更されていたとき。保存しようとしたとき・タブに戻ったときに呼ぶ
+// ほかのアプリでファイルが変更されていたとき。保存しようとしたとき・タブに戻ったときに呼ぶ（opts は、上書きを選んだときの saveFile() の引数）
 let askingConflict = false;
-async function resolveConflict({ saving = false } = {}) {
+async function resolveConflict({ saving = false, ...opts } = {}) {
   if (askingConflict) return false;
   askingConflict = true;
   try {
@@ -1516,8 +1540,11 @@ async function resolveConflict({ saving = false } = {}) {
         { label: tr('上書き保存'), hint: tr('ほかのアプリでの変更を捨てる'), value: 'overwrite', danger: true },
       ],
     });
-    if (c === 'overwrite') { askingConflict = false; return saveFile(true); }
-    if (c === 'reload') return reloadFile();
+    if (c === 'overwrite') { askingConflict = false; return saveFile(true, opts); }
+    if (c === 'reload') {
+      state.manual.initial = projectSnap(); // シートの設定の変更も捨てると決めたので、読み直すときに重ねて聞かない
+      return reloadFile();
+    }
     return false;
   } finally { askingConflict = false; }
 }
@@ -1729,11 +1756,11 @@ async function openLoaded(bytes, { url = null, embed = null, key, name, link = n
   store.setUntrusted(state.dbName, !store.isTrustedHash(hash)); // 外から来た DB は信用しない（前に信用したのと同じ中身の手元のファイルは除く）
   setDirty(false);
   await showDb(null, link?.sheet ?? null);
-  m.settings = store.settingsOf(key); // 閉じると消える変更があるかを、開いたときと比べる
-  // 未保存の印も、開いたときの設定と比べる。DB に合わせて消した設定は、保存するまでファイルに書かないので、元に戻しても未保存のまま
+  m.initial = projectSnap(); // 閉じると消える変更があるかを、開いたときの設定と比べる
+  // 未保存の印は、開いたとき・保存したときの設定と比べる。DB に合わせて消した設定は、保存するまでファイルに書かないので、元に戻しても未保存のまま
   m.base = fitted ? null : projectSnap();
   m.ready = true; // ここまでは開いている途中（シートの一覧がまだ前の DB のこともある）なので比べない
-  if (fitted) markSettingsDirty(); else checkSettings();
+  checkSettings();
 }
 
 /**
@@ -2088,7 +2115,7 @@ function dbMenu(anchor, { list = false } = {}) {
   if (state.manual) {
     const t = state.manual.target;
     items.push({ header: t ? tr('📄 {0}', [t.handle.name]) : state.manual.kind === 'url' ? tr('🌐 {0}（URL から読み込み中）', [state.manual.name]) : tr('📄 {0}', [state.manual.name]) },
-      { label: t ? tr('保存') : tr('保存…'), icon: '💾', kbd: `${MOD}S`, disabled: !!t && !state.dirty, action: () => saveFile() },
+      { label: needsSaveTarget() ? tr('保存…') : tr('保存'), icon: '💾', kbd: `${MOD}S`, disabled: !!t && !state.dirty, action: () => saveFile() },
       { label: tr('別の場所に保存…'), icon: '💾', action: () => saveAs() },
       { label: tr('共有…'), icon: '🔗', action: shareDialog },
       { label: tr('閉じる'), icon: '✕', action: closeFile }, '-');
@@ -2228,7 +2255,6 @@ async function chooseLabel(v) {
   // 自動を選び直したら、今のデータで決め直す
   if (!v && state.key) forgetAutoLabel(state.dbName, state.key.slice(2));
   project.writeLabel(state.dbName, state.key, v);
-  markSettingsDirty();
   await showSheet(state.key);
 }
 
@@ -2564,6 +2590,7 @@ async function refreshObjects() {
   // シート全体が保護されている表（タブに 🔒 を出す）
   state.lockedSheets = new Set((await db.query(`SELECT tbl_name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'protect_[0-9]*_ins'`)).rows.map(([n]) => n));
   renderTabs();
+  checkSettings(); // 名前の変更の途中など、前のシートの一覧で比べていたら、今の一覧で比べ直す
   sqlConsole?.refreshSchema(); // SQL コンソールの補完に出す表と列
 }
 
@@ -2592,7 +2619,9 @@ async function fitSettingsToDb() {
 function loadOrder() { try { return JSON.parse(localStorage.getItem('order:' + state.dbName) || '[]'); } catch { return []; } }
 function saveOrder(keys) { try { localStorage.setItem('order:' + state.dbName, JSON.stringify(keys)); } catch { /* 無視 */ } }
 function renameInOrder(from, to) {
-  saveOrder(loadOrder().map((k) => (k === from ? to : k)));
+  const ren = (keys) => keys.map((k) => (k === from ? to : k));
+  for (const snap of [state.manual?.base, state.manual?.initial]) if (snap) snap.order = ren(snap.order); // 名前の変更を並びの変更と見ない
+  saveOrder(ren(loadOrder()));
   const h = loadHidden();
   if (h.delete(from)) saveHidden(h.add(to));
 }
@@ -2629,7 +2658,6 @@ async function doHideSheet(key) {
     if (state.key === key) return false;
   }
   saveHidden(loadHidden().add(key));
-  markSettingsDirty();
   renderTabs();
   return true;
 }
@@ -2640,7 +2668,7 @@ function setHiddenSheets(next, label) {
   const prev = loadHidden();
   next = new Set([...next].filter((k) => k !== state.key));
   if (sameSet(prev, next)) return;
-  const apply = (set) => { saveHidden(new Set(set)); markSettingsDirty(); renderTabs(); };
+  const apply = (set) => { saveHidden(new Set(set)); renderTabs(); };
   apply(next);
   undo.push({ label, undoFn: async () => apply(prev), redoFn: async () => apply(next) });
 }
@@ -2779,7 +2807,6 @@ function tabPointer(e, key) {
     if (to < 0 || vis[to] === nextVisible) return;
     keys.splice(to < vis.length ? keys.indexOf(vis[to]) : keys.indexOf(vis.at(-1)) + 1, 0, key);
     saveOrder(keys);
-    markSettingsDirty();
     renderTabs();
   };
   addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', end);
@@ -2828,30 +2855,36 @@ const queryNames = () => state.queries.map((x) => x.name);
 const namesFor = (kind) => (kind === 'q' ? queryNames() : objNames());
 function saveQueries() {
   store.setQueries(state.dbName, state.queries);
-  markSettingsDirty();
-}
-/**
- * プロジェクトに入るシートの設定（クエリ・並び・非表示）を変えた。URL やプロジェクトから開いたものは、保存するまで残らないので未保存にする
- * （.sqlite のファイルには入らないので、ファイルの保存とは関係ない。閉じると消えるので、閉じるときに leaveCurrent() が .sqlitesheet への保存を勧める）
- */
-function markSettingsDirty() {
-  if (state.manual && state.manual.target?.kind !== 'sqlite') { state.settingsDirty = true; setDirty(true); }
 }
 
 /**
- * プロジェクトに入るシートの設定（列の幅・書式・入力の補助・関連・ラベル・クエリ・行の高さなど、端末に保存しているものすべて）が、
- * 開いたとき・保存したときから変わったかを見て、未保存の印を付ける（元に戻れば、データの変更がない限り外す）
+ * プロジェクトに入るシートの設定（クエリ・並び・非表示・列の幅・書式・並べ替え・絞り込みなど、端末に保存しているものすべて）が、
+ * 開いたとき・保存したときから変わったかを見て、未保存の印を付ける（元に戻れば、データの変更がない限り外す）。端末に書くたびに呼ばれる。
+ * 保存先が .sqlite のときも付ける（設定は入らないので、保存するときに保存先を選んでもらう）。ただし開いたときの設定に戻っていれば、消えて困るものはない
  */
 function checkSettings() {
   const m = state.manual;
-  if (!m?.ready || m.target?.kind === 'sqlite') return;
-  const changed = projectSnap() !== m.base;
-  if (changed && !state.settingsDirty) markSettingsDirty();
-  else if (!changed && state.settingsDirty && !state.dataDirty) setDirty(false);
+  if (!m?.ready) return;
+  const now = projectSnap();
+  const changed = !sameSnap(m.base, now) && !(m.target?.kind === 'sqlite' && sameSnap(m.initial, now));
+  if (changed === state.settingsDirty) return;
+  state.settingsDirty = changed;
+  setDirty(changed || state.dataDirty);
 }
-/** プロジェクトに書き出すシートの設定（空の設定は書かないので、空になった設定と無い設定を同じに見る） */
+/**
+ * 比べるための、今のシートの設定。{ order: シートの並び, settings: 設定のあるシートの中身 }。
+ * 設定が何もない表・ビューは中身に入れない（表を作る・消すのはデータの変更で、設定の変更ではない）。クエリは SQL も設定なので必ず入れる
+ */
 function projectSnap() {
-  return JSON.stringify(project.collectSheets(state.dbName, allKeys(false), state.queries)); // 比べるだけなので並び順は書かない（改名の途中などで一覧が古いことがある）
+  const order = allKeys(false); // 比べるだけなので並び順は書かない（改名の途中などで一覧が古いことがある）
+  const sheets = project.collectSheets(state.dbName, order, state.queries);
+  return { order, settings: JSON.stringify(sheets.filter((s) => s.type === 'query' || Object.keys(s).length > 2)) }; // type と name のほかに何かある
+}
+/** 前の設定 old（無ければ null）から変わっていないか。増えたシートは末尾に並ぶので、減ったものを除いてそのとおりの並びなら変わっていない */
+function sameSnap(old, now) {
+  if (old?.settings !== now.settings) return false;
+  const want = [...old.order.filter((k) => now.order.includes(k)), ...now.order.filter((k) => !old.order.includes(k))];
+  return want.every((k, i) => k === now.order[i]);
 }
 let settingsCheck = false;
 store.onChange(() => {
@@ -3130,7 +3163,7 @@ async function showSheet(key, { keepView = true } = {}) {
   state.key = key;
   // 非表示のシートを開いたら、非表示をやめる
   const hidden = loadHidden();
-  if (hidden.delete(key)) { saveHidden(hidden); markSettingsDirty(); }
+  if (hidden.delete(key)) saveHidden(hidden);
   // URL から来たときは、# の選択をこのシートに当てる（並べ替え・絞り込み・グループはシートの設定のまま）
   const fromUrl = state.pendingHash;
   state.pendingHash = null;
