@@ -4799,20 +4799,32 @@ function quickFilter() {
   filterPopover($('vb-filter'), col.name, i >= 0 ? i : undefined, { op: 'contains', focusValue: true });
 }
 
+/**
+ * 絞り込みの条件1つの入力。index があればその条件の編集、なければ追加。
+ * 追加でも、選んでいる列に「いずれかに等しい」の条件がもうあれば、それを編集する（ほかの演算子なら新しく足す）
+ */
 function filterPopover(anchor, colName, index, { op = 'eq', focusValue = false } = {}) {
   const view = viewOf(state.key), source = state.source;
   const cur = index != null ? view.filters[index] : { col: colName, op, value: '' };
   const colSel = el('select.input', dataCols().map((c) => el('option', { value: c.name, selected: c.name === cur.col }, c.name)));
   const opSel = el('select.input', FILTER_OPS.map((o) => el('option', { value: o.id, selected: o.id === cur.op }, o.label)));
   const val = el('input.input', { value: Array.isArray(cur.value) ? '' : cur.value ?? '', placeholder: tr('値') });
-  // 「いずれかに等しい」の候補（チェックの並び）。cands: [{value, label, count}]、picked: 選んだ値の Set（値の文字で持つ）
+  // 「いずれかに等しい」の候補（チェックの並び）。cands: [{value, label, count}]（読み込み中は undefined、候補から選べない列は null）、picked: 選んだ値の Set（値の文字で持つ）
   const list = el('div.filter-cands', { role: 'group', 'aria-label': tr('値') });
-  let cands = null, picked = new Set(cur.op === 'in' && Array.isArray(cur.value) ? cur.value.map(candKey) : []);
+  let cands, picked = new Set();
   const isMulti = () => FILTER_OPS.find((o) => o.id === opSel.value)?.multi;
+  // 選んでいる列にもうある条件：編集なら開いた条件、追加なら「いずれかに等しい」の条件
+  const existing = () => (index != null ? [cur] : view.filters.filter((f) => f.op === 'in')).find((f) => f.col === colSel.value);
+  // 適用・解除する条件の位置（-1 なら新しく足す）。追加では、列と演算子を選び直すと変わる
+  const target = () => index ?? (opSel.value === 'in' ? view.filters.indexOf(existing()) : -1);
+  const clearBtn = el('button.btn.danger-text', { type: 'button', on: { click: () => { view.filters.splice(target(), 1); closePopover(); reloadSheet(); } } }, tr('解除'));
+  const applyBtn = el('button.btn.primary', { type: 'submit' }, tr('適用'));
   const sync = () => {
     const o = FILTER_OPS.find((x) => x.id === opSel.value);
     val.hidden = o?.noValue || o?.multi;
     list.hidden = !o?.multi;
+    clearBtn.hidden = target() < 0;
+    applyBtn.disabled = !!o?.multi && cands === undefined; // 読み込み中に適用して、選んであった値を消さないように
   };
   const drawList = () => {
     if (!cands) { list.replaceChildren(el('div.muted.sm', tr('この列は候補から選べません（CHECK の IN・チェック・外部キーの列だけ）。ほかの条件で値を打ち込んでください'))); return; }
@@ -4822,35 +4834,40 @@ function filterPopover(anchor, colName, index, { op = 'eq', focusValue = false }
       el('span.grow', { class: x.value == null ? 'is-null' : '' }, candText(x)),
       el('span.muted.sm', String(x.count)))));
   };
-  // 列を選び直すたびに候補を読み直す。新しい条件で列挙とみなせる列なら、はじめから「いずれかに等しい」にする
+  // 追加で演算子をまだ選んでいなければ、列に合わせて「いずれかに等しい」か「等しい」にする
+  let opTouched = false;
+  const autoOp = (multi) => { if (index == null && !opTouched && (op === 'eq' || op === 'in')) opSel.value = multi ? 'in' : 'eq'; };
+  // 列を選び直すたびに候補を読み直す
   let seq = 0;
-  const load = async (first) => {
+  const load = async () => {
     const my = ++seq, col = dataCols().find((c) => c.name === colSel.value);
-    if (!first) picked = new Set();
+    const f = existing(), chosen = f?.op === 'in' && Array.isArray(f.value) ? f.value : null;
+    picked = new Set((chosen ?? []).map(candKey));
     cands = undefined;
+    if (chosen) autoOp(true); // 読み込みを待つ間も、編集だと分かるように
+    sync();
     list.replaceChildren(el('div.muted.sm', tr('読み込み中…')));
     let got = null;
     try { got = await filterCandidates(source, col); } catch { /* 候補なし（値を打ち込む） */ }
     if (my !== seq) return;
-    // 開き直した条件で選んでいた値は、もう行に無くても（列挙とみなさない列でも）外さずに並べる
-    if (first && cur.op === 'in' && Array.isArray(cur.value)) {
+    // 選んであった値は、もう行に無くても（列挙とみなさない列でも）外さずに並べる
+    if (chosen) {
       got ??= [];
-      for (const v of cur.value) if (!got.some((x) => candKey(x.value) === candKey(v))) got.push({ value: v, label: null, count: 0 });
+      for (const v of chosen) if (!got.some((x) => candKey(x.value) === candKey(v))) got.push({ value: v, label: null, count: 0 });
     }
     cands = got;
-    // 新しい条件で演算子をまだ選んでいなければ、候補があるかで「いずれかに等しい」と「等しい」を切り替える
-    if (index == null && !opTouched && (op === 'eq' || op === 'in')) { opSel.value = cands ? 'in' : 'eq'; sync(); }
+    autoOp(!!cands);
+    sync();
     drawList();
   };
-  let opTouched = false;
   opSel.addEventListener('change', () => { opTouched = true; sync(); });
-  colSel.addEventListener('change', () => load(false));
-  sync();
+  colSel.addEventListener('change', load);
   const apply = () => {
+    const i = target();
     const f = isMulti()
       ? { col: colSel.value, op: opSel.value, value: (cands || []).filter((x) => picked.has(candKey(x.value))).map((x) => x.value) }
       : { col: colSel.value, op: opSel.value, value: val.value };
-    if (index != null) view.filters[index] = f; else view.filters.push(f);
+    if (i >= 0) view.filters[i] = f; else view.filters.push(f);
     closePopover();
     reloadSheet();
   };
@@ -4858,11 +4875,9 @@ function filterPopover(anchor, colName, index, { op = 'eq', focusValue = false }
   popover(anchor, el('form.filter-form', { tabindex: -1, autofocus: true, on: { submit: (e) => { e.preventDefault(); apply(); } } },
     el('div.ask-title', tr('絞り込み')), colSel, opSel, val, list,
     el('div.ask-actions',
-      index != null ? el('button.btn.danger-text', { type: 'button', on: { click: () => { view.filters.splice(index, 1); closePopover(); reloadSheet(); } } }, tr('解除')) : null,
-      el('span.grow'),
-      el('button.btn.primary', { type: 'submit' }, tr('適用')))));
+      clearBtn, el('span.grow'), applyBtn)));
+  load();
   if (focusValue && !val.hidden) { val.focus(); val.select(); }
-  load(true);
 }
 
 /** 候補の値を Set で比べるための文字（数の 1 と文字の '1' は同じに扱う。保存すると文字になるため） */
