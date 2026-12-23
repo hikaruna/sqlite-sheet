@@ -287,7 +287,8 @@ async function rowIndexOfKey(vals) {
   const w = s.from();
   // テーブルは表の名前で修飾する（JOIN したラベル列と混ざらないように）。ビューは包んだ SELECT の列をそのまま
   const sel = cols.map((c, i) => `${vk ? q(c) : `${s.t}.${c === '_rowid_' ? '_rowid_' : q(c)}`} AS __k${i}`).join(', ');
-  const r = await db.query(`SELECT __n FROM (SELECT row_number() OVER (${s.orderBy().trim()}) AS __n, ${sel}${w.sql}) WHERE ${cols.map((_, i) => `__k${i} IS ?`).join(' AND ')} LIMIT 1`, [...w.bind, ...vals]);
+  // ビューの並びは、並べ替えていなければ SQLite の読む順しだい。使う列が減ると索引の順で読むことがあるので、表に出すときと同じくすべての列を読む
+  const r = await db.query(`SELECT * FROM (SELECT row_number() OVER (${s.orderBy().trim()}) AS __n, ${sel}${vk ? ', *' : ''}${w.sql}) WHERE ${cols.map((_, i) => `__k${i} IS ?`).join(' AND ')} LIMIT 1`, [...w.bind, ...vals]);
   return r.rows.length ? Number(r.rows[0][0]) - 1 : null;
 }
 
