@@ -585,7 +585,10 @@ function buildChrome() {
   // DB への書き込み（成功したもの）を最終更新として記録する。ローカルファイルは対象外
   db.onLog((e) => { if (!e.error && state.dbName && !state.manual) store.touch(state.dbName, 'updated'); });
   // データが元に戻っても、シートの設定の変更が残っていれば未保存のまま
-  db.onDirty((v) => { setDirty(v || state.settingsDirty); state.dataDirty = v; });
+  db.onDirty((v) => {
+    setDirty(v || state.settingsDirty); state.dataDirty = v;
+    if (v && state.manual) state.manual.edited = true;
+  });
   db.onTx(setTx);
   // タブに戻ってきたら、ファイルがほかのアプリで変更されていないか確かめる
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkExternalChange(); });
@@ -1278,7 +1281,7 @@ const dataOnlyChoice = (value) => ({
  * 組は、データを同じフォルダの .sqlite に置き、.sqlitesheet からはその名前（相対パス）で指す
  */
 function projectChoices(def = null) {
-  const byUrl = !!state.manual?.url && !state.dataDirty;
+  const byUrl = sameAsUrl();
   return [
     { label: tr('.sqlitesheet ファイル（単体）'), value: 'project', primary: def === 'project',
       hint: byUrl ? tr('シートの設定と、データの URL を、このファイル1つに入れます') : tr('データ（DB を埋め込む）とシートの設定を、このファイル1つに入れます') },
@@ -1288,8 +1291,12 @@ function projectChoices(def = null) {
 
 /** 単体の .sqlitesheet で、DB をどう指すか：URL から開いて変更が無ければその URL、それ以外は埋め込む */
 function singleDbMode() {
+  return sameAsUrl() ? { path: new URL(state.manual.url, location.href).href } : { embed: true };
+}
+/** URL から開いて、データがその URL のままか（書き換えたら、どこかに保存した後も URL のデータとは違う） */
+function sameAsUrl() {
   const m = state.manual;
-  return m?.url && !state.dataDirty ? { path: new URL(m.url, location.href).href } : { embed: true };
+  return !!m?.url && !m.edited;
 }
 
 /** 保存の名前の候補（拡張子を除く） */
