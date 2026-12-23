@@ -12,7 +12,7 @@
     "extension": ".sqlitesheet",
     "mediaType": "application/json",
     "schema": "Project",
-    "description": "- 中身は UTF-8 の JSON で、最上位は [`Project`](#project) のオブジェクトです。\n- 開くときは、拡張子ではなく中身で判定します（JSON として読めて `format` が `\"sqlite-sheet\"` なら、プロジェクトのファイル）。\n- `format` と `version` は必須です。`db` と `db_embed` は、どちらか一方だけが必須です。\n- ファイルには、URL だけのキー（`db_name`・`project`・`sheet`・`range`）は書けません。書いてあれば無視して知らせます。\n- 知らないキーは無視します（新しい版で増えたキーを古いアプリで開いても壊れないように）。`version` が知っている版より大きいときは、知らせてから、わかる範囲で開きます。\n- `db` が相対パスなら、**そのファイルの場所**を基準にします（`https://example.com/a/shop.sqlitesheet` の中の `\"db\": \"shop.sqlite\"` は `https://example.com/a/shop.sqlite`）。手元のファイルを開いたときは、ブラウザがパスからファイルを開けないので、その DB ファイルを選んでもらいます。\n- アプリで開いたファイルに上書き保存するときは、DB の指し方をファイルのとおりに保ちます。`db_embed` なら中のデータを書き換え、`db` がパスならデータが変わったときだけその DB ファイルを書き換えます。`db` が URL なら書き換えられないので、`db_embed` に切り替えるか尋ねます\n- 開いたときの「保存するときの名前の候補」は、ファイル名から拡張子を除いたものです（`売上2025.sqlitesheet` → `売上2025`）。",
+    "description": "- 中身は UTF-8 の JSON で、最上位は [`Project`](#project) のオブジェクトです。\n- 開くときは、拡張子ではなく中身で判定します（JSON として読めて `format` が `\"sqlite-sheet\"` なら、プロジェクトのファイル）。\n- `format` と `version` は必須です。`db` と `db_embed` は、どちらか一方だけが必須です。\n- ファイルには、URL だけのキー（`db_name`・`project`・`sheet`・`range`・`card`）は書けません。書いてあれば無視して知らせます。\n- 知らないキーは無視します（新しい版で増えたキーを古いアプリで開いても壊れないように）。`version` が知っている版より大きいときは、知らせてから、わかる範囲で開きます。\n- `db` が相対パスなら、**そのファイルの場所**を基準にします（`https://example.com/a/shop.sqlitesheet` の中の `\"db\": \"shop.sqlite\"` は `https://example.com/a/shop.sqlite`）。手元のファイルを開いたときは、ブラウザがパスからファイルを開けないので、その DB ファイルを選んでもらいます。\n- アプリで開いたファイルに上書き保存するときは、DB の指し方をファイルのとおりに保ちます。`db_embed` なら中のデータを書き換え、`db` がパスならデータが変わったときだけその DB ファイルを書き換えます。`db` が URL なら書き換えられないので、`db_embed` に切り替えるか尋ねます\n- 開いたときの「保存するときの名前の候補」は、ファイル名から拡張子を除いたものです（`売上2025.sqlitesheet` → `売上2025`）。",
     "example": {
       "format": "sqlite-sheet",
       "version": 1,
@@ -71,6 +71,11 @@
             "name": "range", "in": "query", "x-in": "fragment", "x-scope": "state",
             "description": "選んでいる範囲。位置で（`B3:D7`・`B`・`3:5`・`all`）か、列名・キーで（`R[42]C[\"price\"]`）。キーで指せるのは、テーブル（主キーか rowid）と、キーのあるビュー（[`ViewKey`](#viewkey)）。位置は、シートの並べ替え・絞り込み・グループで並べた順で数える。書き方の詳細は README の「選んだ範囲へのリンク」。`sheet` があるときだけ効く。カード表示のシートで範囲が1行に収まっていれば、その行のカードを開く（グループにしていれば、その行のグループのカード）",
             "schema": { "type": "string" }, "example": "B3:D7"
+          },
+          {
+            "name": "card", "in": "query", "x-in": "fragment", "x-scope": "state",
+            "description": "開くカードの行。書き方は `range` の行1つと同じ（キーで `R[42]`、位置で `3`）。シートの `mode` が `table` なら `gallery` に変えてから、その行のカードを開く（グループにしていれば、その行のグループのカード）。行が見つからなければ、知らせて `mode` は変えない。`sheet` があるときだけ効く。`range` と両方あれば `card` を使う",
+            "schema": { "type": "string" }, "example": "R[42]"
           },
           {
             "name": "data", "in": "query", "x-in": "fragment", "deprecated": true, "x-scope": "project",
@@ -264,11 +269,11 @@
     },
     {
       "title": "一緒に書けるキー",
-      "body": "DB の指し方は、`db`・`db_embed`・`project` のどれか1つか、どれも書かない（端末の DB を名前で開く）かです。\n\n| 書いたもの | 開くもの | `db_name` | `sheets` |\n|---|---|---|---|\n| `db_name` だけ | 端末にある、その名前の DB | 必須 | × |\n| `db` | その URL の SQLite ファイル（メモリで開く） | 任意：保存するときの名前の候補 | ○ |\n| `db_embed` | 埋め込んだ DB（メモリで開く） | 任意：同上 | ○ |\n| `project` | その URL の `.sqlitesheet` ファイル | 任意：同上（ファイル名からの候補より優先） | × |\n\n- `db`・`db_embed`・`project` は、2つ以上一緒に書けません\n- `project` と一緒に書けるのは、`db_name`・`sheet`・`#` の後ろの `range` だけです\n- 端末の DB を開くとき（`db_name` だけ）は、`sheets` は書けません。端末の DB の設定は、その端末にあるものを使います\n- `range` は、**`sheet` があるときだけ**効きます。`sheet` が無ければ無視して知らせます\n- 並べ替え・絞り込み・グループ・見せ方は `#` には書きません。シートの設定（[`Sheet`](#sheet) の `sort`・`filter`・`group`・`mode`）です。以前の `#sort`・`#filter`・`#group`・`#agg`・`#aggsort`・`#aggfilter`・`#grouporder` は黙って無視します\n- `#` の後ろでは、`db_embed` と状態を `&` でつなぎます：`#db_embed=…&range=B3`\n- 以前の書き方（`#data=`・`query{n}=`）と新しい書き方を一緒に書いたときは、エラーにします"
+      "body": "DB の指し方は、`db`・`db_embed`・`project` のどれか1つか、どれも書かない（端末の DB を名前で開く）かです。\n\n| 書いたもの | 開くもの | `db_name` | `sheets` |\n|---|---|---|---|\n| `db_name` だけ | 端末にある、その名前の DB | 必須 | × |\n| `db` | その URL の SQLite ファイル（メモリで開く） | 任意：保存するときの名前の候補 | ○ |\n| `db_embed` | 埋め込んだ DB（メモリで開く） | 任意：同上 | ○ |\n| `project` | その URL の `.sqlitesheet` ファイル | 任意：同上（ファイル名からの候補より優先） | × |\n\n- `db`・`db_embed`・`project` は、2つ以上一緒に書けません\n- `project` と一緒に書けるのは、`db_name`・`sheet`・`#` の後ろの `range`・`card` だけです\n- 端末の DB を開くとき（`db_name` だけ）は、`sheets` は書けません。端末の DB の設定は、その端末にあるものを使います\n- `range`・`card` は、**`sheet` があるときだけ**効きます。`sheet` が無ければ無視して知らせます\n- 並べ替え・絞り込み・グループ・見せ方は `#` には書きません。シートの設定（[`Sheet`](#sheet) の `sort`・`filter`・`group`・`mode`）です。以前の `#sort`・`#filter`・`#group`・`#agg`・`#aggsort`・`#aggfilter`・`#grouporder` は黙って無視します\n- `#` の後ろでは、`db_embed` と状態を `&` でつなぎます：`#db_embed=…&range=B3`\n- 以前の書き方（`#data=`・`query{n}=`）と新しい書き方を一緒に書いたときは、エラーにします"
     },
     {
       "title": "読み込みの手順",
-      "body": "1. URL を読み、DB の指し方（`db`・`db_embed`・`project`・`db_name` だけ）を決める。一緒に書けないキーがあればエラー\n2. `project` なら、そのファイルを取得して JSON として読み、ファイルの決まりで検査する。`db` の相対パスはそのファイルの場所を基準に解決する\n3. DB を読み込む。`db` なら取得、`db_embed` なら base64url を戻して deflate-raw を展開する。先頭が `SQLite format 3` でなければエラー\n4. `sheets` を当てる：クエリシートを足し、シートの並びと非表示、列の幅・行の高さ・セルの書式・並べ替え・絞り込み・グループ・見せ方を、その DB の端末側の設定に入れる\n5. `sheet` のシートを開き、`range` を当てる"
+      "body": "1. URL を読み、DB の指し方（`db`・`db_embed`・`project`・`db_name` だけ）を決める。一緒に書けないキーがあればエラー\n2. `project` なら、そのファイルを取得して JSON として読み、ファイルの決まりで検査する。`db` の相対パスはそのファイルの場所を基準に解決する\n3. DB を読み込む。`db` なら取得、`db_embed` なら base64url を戻して deflate-raw を展開する。先頭が `SQLite format 3` でなければエラー\n4. `sheets` を当てる：クエリシートを足し、シートの並びと非表示、列の幅・行の高さ・セルの書式・並べ替え・絞り込み・グループ・見せ方を、その DB の端末側の設定に入れる\n5. `sheet` のシートを開き、`range` か `card` を当てる"
     },
     {
       "title": "エラーの扱い",

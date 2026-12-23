@@ -14,7 +14,7 @@ export const PICKER_TYPES = [{ description: tr('SQLiteシートのプロジェ�
 const TYPES = { table: 't', view: 'v', query: 'q' };
 const TYPE_OF = { t: 'table', v: 'view', q: 'query' };
 /** URL だけのキー（ファイルに書いてあれば無視して知らせる） */
-const URL_ONLY = ['db_name', 'project', 'sheet', 'range'];
+const URL_ONLY = ['db_name', 'project', 'sheet', 'range', 'card'];
 /** 絞り込みの演算子（sources.js の FILTER_OPS と同じ。sources.js は DB を読み込むので、ここでは名前だけ持つ） */
 const FILTER_OP_IDS = ['eq', 'in', 'ne', 'contains', 'starts', 'gt', 'ge', 'lt', 'le', 'null', 'notnull', 'empty'];
 /** 集計行の集計の種類の id */
@@ -263,7 +263,7 @@ export function parseLink(u, base) {
 
   const ways = ['db', 'embed', 'project'].filter((k) => out[k]);
   if (ways.length > 1) return fail(tr('URL には db・db_embed・project のどれか1つしか書けません'));
-  if (out.project && (sheets != null || v.format != null || v.version != null)) return fail(tr('project と一緒に書けるのは db_name・sheet・#（range）だけです'));
+  if (out.project && (sheets != null || v.format != null || v.version != null)) return fail(tr('project と一緒に書けるのは db_name・sheet・#（range・card）だけです'));
   if (!ways.length && sheets != null) return fail(tr('端末の DB を開く URL には sheets を書けません'));
   if (sheets != null) {
     const c = cleanSheets(sheets);

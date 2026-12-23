@@ -126,21 +126,22 @@ const parseUrl = () => project.parseLink(location, BASE);
 //   位置で（A1 形式）：列は A, B…（表示の位置）、行は表示上の行番号（1 から）。セル B3・列 B・行 3・すべて all
 //   名前で（テーブル・キーのあるビュー）：R[キーの値の JSON 配列]C[列名の JSON 文字列]。セル R[42]C["price"]・行 R[42]・列 C["price"]
 //     複合主キーは R[4,"F-010"]、主キーがなければ rowid、ビューはビューのキーの列の順。大カッコは必須（A1 形式とは [ の有無で分かれる）
+// card は開くカード。range の「行1つ」と同じ書き方（R[42] か 3）。シートの設定が表なら、カードに変えてから開く（range と両方あれば card）
 function hashParams() {
   const h = location.hash;
   return new URLSearchParams(!h || h.startsWith('#/') ? '' : h.slice(1));
 }
 
-/** # から選択（range）を読む。?sheet= が無ければ当てない（どのシートに当てるか決まらないので） */
+/** # から選択（range か card）を読む。?sheet= が無ければ当てない（どのシートに当てるか決まらないので） */
 function readHashView() {
-  const p = hashParams();
-  if (p.has('range') && !new URLSearchParams(location.search).has('sheet')) {
+  const p = hashParams(), sheet = new URLSearchParams(location.search).get('sheet');
+  if ((p.has('range') || p.has('card')) && sheet == null) {
     toast(tr('リンクの選択は、開くシート（sheet）が書かれていないので当てませんでした'), 'info', 6000);
     return { sel: null, raw: [] };
   }
-  const sel = p.get('range') ? { range: p.get('range') } : null;
+  const kind = ['card', 'range'].find((k) => p.get(k));
   // 開いたあと、選択を変えるまでは URL に残す
-  return { sel, raw: sel ? [['range', sel.range]] : [] };
+  return kind ? { sel: { [kind]: p.get(kind), sheet }, raw: [[kind, p.get(kind)]] } : { sel: null, raw: [] };
 }
 
 /** # に書く値（読みやすさのため [ ] " , : @ はそのまま） */
@@ -211,6 +212,12 @@ function namedRange() {
   };
   const a = ref(cur), b = ref(ext);
   return a && b ? (a === b ? a : `${a}:${b}`) : null;
+}
+
+/** カードの行 → card の値 { pos: 位置で, key: キーで（キーが無い・URL に書けないなら null） } */
+function cardParams(form) {
+  const k = rowKeyValues(form.row);
+  return { pos: String(form.r + 1), key: k && 'R' + JSON.stringify(k) };
 }
 
 /** s[i] の「[」に対応する「]」の位置（JSON の文字列の中は飛ばす）。無ければ -1 */
@@ -284,10 +291,23 @@ async function rowIndexOfKey(vals) {
   return r.rows.length ? Number(r.rows[0][0]) - 1 : null;
 }
 
-/** リンクの選択（range か cols/rows）を今のグリッドに当てる。当てられたら true */
+/** リンクの選択（range か card）を今のグリッドに当てる。当てられたら true */
 async function applySelection(sel) {
   const g = state.grid;
   if (!g || !sel || !g.cols.length) return false;
+  const rowOf = async (row) => (row == null ? null : Array.isArray(row) ? await rowIndexOfKey(row) : row - 1);
+  const ok = (r) => r != null && r >= 0 && r < g.rowCount;
+  if (sel.card) {
+    const ref = parseRef(sel.card);
+    // 1行だけ。リンクのシートが無くて別のシートを開いたときは、そのシートの設定を変えないように当てない
+    if (!ref || ref.row == null || ref.c != null || keyOfParam(sel.sheet) !== state.key) return false;
+    try {
+      const r = await rowOf(ref.row);
+      if (!ok(r) || state.grid !== g) return false;
+      g.selectRows(r, r); g.ensureVisible(g.cur);
+      return true;
+    } catch { return false; }
+  }
   if (sel.range === 'all') { g.selectAll(); return true; }
   const refs = splitRange(sel.range)?.map(parseRef);
   if (!refs || refs.length > 2 || refs.some((x) => !x)) return false;
@@ -299,8 +319,6 @@ async function applySelection(sel) {
     a = { ...a, c: colIdx(a.c) }; b = { ...b, c: colIdx(b.c) };
   }
   if ((a.row == null) !== (b.row == null) || (a.c == null) !== (b.c == null)) return false; // 両端は同じ形
-  const rowOf = async (row) => (row == null ? null : Array.isArray(row) ? await rowIndexOfKey(row) : row - 1);
-  const ok = (r) => r != null && r >= 0 && r < g.rowCount;
   const okC = (c) => c != null && c >= 0 && c < g.cols.length;
   try {
     if (a.row == null && b.row == null) { // 列だけ
@@ -318,8 +336,8 @@ async function applySelection(sel) {
   } catch { return false; }
 }
 
-/** 開いたリンクの選択から動いたら、URL の # を外す（履歴は増やさない） */
-const selSig = (g) => (g ? JSON.stringify([g.none, g.colSelect, g.rowSelect, g.cur, g.ext]) : '');
+/** 開いたリンクの選択から動いたら、URL の # を外す（履歴は増やさない）。card は行だけを見る（カードの欄を選んでも同じカード） */
+const selSig = (g) => (!g ? '' : JSON.stringify(state.urlView?.raw[0][0] === 'card' ? [g.none, g.cur.r, g.ext.r] : [g.none, g.colSelect, g.rowSelect, g.cur, g.ext]));
 function dropUrlView() {
   if (!state.rangeReady || !state.urlView) return;
   // 行の読み込み後などに同じ選択のまま知らせてくることがあるので、実際に動いたときだけ
@@ -1763,9 +1781,9 @@ async function openLoaded(bytes, { url = null, embed = null, key, name, link = n
   store.setUntrusted(state.dbName, !store.isTrustedHash(hash)); // 外から来た DB は信用しない（前に信用したのと同じ中身の手元のファイルは除く）
   setDirty(false);
   await showDb(null, link?.sheet ?? null);
-  m.initial = projectSnap(); // 閉じると消える変更があるかを、開いたときの設定と比べる
+  m.initial ??= projectSnap(); // 閉じると消える変更があるかを、開いたときの設定と比べる（カードへのリンクなら、カードに変える前に取ってある）
   // 未保存の印は、開いたとき・保存したときの設定と比べる。DB に合わせて消した設定は、保存するまでファイルに書かないので、元に戻しても未保存のまま
-  m.base = fitted ? null : projectSnap();
+  m.base = fitted ? null : m.initial;
   m.ready = true; // ここまでは開いている途中（シートの一覧がまだ前の DB のこともある）なので比べない
   checkSettings();
 }
@@ -1860,12 +1878,12 @@ function refersOtherDb(sql) {
 const SHARE_KEYS = ['type', 'name', 'sql', 'label', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'shownRelations', 'relOrigins', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden'];
 
 /**
- * 「🔗 共有…」と、右クリックの「🔗 リンクを作る…」（withSelection：今の選択も入れる）。
+ * 「🔗 共有…」と、右クリックの「🔗 リンクを作る…」（withSelection：今の選択も入れる）、カードの「🔗」（card：cardParams() の結果。そのカードを入れる）。
  * DB の渡し方・選択の指し方を選ぶと、下のリンクがすぐ変わる。シートの設定は SHARE_KEYS だけ sheets[] に入る。
  * DB は「含めない」（端末の DB を名前で開く）・元のファイルの URL（?db= で開いたとき）・置いたファイルの URL・#db_embed= に埋め込む・
  * 置いたプロジェクトのファイルの URL（?project=）
  */
-async function shareDialog({ withSelection = false } = {}) {
+async function shareDialog({ withSelection = false, card = null } = {}) {
   if (!state.dbName) return;
   if (state.grid && !(await state.grid.flushDraft())) return;
   const fromUrl = state.manual?.kind === 'url' && !!state.manual.url;
@@ -1873,10 +1891,10 @@ async function shareDialog({ withSelection = false } = {}) {
   const name = state.manual ? (state.manual.wanted || state.manual.name) : state.dbName;
   const picked = new Set(state.queries.map((x) => x.name)); // 含めるクエリシート（はじめは全部）
   // 選択を入れるなら今のシートのクエリは外せない
-  const fixedQuery = withSelection && state.key?.[0] === 'q' ? state.key.slice(2) : null;
-  const posRange = withSelection ? rangeParam() : null;
-  const keyRange = withSelection ? namedRange() : null;
-  let selMode = posRange ? 'pos' : keyRange ? 'key' : null;
+  const target = card ? { param: 'card', ...card } : withSelection ? { param: 'range', pos: rangeParam(), key: namedRange() } : null;
+  const fixedQuery = target && state.key?.[0] === 'q' ? state.key.slice(2) : null;
+  // カードはデータが変わってもずれないキーを先に選ぶ
+  let selMode = (card ? ['key', 'pos'] : ['pos', 'key']).find((k) => target?.[k]) ?? null;
   let mode = state.manual?.project ? 'project' : fromUrl ? 'link' : 'embed';
   let embedded = null; // 圧縮した DB（作るのに時間がかかるので一度だけ）
   let url = '';
@@ -1932,13 +1950,16 @@ async function shareDialog({ withSelection = false } = {}) {
       radio('share-mode', 'project', mode, pick, tr('置いたプロジェクトのファイルの URL を指定する'), tr('相手はその .sqlitesheet ファイルの DB とシートの設定で開きます'), { extra: projBox }));
     modeBox.append(el('div.share-label', tr('DB')), ...items);
   }
-  if (withSelection) {
+  if (target) {
     const pick = (v) => { selMode = v; update(); };
-    selBox.append(el('div.share-label', tr('選択範囲の指し方')),
-      radio('share-sel', 'pos', selMode, pick, tr('位置で'), tr('列は A, B…、行は表示上の何行目か。どのシートでも使えます。データが変わるとずれます'), { disabled: !posRange }),
-      radio('share-sel', 'key', selMode, pick, tr('列名・キーで'), keyRange
-        ? tr('列の並びやデータが変わっても同じ所を指します。リンクにキーの値が入ります')
-        : tr('テーブルか、キーのあるビューで、キーの値をリンクに書ける行だけ使えます'), { disabled: !keyRange }));
+    selBox.append(el('div.share-label', card ? tr('カードの行の指し方') : tr('選択範囲の指し方')),
+      radio('share-sel', 'pos', selMode, pick, tr('位置で'), card
+        ? tr('表示上の何行目か。どのシートでも使えます。データが変わるとずれます')
+        : tr('列は A, B…、行は表示上の何行目か。どのシートでも使えます。データが変わるとずれます'), { disabled: !target.pos }),
+      radio('share-sel', 'key', selMode, pick, card ? tr('キーで') : tr('列名・キーで'), !target.key
+        ? tr('テーブルか、キーのあるビューで、キーの値をリンクに書ける行だけ使えます')
+        : card ? tr('データが変わっても同じ行を指します。リンクにキーの値が入ります')
+        : tr('列の並びやデータが変わっても同じ所を指します。リンクにキーの値が入ります'), { disabled: !target.key }));
   }
 
   function renderSheets() {
@@ -1956,15 +1977,14 @@ async function shareDialog({ withSelection = false } = {}) {
       })));
   }
   renderSheets();
-  sheetSel.disabled = withSelection; // 選択を入れるなら今のシート
+  sheetSel.disabled = !!target; // 選択を入れるなら今のシート
 
   async function update() {
     srcBox.hidden = mode !== 'custom';
     projBox.hidden = mode !== 'project';
     queryBox.hidden = mode === 'none' || mode === 'project';
     renderSheets();
-    const key = withSelection ? state.key : sheetSel.value || null;
-    const sel = selMode === 'pos' ? posRange : selMode === 'key' ? keyRange : null;
+    const key = target ? state.key : sheetSel.value || null;
     lead.textContent = mode === 'none'
       ? tr('このリンクに DB は入りません。開いた端末にある同じ名前の DB で、同じシートを開きます')
       : mode === 'project'
@@ -1988,7 +2008,7 @@ async function shareDialog({ withSelection = false } = {}) {
     const src = mode === 'link' ? state.manual.url : mode === 'custom' ? customSrc() : null;
     const proj = mode === 'project' ? customSrc(projInput) : null;
     const noSrc = (mode === 'custom' && !src) || (mode === 'project' && !proj);
-    const hash = sel ? [['range', sel]] : [];
+    const hash = selMode ? [[target.param, target[selMode]]] : [];
     const params = proj ? [['project', proj]] : [...(src ? [['db', src]] : []), ...project.sheetsToParams(sheets)];
     url = noSrc ? '' : location.origin + linkUrl({
       wanted: name, params, key, hash, embed: mode === 'embed' ? embedded.data : null,
@@ -2019,7 +2039,7 @@ async function shareDialog({ withSelection = false } = {}) {
   }
 
   const m = modal([
-    el('h2', withSelection ? tr('🔗 選択範囲へのリンク') : tr('🔗 「{0}」を共有', [name])),
+    el('h2', card ? tr('🔗 このカードへのリンク') : withSelection ? tr('🔗 選択範囲へのリンク') : tr('🔗 「{0}」を共有', [name])),
     lead, modeBox, selBox, queryBox,
     el('label.share-label', tr('はじめに開くシート'), sheetSel),
     out, info, warn,
@@ -2053,13 +2073,13 @@ function urlKind(v) {
   try { u = new URL(v, location.href); } catch { return null; }
   if (!/^https?:$/.test(u.protocol)) return null;
   // このアプリの URL：公開版・検証用など別のオリジンのものでも、パスと引数をこちらで開く。
-  // ?db=・?project=・?sheet=・sheets[…]・queryN=、# の db_embed・data・range のどれかがあるか、同じオリジンで拡張子のないパスならアプリの URL。
+  // ?db=・?project=・?sheet=・sheets[…]・queryN=、# の db_embed・data・range・card のどれかがあるか、同じオリジンで拡張子のないパスならアプリの URL。
   // DB の入っていないリンク（/<DB 名>?sheet=…#range=…）は、この端末の同じ名前の DB を開く
   const hp = new URLSearchParams(u.hash.startsWith('#/') ? '' : u.hash.slice(1));
   const last = u.pathname.split('/').pop();
   const isApp = ['db', 'project', 'sheet'].some((k) => u.searchParams.has(k))
     || [...u.searchParams.keys()].some((k) => /^query\d+$|^sheets\[/.test(k))
-    || ['db_embed', 'data', 'range'].some((k) => hp.has(k))
+    || ['db_embed', 'data', 'range', 'card'].some((k) => hp.has(k))
     || (u.origin === location.origin && u.pathname.startsWith(BASE) && !last.includes('.'));
   return { u, kind: isApp ? 'app' : /\.sqlitesheet$/i.test(u.pathname) ? 'project' : 'db' };
 }
@@ -3245,7 +3265,13 @@ async function showSheet(key, { keepView = true } = {}) {
   const grid = state.grid;
   const placed = fromUrl?.sel ? await applySelection(fromUrl.sel) : false;
   if (state.grid !== grid) return; // 当てている間に別のシートへ移った
-  if (fromUrl?.sel && !placed) toast(tr('リンクの選択範囲が見つかりませんでした（消えたか、絞り込みで隠れています）'));
+  if (fromUrl?.sel && !placed) toast(fromUrl.sel.card ? tr('リンクのカードの行が見つかりませんでした（消えたか、絞り込みで隠れています）') : tr('リンクの選択範囲が見つかりませんでした（消えたか、絞り込みで隠れています）'));
+  // カードへのリンク：シートの設定をカードに変える（自分で「カード」に切り替えたのと同じ）
+  if (placed && fromUrl.sel.card && view.mode !== 'gallery') {
+    if (state.manual && !state.manual.ready) state.manual.initial = projectSnap(); // 開いている途中なら、変える前の設定と比べて未保存の印を付ける
+    view.mode = 'gallery';
+    saveView(key);
+  }
   if (!placed) {
     if (view.pos) state.grid.setPos(view.pos);
     // スマホは開いた直後は何も選ばない（スプレッドシートと同じ）
@@ -3359,6 +3385,7 @@ async function openDetail({ focus = true } = {}) {
       // 欄を選んだら、表の選択をそのセルへ（ツールバーの書式がその欄に効く）
       onFieldSelect: (r, c) => { if (g.none || g.cur.r !== r || g.cur.c !== c || g.colSelect) g.moveTo(r, c, false, { snap: false }); },
       onFieldMenu: (c, anchor) => headerMenu(c, anchor),
+      onLink: () => shareDialog({ card: cardParams(state.detail) }),
     };
     state.detail = new FormView(base, listGrid(), {
       ...own,
