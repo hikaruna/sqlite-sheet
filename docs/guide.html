@@ -1,64 +1,897 @@
 <!DOCTYPE html>
-<html lang="ja"><head><meta charset="utf-8"><title>SQLiteシート早わかり</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.classless.min.css">
-<style>
-:root:root:root{color-scheme:light;--c:#c93218;--ink:#22262c;--l:#dfe2e6;--pico-font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;--pico-font-size:106.25%;--pico-line-height:1.75;--pico-background-color:#fff;--pico-color:var(--ink);--pico-h1-color:var(--ink);--pico-h2-color:var(--ink);--pico-h3-color:var(--ink);--pico-muted-color:#5d6570;--pico-muted-border-color:var(--l);--pico-primary:var(--c);--pico-primary-hover:#96220e;--pico-primary-underline:#c9321855;--pico-code-background-color:#f3f4f5;--pico-code-color:var(--ink)}
-*{min-width:0}body{background:#fff;overflow-x:clip}
-body>header,body>main,body>footer{max-width:1132px;margin:auto;padding:0 16px}
-body>header{padding-top:clamp(32px,6vw,72px)}
-td,tbody th{vertical-align:top}th,td:nth-child(n+3){white-space:nowrap}
-h1{font-size:clamp(2rem,5vw,3.2rem);line-height:1.2}
-h2{font-size:clamp(1.9rem,4vw,2.6rem);line-height:1.2;margin:0;padding-top:clamp(64px,9vw,120px)}
-h3{font-size:clamp(1.3rem,2.6vw,1.65rem);line-height:1.35;margin:0 0 .4rem}
-h1,h2,h3{word-break:auto-phrase;text-wrap:balance}
-p,li{max-width:44em}
-section{margin:0;padding-top:clamp(40px,5vw,68px)}
-section>p{margin:0 0 1.25rem}section>ul{margin-bottom:1.25rem}section>figure+p{margin-top:2.25rem}
-figure{overflow-x:auto}img{display:block;width:100%;border:1px solid var(--l);border-radius:10px}
-section>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:1.75rem;align-items:start;margin-top:1.25rem}
-section>h4{margin:2.25rem 0 .4rem}section>div+p{margin-top:2.25rem}
-figcaption{font-size:.95rem;line-height:1.65}
-header svg{display:block;width:100%;height:auto;margin-top:2rem}
-nav{display:grid;grid-template-columns:2fr 1fr;gap:1rem 2.5rem;border:1px solid var(--l);border-radius:10px;padding:1.5rem 1.75rem;margin-top:2.5rem;scroll-margin-top:1rem}
-nav>h4{grid-column:1/-1;margin:0}nav>section{padding:0}nav ul{display:block;margin:.4rem 0 0!important}nav>section:first-of-type ul{columns:2;column-gap:2.5rem}nav li{display:block;padding:0!important;break-inside:avoid;max-width:none}nav a{display:block;margin:0!important;padding:.3rem 0!important;line-height:1.5;word-break:auto-phrase}
-body>aside{position:fixed;right:16px;bottom:16px;z-index:2}body>aside a{display:block;padding:.35rem .9rem;background:#fff;border:1px solid var(--l);border-radius:99px;box-shadow:0 2px 10px #0002;font-size:.9rem;text-decoration:none}
-article{display:grid;grid-template-rows:subgrid;grid-row:span 6;gap:0;margin:0;padding:0;background:none;box-shadow:none}article>*{margin:0 0 1rem}h4{font-size:1.15rem}pre{margin:0 0 1.25rem}pre code{white-space:pre-wrap;overflow-wrap:anywhere}kbd{font-size:.8em;white-space:nowrap}
-body>footer{padding-block:5rem 3rem;color:var(--pico-muted-color);font-size:.85rem}
-@media(max-width:700px){section>figure img{width:760px;max-width:none}header figure svg{width:760px}section>figure table{width:620px}tbody th{white-space:normal;width:108px}th:first-child{padding-left:0}td:nth-child(2){width:250px}nav{grid-template-columns:1fr;padding:1.25rem}nav>section:first-of-type ul{columns:1}}
-</style></head><body>
-<header><h1>既存の DB を開いて、使って、保存するまで</h1>
-<p>SQLiteシートは、SQLite の DB をスプレッドシートのように扱えるアプリ。サンプルの DB を開き、表を足して保存するまでを追っていく。<a href="https://www.hikaruna.net/sqlite-sheet/">アプリを開く</a></p>
-<figure><svg viewBox="-22 -46 1144 356" role="img" aria-label="手元のファイル、ブラウザのタブ、ブラウザの保存領域の関係。3つとも利用者の端末の中にあり、データはサーバーへ送らない">
-<defs><marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#d9381e"/></marker></defs>
-<rect x="-10" y="-18" width="1120" height="316" rx="18" fill="#f5f7fa" stroke="#22262c" stroke-width="2.5"/><rect x="24" y="-42" width="330" height="48" rx="24" fill="#22262c"/><text x="189" y="-11" text-anchor="middle" font-family="system-ui,sans-serif" font-size="21" font-weight="700" fill="#fff">ぜんぶ、自分の端末の中</text>
-<g fill="#fff" stroke="#22262c" stroke-width="2"><path d="M40 60h190l30 30v150H40z"/><path d="M230 60v30h30" fill="none"/><rect x="420" y="30" width="260" height="240" rx="12"/><path d="M420 72h260" /><path d="M840 90c0-40 220-40 220 0v130c0 40-220 40-220 0z"/><path d="M840 90c0 40 220 40 220 0" fill="none"/></g>
-<g fill="#22262c"><circle cx="440" cy="51" r="5"/><circle cx="457" cy="51" r="5"/><circle cx="474" cy="51" r="5"/></g>
-<g font-family="system-ui,sans-serif" text-anchor="middle" fill="#22262c"><g font-weight="700" font-size="21"><text x="150" y="142">手元のファイル</text><text x="550" y="142">SQLiteシート</text><text x="950" y="165">ブラウザの中</text></g>
-<g font-size="16"><text x="150" y="172">.sqlite</text><text x="150" y="196">.sqlitesheet</text><text x="550" y="172">タブの中で SQLite が動く</text><text x="950" y="192">保存領域</text></g>
-<g font-size="16" font-weight="700" fill="#d9381e"><text x="340" y="112">開く</text><text x="340" y="222">Ctrl+S で保存</text><text x="760" y="138">変更のたびに</text><text x="760" y="200">自動保存</text></g></g>
-<g stroke="#d9381e" stroke-width="3.5" fill="none"><path d="M275 128H408" marker-end="url(#h)"/><path d="M412 190H272" marker-end="url(#h)"/><path d="M694 165H828" marker-start="url(#h)" marker-end="url(#h)"/></g></svg></figure>
-<p>ブラウザだけで動くスタンドアロンアプリ。基本的にネット通信を必要とせず、DB の中身をどこかへ送ることもない。</p>
-<p><small>※ 通信するのは、最初にアプリ本体を読み込むとき、URL から DB を開くとき、セルの画像の URL を「画像で表示」に設定したとき（ファイルを信用して、アクセスを許可した場合だけ）。</small><br><small>※ PWA としてインストールすることもできる。</small></p>
-<nav id="toc" aria-label="目次"><h4>目次</h4><section><strong>基本編</strong><ul><li><a href="#open">既存の DB を開く</a></li><li><a href="#look">見方を変える入口は、列のメニューとバー</a></li><li><a href="#group">グループにまとめる。明細は残したまま</a></li><li><a href="#cardview">1行をカードで見る</a></li><li><a href="#sql">SQL が書ければ、もう使える</a></li><li><a href="#query">クエリをシートにする、ビューにする</a></li><li><a href="#table">テーブルを作成する</a></li><li><a href="#fk">外部キーで、作品とつなぐ</a></li><li><a href="#rows">書き込みは気軽に、戻すのも気軽に</a></li><li><a href="#paste">データはまとめて貼り付ける</a></li><li><a href="#ddl">ここまで全部、SQL でもできる</a></li><li><a href="#save">保存する</a></li><li><a href="#browser">ブラウザに保存すると、手元のアプリのように使える</a></li><li><a href="#share">人に共有する</a></li></ul></section><section><strong>応用編</strong><ul><li><a href="#tx">トランザクションで、試してから確定する</a></li><li><a href="#rel">カードには、関連する行が並ぶ</a></li><li><a href="#input">制約に合わせて、入力欄が変わる</a></li><li><a href="#protect">保護の正体は、トリガー</a></li><li><a href="#hidden">言われないと気づきにくいもの</a></li><li><a href="#view">ビューも、表のように書き換える</a></li></ul></section></nav></header>
-<main><h2>基本編</h2><section id="open"><h3>既存の DB を開く</h3><p>触りながら読めるように、サンプルの DB を用意した。中身は美術館の所蔵品で、表が 9 個とビューが 1 個。ファイルをダウンロードして開くか、URL で直接開くか、好きなほうで。</p><div><article><h4>ファイルを開く</h4><p>まず、サンプルの DB を手元に置く。</p><p><a href="https://www.hikaruna.net/sqlite-sheet/docs/examples/met.sqlite">met.sqlite をダウンロード</a>（約 480 KB）</p><p><a href="https://www.hikaruna.net/sqlite-sheet/">アプリ</a>の「ファイルから開く…」で選ぶか、ドラッグ＆ドロップする。</p><figure><img src="img/filebox.webp" width="780" height="270" alt="ホームの「ファイルから開く…」" loading=lazy></figure><p><small>※ 手元にあるほかの <code>.sqlite</code> も、同じように開ける。</small></p></article><article><h4>URL で開く</h4><p>ブラウザでこの URL を開くだけ。ダウンロードはいらない。</p><pre><code><a href="https://www.hikaruna.net/sqlite-sheet/?db=/sqlite-sheet/docs/examples/met.sqlite&amp;sheet=%E4%BD%9C%E5%93%81">https://www.hikaruna.net/sqlite-sheet/<wbr>?db=/sqlite-sheet/docs/examples/met.sqlite<wbr>&amp;sheet=作品</a></code></pre><p>PWA でインストールした人は、アドレスバーがないので、ホームの検索欄に <code>?</code> 以降を貼り付ける。</p><figure><img src="img/urlbox.webp" width="780" height="270" alt="ホームの検索欄に URL の ? 以降を貼り付けたところ" loading=lazy></figure><p><small>※ DB ファイルは <code>?db=ファイルの URL</code>、<a href="#save">プロジェクトファイル</a>（保存の節で説明する）は <code>?project=ファイルの URL</code>。最初に開くシートは <code>&amp;sheet=シート名</code> で、省いてもよい。ほかのサイトのファイルも、そのサイトが外部からの読み込み（CORS）を許可していれば開ける。</small></p></article></div><p>どちらで開いても、同じ画面になる。ファイルから開いたときは、下のタブで「作品」を選ぶ。</p><figure><img src="img/open.webp" width="1100" height="620" alt="開いた直後の画面" loading=lazy></figure><p><small>※ 許可するまで止まるのは、外部の画像の表示、ほかのデータベースの参照、一部の形式（SVG・WebP・AVIF など）の画像の表示。値が外部に送られたり、細工されたファイルで攻撃されたりするのを防ぐため。</small></p></section><section id="look"><h3>見方を変える入口は、列のメニューとバー</h3><p>並べ替え、絞り込み、集計。SELECT を書かずに、たいていの見方は作れる。1列ずつなら列のメニューから、まとめてならバーから。バーの「並べ替え」では、複数の列に優先順を付けられる。「設定」では、列の表示と集計を一覧で切り替えられる。</p><figure><img src="img/menu.webp" width="1100" height="620" alt="列見出しのメニュー" loading=lazy></figure><p>重ねて使うと、こうなる。見方を変えただけなので、元の表のデータはそのまま。</p><figure><img src="img/grid.webp" width="1100" height="620" alt="絞り込みと並べ替えと集計行を重ねた表" loading=lazy></figure></section><section id="group"><h3>グループにまとめる。明細は残したまま</h3><p>SQL の <code>GROUP BY</code> は、1グループを1行に畳むので、見えるのは集計だけ。それに対して、このアプリの「グループ」は、集計に加えて、中の行も1つずつ確かめられる。同じ値の行を集めてその列のセルを結合し、左端にグループごとの集計を出すので、「種類ごとに何点あるか」と「それはどの作品か」を、1枚で見られる。</p><figure><img src="img/group1.webp" width="1100" height="620" alt="種類でグループにして、件数の多い順に並べた表" loading=lazy></figure><p>列はいくつでも重ねられる。部門と時代の2つを選べば、その組み合わせごとにまとまる。</p><h4>結合したセルを書き換えると、まとめて変わる</h4><p>表記のゆれを直したり、分類の名前を変えたりするときに使える。<code>UPDATE … WHERE 種類 = '絵画'</code> を、セル1つの書き換えで済ませる感覚。戻すときは <kbd>Ctrl+Z</kbd>。</p><figure><img src="img/group2.webp" width="1100" height="480" alt="結合したセルを書き換えているところ" loading=lazy></figure><p><small>※ 絞り込んでいるときは、見えている行だけが変わる。まとめて書き換えられるのはテーブルだけで、ビューやクエリのシートではできない。</small></p></section><section id="cardview"><h3>1行をカードで見る</h3><p>列が多い表や画像のある表は、カードのほうが見やすい。応用編でもう一度使う。</p><figure><img src="img/card.webp" width="1100" height="620" alt="カード表示" loading=lazy></figure></section><section id="sql"><h3>SQL が書ければ、もう使える</h3><p>画面の操作は、あとから覚えればいい。コンソールを開けば、そこはいつもの SQL クライアント。打って、実行して、結果を見る。上には表が出たままなので、列の名前を見ながら書ける。</p><figure><img src="img/console.webp" width="1100" height="620" alt="SQL コンソールと結果" loading=lazy></figure></section><section id="query"><h3>クエリをシートにする、ビューにする</h3><p>何度も見るクエリは、左下の ＋ の「新しいクエリ」に貼る。SQL と結果が1枚のシートになり、直しながら確かめられる。クエリのシートで動くのは SELECT だけ。</p><figure><img src="img/query.webp" width="1100" height="620" alt="クエリのシート" loading=lazy></figure></section><section id="table"><h3>テーブルを作成する</h3><p>所蔵品の「貸出」を記録する表を作る。左下の ＋ から「新しいテーブル」を選び、名前を決める。</p><figure><img src="img/newtable1.webp" width="1100" height="230" alt="左下の ＋ のメニュー" loading=lazy></figure><p>列は、見出しの右端の ＋ から足していく。</p><figure><img src="img/newtable2.webp" width="1100" height="350" alt="列を追加する小窓" loading=lazy></figure></section><section id="fk"><h3>外部キーで、作品とつなぐ</h3><p>どの作品を貸し出すかは、もとからある「作品」の表を参照する。列を足す小窓で、参照先の表を選ぶだけでいい。</p><figure><img src="img/fk1.webp" width="1100" height="350" alt="列を追加する小窓で外部キーを選んだところ" loading=lazy></figure><p>ID だけでは、どの作品か分からない。そこで参照される側の「作品」で、ID に添える列を決めておく。これを<strong>ラベル列</strong>と呼ぶ。決めなければアプリが自動で選ぶ。ここでは「題名」にする。</p><figure><img src="img/fk2.webp" width="1100" height="400" alt="「題名」の列のメニュー" loading=lazy></figure><p>「貸出」の行を足すときは、題名で作品を探して選べる。セルの ▾ か <kbd>Alt+↓</kbd> で開く。</p><figure><img src="img/fk3.webp" width="1100" height="330" alt="参照先の作品を題名で検索しているところ" loading=lazy></figure><p>入れた後も、ID の横に題名が出る。</p><figure><img src="img/fk4.webp" width="1100" height="310" alt="作品の題名が添えられた貸出の表" loading=lazy></figure><h4>細かい設定は、設計パネルで</h4><p>残りの列や CHECK も足して、表を仕上げる。列の型やキーをあとから変えても、データを保ったまま表を作り直してくれる。実行する SQL は、適用の前に確認できる。</p><figure><img src="img/design.webp" width="1100" height="740" alt="テーブルの設計パネル" loading=lazy></figure></section><section id="rows"><h3>書き込みは気軽に、戻すのも気軽に</h3><p>セルに打てば UPDATE、行を足せば INSERT。いちいち確認せず、その場で DB に書き込む。その代わり、データの変更は <kbd>Ctrl+Z</kbd> で元に戻せる。コンソールで実行した UPDATE や DELETE も同じ。</p><figure><img src="img/undo.webp" width="1100" height="370" alt="セルを書き換えたところ" loading=lazy></figure><p><small>※ 表や列の削除のように元に戻せない操作は、実行の前に確認が出る。</small><br><small>※ すぐに書き込みたくないときは、<a href="#tx">トランザクション</a>を使う。まとめて試してから、確定するか取り消すかを選べる（応用編で説明する）。</small></p><p>行を足すには、一番下の ＋ を押す。必須の列がある表では、いったん下書きの行になる。必須の列を埋めて行を離れたときに、INSERT される。</p><figure><img src="img/draft.webp" width="1100" height="310" alt="下書きの行" loading=lazy></figure><h4>値の代わりに、SQL の式を打つ</h4><p>スプレッドシートのように、セルには <code>=</code> で始まる式を打てる。書くのは SQL の式。返却予定を半年後にするなら、日付を数えずに <code>=date('now', '+6 months')</code> と打つ。</p><figure><img src="img/expr1.webp" width="1100" height="230" alt="返却予定に式を打っているところ" loading=lazy></figure><p>行を離れて INSERT されると、式は計算した結果に置き換わる。</p><figure><img src="img/expr2.webp" width="1100" height="230" alt="式が日付になったところ" loading=lazy></figure><p>同じ行のほかの列も、名前で使える。たとえば、あとから返却予定を2週間延ばすなら、そのセルに <code>=date(返却予定, '+14 days')</code> と打つ。</p><p>試し終えたら、<kbd>Ctrl+Z</kbd> で行ごと取り消して次へ進もう。</p><p><small>※ <code>=</code> で始まる文字をそのまま入れたいときは、<code>'=abc</code> のように先頭に <code>'</code> を付ける。</small></p></section><section id="paste"><h3>データはまとめて貼り付ける</h3><p>Excel や Google スプレッドシートでコピーして、下書きの行の始めたい列で <kbd>Ctrl+V</kbd>。足りない行は自動で増える。CSV や TSV のファイルから表ごと作ることもできる。</p><figure><img src="img/paste.webp" width="1100" height="350" alt="5行を貼り付けた表" loading=lazy></figure></section><section id="ddl"><h3>ここまで全部、SQL でもできる</h3><p>テーブルの作成も、行の追加も、コンソールで済ませていい。CREATE も INSERT も ALTER も、コンソールにそのまま打てばいい。</p><figure><img src="img/create.webp" width="1100" height="700" alt="コンソールで CREATE TABLE" loading=lazy></figure><p>逆に、GUI の操作が何をしたかも SQL で確かめられる。</p><figure><img src="img/history.webp" width="1100" height="620" alt="実行履歴に並ぶ INSERT" loading=lazy></figure></section><section id="save"><h3>保存する</h3><p>ここまでの変更が書き込まれたのは、アプリが開いている DB の中だけ。ファイルにはまだ保存されていない。残すべきものは2種類ある。</p><ul><li><strong>データ</strong>　表、行、ビュー。SQLite の中身そのもので、<code>.sqlite</code> に入る。</li><li><strong>シートの設定</strong>　並べ替え、絞り込み、列の幅、クエリのシートなど。SQLite には入れる場所がないので、このアプリ専用の <code>.sqlitesheet</code>（プロジェクトファイル）に入る。</li></ul><p><code>.sqlite</code> だけに保存すると、データは残るが、シートの設定は残らない。だから、何を残したいかで保存先を選ぶ。</p><figure><table><thead><tr><th>保存先</th><th>こんなとき</th><th>データ</th><th>シートの設定</th><th>保存</th></tr></thead><tbody>
-<tr><th>.sqlitesheet と .sqlite の組</th><td><strong>作った見方やクエリを次も使い、DB はほかのツールやプログラムでも使うとき。</strong>データは普通の <code>.sqlite</code> のままなので、これまでどおりほかから開ける。見方だけが隣の <code>.sqlitesheet</code> に入る。保存するときは、2つのファイルの保存先を続けて選ぶ。開くときも、<code>.sqlitesheet</code> を開いてから、対になる <code>.sqlite</code> を選ぶ。</td><td>残る</td><td>残る</td><td>手動</td></tr>
-<tr><th>.sqlitesheet ファイル（単体）</th><td><strong>容量の小さな DB を、シートの設定ごと1つのファイルにしておきたいとき。</strong>DB の写しを中に埋め込むので、元の <code>.sqlite</code> は使わなくなり、その後の変更も入らない。ほかの SQLite ツールでは開けない。</td><td>残る</td><td>残る</td><td>手動</td></tr>
-<tr><th>.sqlite ファイル</th><td><strong>データだけ直したいとき。</strong>既存の DB の中身を少し直す、ほかのプログラムで使う DB を作る、など。並べ替えやクエリのシートは、閉じると消える。</td><td>残る</td><td>残らない</td><td>手動</td></tr>
-<tr><th>ブラウザに保存（OPFS）</th><td><strong>ファイルに書き出して管理したくないとき。</strong>ブラウザの保存領域に入る。変更のたびに自動で保存され、次からはホームの一覧から開ける。ファイルは作られないので、ほかのツールやほかのブラウザからは見えない。</td><td>残る</td><td>残る</td><td>自動</td></tr></tbody></table></figure>
-<figure><img src="img/save.webp" width="1100" height="620" alt="保存先の選択" loading=lazy></figure><p>手元の <code>.sqlite</code> を開いたときは、何を変えたかで決まる。データだけなら、<kbd>Ctrl+S</kbd> で元のファイルにそのまま上書きする。シートの設定も変えていれば、この画面が出て保存先を選べる。そのときも、元のファイルにデータだけを上書きして、設定は残さないという選び方ができる。</p>
-<p><small>※ Chrome と Edge 以外のブラウザは上書きができず、新しいファイルへの書き出しになる。</small></p></section><section id="browser"><h3>ブラウザに保存すると、手元のアプリのように使える</h3><p>保存先に「ブラウザに保存」を選んで名前を付けると、そこからは自動保存になる。セルを直しても、列の幅を変えても、その場で保存される。</p><figure><img src="img/br_saved.webp" width="1100" height="310" alt="ブラウザに保存したあとの画面" loading=lazy></figure><p>保存した DB は、アプリのホーム画面に一覧で並ぶ。次に使うときは、ファイルを探さずにここから開ける。</p><figure><img src="img/br_home.webp" width="1100" height="520" alt="ホームに並ぶ保存した DB と、そのメニュー" loading=lazy></figure><p>「ブラウザに保存」といっても、サーバーに送るわけではない。保存されるのは、いま使っている端末の、このブラウザの中（OPFS という、サイトごとの保存領域）。だから、オフラインでも開けるし、中身がネットに出ることもない。</p>
-<p>その代わり、次の2つに気をつける。</p><ul><li><strong>ほかの端末やブラウザには出てこない</strong>　Chrome で保存した DB は、Edge やスマホのホームには並ばない。移すときはファイルに書き出す。</li><li><strong>サイトデータを消すと、DB も消える</strong>　ブラウザの閲覧データの削除で「Cookie とサイトデータ」を消すと、保存した DB も失われる。大事なものは、ときどきファイルに書き出して控えを取る。</li></ul></section><section id="share"><h3>人に共有する</h3><p>作ったものは、リンクで人に渡せる。「ファイル」メニューの「共有…」を開き、DB の渡し方を選んで「リンクをコピー」。</p><figure><img src="img/share1.webp" width="1100" height="760" alt="共有のリンクを作る画面" loading=lazy></figure><p>受け取った人は、リンクを開くだけでいい。データと一緒に、並べ替えやグループ、クエリのシートも届く。</p><figure><img src="img/share2.webp" width="1100" height="400" alt="受け取った人がリンクを開いた画面" loading=lazy></figure><p>渡すのは、その時点の写し。相手が直しても、こちらの DB は変わらない。渡し方は、DB の大きさで選ぶ。</p>
-<ul><li><strong>小さな DB</strong>　「データごと埋め込む」。リンク1本で済む。</li><li><strong>大きな DB</strong>　外部のサービスにファイルを置き、その URL をリンクに入れる。やり方はこの下で。</li><li><strong>Web に置きたくないとき</strong>　<code>.sqlitesheet</code>（単体）に書き出して、ファイルのまま送る。</li></ul>
-<p><small>※ 画像の入ったこのサンプルを埋め込むと、リンクは約 43 万文字になる。長いリンクはチャットアプリなどで途中で切れ、開けなくなることがある。そんなときは、次の「ファイルを置いて共有する」で。</small><br><small>※ 埋め込んだリンクには、データそのものが入っている。リンクを知っている人は、誰でも中身を見られる。</small></p><h4>大きな DB は、ファイルを置いて共有する</h4><p>外部のサービスにファイルをアップロードし、その URL を「共有…」の画面で指定する。DB が大きくても、リンクは短いまま。</p><ul><li><strong>ふだんは</strong>　<code>.sqlite</code> を置き、「置いたファイルの URL を指定する」を選ぶ。並べ替えやグループ、クエリのシートは、リンクのほうに入る。</li><li><strong>列の幅なども含めて、見た目ごと渡したいとき</strong>　<code>.sqlitesheet</code> を置き、「置いたプロジェクトのファイルの URL を指定する」を選ぶ。組で保存したなら、対になる <code>.sqlite</code> も同じ場所に置く。</li></ul><p><small>※ 指定するのは、ファイルの紹介ページではなく、ファイルそのものを返す URL。</small><br><small>※ 置き場所のサービスが、外部のサイトからの読み込み（CORS）を許可している必要がある。許可していないサービスの共有リンクでは開けない。</small><br><small>※ 公開の場所に置いたファイルは、URL を知っている人なら誰でも取得できる。</small></p><h4>「ここを見て」と、セルを指して渡す</h4><p>セル、範囲、行、列を選んで右クリックし、「リンクを作る…」を選ぶ。指し方を「列名・キーで」にすると、並べ替えや行の追加があっても、同じ所を指し続ける。</p><figure><img src="img/sel1.webp" width="1100" height="420" alt="セルの右クリックメニュー" loading=lazy></figure><h4>見せたい1枚を、カードで渡す</h4><p>作品や商品のように絵になるものは、カードを開いた状態で渡せる。見せたいカードを開いて、上のリンクの印を押す。</p><figure><img src="img/sel2.webp" width="1100" height="330" alt="カードの上のバーにあるリンクのボタン" loading=lazy></figure><p>受け取った人には、表ではなくその1枚が先に目に入る。<a href="https://www.hikaruna.net/sqlite-sheet/?db=/sqlite-sheet/docs/examples/met.sqlite&amp;sheets[0][type]=table&amp;sheets[0][name]=%E4%BD%9C%E5%93%81&amp;sheets[0][label][column]=%E9%A1%8C%E5%90%8D&amp;sheet=%E4%BD%9C%E5%93%81#card=R[36029]">「水月観音菩薩像」のカードを開いてみる</a></p><figure><img src="img/sel3.webp" width="1100" height="620" alt="リンクから開いた作品のカード" loading=lazy></figure><p><small>※ 渡すのがカード1枚でも、「データごと埋め込む」を選ぶと DB 全体がリンクに入る。画像の多い DB では、ファイルを置いて共有するほうが向いている。</small></p></section><h2>応用編</h2><section id="tx"><h3>トランザクションで、試してから確定する</h3><p>ふだんの変更は、その場で書き込まれる。何か所も直すときや、大きな UPDATE を試すときは、トランザクションを始めておく。確定するまでは、いつでも丸ごと取り消せる。</p><figure><img src="img/tx1.webp" width="1100" height="200" alt="ツールバーの砂時計のボタン" loading=lazy></figure><p>始めると、変えたセルに色が付く。画面で直した所も、コンソールの SQL が変えた所も同じ。狙いどおりの行だけが変わったかを、表を見て確かめられる。</p><figure><img src="img/tx2.webp" width="1100" height="560" alt="トランザクションの途中で UPDATE を実行した画面" loading=lazy></figure><p>よければ「確定」、違っていれば「取り消し」。「確定」の後でも、<kbd>Ctrl+Z</kbd> で1つずつ戻せる。</p><p><small>※ コンソールで <code>BEGIN</code> を実行しても始められる。</small><br><small>※ トランザクションの途中では、ファイルに保存できない。先に確定するか、取り消す。</small></p></section><section id="rel"><h3>カードには、関連する行が並ぶ</h3><p>外部キーをたどって、この行を指している行が出る。押せばその行のカードへ進める。</p><figure><img src="img/rel.webp" width="1100" height="700" alt="カードの関連" loading=lazy></figure><div><figure><img src="img/link.webp" width="560" height="380" alt="タグを関連づける小窓" loading=lazy></figure><p>多対多なら、鉛筆の印から相手をチェックで付け外しできる。中間テーブルへの INSERT と DELETE は、アプリがまとめて行う。</p></div></section><section id="input"><h3>制約に合わせて、入力欄が変わる</h3><p>設定はいらない。CHECK と外部キーを読んで決まる。セルの ▾ か <kbd>Alt+↓</kbd> で開く。</p><div><figure><img src="img/in_choice.webp" width="400" height="290" alt="選択肢" loading=lazy><figcaption><code>CHECK (状態 IN ('申請中', …))</code><br>選択肢になる</figcaption></figure><figure><img src="img/in_date.webp" width="400" height="290" alt="日付" loading=lazy><figcaption><code>CHECK (返却予定 IS date(返却予定))</code><br>日付の入力になる</figcaption></figure><figure><img src="img/in_bool.webp" width="400" height="290" alt="チェック" loading=lazy><figcaption><code>CHECK (保険 IN (0,1))</code><br>チェックになる</figcaption></figure><figure><img src="img/in_fk.webp" width="400" height="290" alt="参照先" loading=lazy><figcaption><code>REFERENCES 作品</code><br>名前で検索して選べる</figcaption></figure></div><p>候補から選ばず、セルに直接打ち込んでもよい。自動の入力欄がじゃまなら、列のメニューの「入力の補助…」で「使わない」を選ぶ。</p><figure><img src="img/assist.webp" width="1100" height="430" alt="「入力の補助」のメニュー" loading=lazy></figure><p><small>※ 変わるのは入力のしかただけ。制約は DB が守っているので、「使わない」にしても、CHECK に合わない値は書き込めない。</small></p><p>制約に合わない値を打つと、赤い枠のまま残り、直すまで書き込まれない。<kbd>Esc</kbd> で元の値に戻せる。</p><figure><img src="img/err.webp" width="640" height="290" alt="制約違反のセル" loading=lazy></figure></section><section id="protect"><h3>保護の正体は、トリガー</h3><p>書き換えたくないシートや範囲は、鍵の印から保護できる。保護すると、書き込みを拒否するトリガーが、その DB の中に作られる。だから、画面での入力だけでなく、SQL での書き換えも止まる。<code>.sqlite</code> に保存すれば、ほかのツールで開いたときにも効く。</p><figure><img src="img/prot1.webp" width="1100" height="620" alt="保護したシートを SQL で書き換えようとしたところ" loading=lazy></figure><p><small>※ 権限の管理ではなく、うっかりを防ぐためのもの。DB を書き換えられる人なら、保護を外したり、トリガーを消したりできる。</small></p><p>自分でトリガーを書くときは、シートのタブのメニューの「トリガー…」から。AFTER INSERT などの雛形を選んで作れて、一覧、編集、削除もここでできる。</p><figure><img src="img/trig1.webp" width="1100" height="420" alt="シートのタブのメニュー" loading=lazy></figure><p><small>※ 保護のために作られたトリガーは、この一覧には出ない。見たいときは、コンソールで <code>sqlite_schema</code> を引くと、<code>protect_</code> で始まる名前で並んでいる。</small></p></section><section id="hidden"><h3>言われないと気づきにくいもの</h3><ul>
-<li><strong>グループのまとめ書き</strong>　結合されたセルを書き換えると、見えている同じグループの行が全部変わる。</li>
-<li><strong>ほかの DB と JOIN</strong>　ブラウザに保存した別の DB を <code>DB名.表名</code> で読める（読み取り専用）。</li>
-<li><strong>正規表現</strong>　<code>REGEXP</code>、<code>regexp_replace</code> などが使える。ただし、このアプリが用意している関数なので、DB の中には入らない。ビューやトリガーに使うと、ほかのツールでは DB は開けても、そのビューを見たりトリガーが動いたりしたときに「no such function」のエラーになる。ほかのツールでも使う DB では、ビューやトリガーに入れないほうがいい。</li></ul></section><section id="view"><h3>ビューも、表のように書き換える</h3><p>ビューのセルも、テーブルと同じように直接書き換えられるようにできる。</p><p>これはアプリ独自のしくみではなく、SQLite の機能を使っている。SQLite のビューは、そのままでは読み取り専用。ただし <strong>INSTEAD OF トリガー</strong>を付けると、ビューへの INSERT・UPDATE・DELETE を受け取って、代わりに実行する SQL を決めておける（<a href="https://www.sqlite.org/lang_createtrigger.html">SQLite の公式ドキュメント</a>、英語）。アプリでビューのセルを書き換えると、このトリガーが動く。</p>
-<p>例として、「貸出」に作品の題名を並べたビューを、書き換えられるようにする。</p><pre><code>CREATE VIEW v_貸出 AS
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>SQLiteSheet ガイド</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@picocss/pico@2/css/pico.classless.min.css">
+  <style>
+    :root:root:root {
+      color-scheme: light;
+      --c: #c93218;
+      --ink: #22262c;
+      --l: #dfe2e6;
+      --pico-font-family: system-ui, -apple-system, "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif;
+      --pico-font-size: 106.25%;
+      --pico-line-height: 1.75;
+      --pico-background-color: #fff;
+      --pico-color: var(--ink);
+      --pico-h1-color: #767b84;
+      --pico-h2-color: var(--ink);
+      --pico-h3-color: var(--ink);
+      --pico-muted-color: #5d6570;
+      --pico-muted-border-color: var(--l);
+      --pico-primary: var(--c);
+      --pico-primary-hover: #96220e;
+      --pico-primary-underline: #c9321855;
+      --pico-code-background-color: #f3f4f5;
+      --pico-code-color: var(--ink);
+    }
+    * {
+      min-width: 0;
+    }
+    body {
+      background: #fff;
+      overflow-x: clip;
+    }
+    body > header,
+    body > main,
+    body > footer {
+      max-width: 1132px;
+      margin: auto;
+      padding: 0 16px;
+    }
+    body > header {
+      padding-top: clamp(16px, 3vw, 32px);
+    }
+    td,
+    tbody th {
+      vertical-align: top;
+    }
+    th,
+    td:nth-child(n + 3) {
+      white-space: nowrap;
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(1.1rem, 2.4vw, 1.4rem);
+      font-weight: 300;
+      text-align: center;
+    }
+    h2 {
+      font-size: clamp(1.9rem, 4vw, 2.6rem);
+      line-height: 1.2;
+      margin: 0;
+      padding-top: clamp(64px, 9vw, 120px);
+    }
+    h2 + p {
+      margin-top: 1.25rem;
+    }
+    main > h2:first-child {
+      padding-top: clamp(32px, 4vw, 48px);
+    }
+    h3 {
+      font-size: clamp(1.3rem, 2.6vw, 1.65rem);
+      line-height: 1.35;
+      margin: 0 0 0.4rem;
+    }
+    h1,
+    h2,
+    h3 {
+      word-break: auto-phrase;
+      text-wrap: balance;
+    }
+    p,
+    li {
+      max-width: 44em;
+    }
+    section {
+      margin: 0;
+      padding-top: clamp(40px, 5vw, 68px);
+    }
+    section > p {
+      margin: 0 0 1.25rem;
+    }
+    section > ul {
+      margin-bottom: 1.25rem;
+    }
+    section > figure + p {
+      margin-top: 2.25rem;
+    }
+    figure {
+      overflow-x: auto;
+    }
+    img {
+      display: block;
+      width: 100%;
+      border: 1px solid var(--l);
+      border-radius: 10px;
+    }
+    section > div {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+      gap: 1.75rem;
+      align-items: start;
+      margin-top: 1.25rem;
+    }
+    section > h4 {
+      margin: 2.25rem 0 0.4rem;
+    }
+    section > div + p {
+      margin-top: 2.25rem;
+    }
+    figcaption {
+      font-size: 0.95rem;
+      line-height: 1.65;
+    }
+    main > figure svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      margin-top: 2rem;
+    }
+    html {
+      --bar: 48px;
+      --side: 0px;
+      scroll-padding-top: var(--bar);
+    }
+    body {
+      padding-top: var(--bar);
+    }
+    body > div:first-child {
+      position: fixed;
+      inset: 0 0 auto var(--side);
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 40px 1fr 40px;
+      align-items: center;
+      height: var(--bar);
+      padding: 0 8px;
+      background: #fff;
+      color: #767b84;
+    }
+    body > div > button {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      margin: 0;
+      padding: 0;
+      background: none;
+      color: inherit;
+      border: 0;
+    }
+    body > div > button:hover {
+      color: var(--ink);
+    }
+    nav {
+      display: block;
+      position: fixed;
+      inset: 0 auto 0 0;
+      width: min(320px, 85vw);
+      height: auto;
+      margin: 0;
+      padding: 1.25rem 1rem;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      background: #fff;
+      border: 0;
+      border-right: 1px solid var(--l);
+      font-size: 0.9rem;
+    }
+    nav::backdrop {
+      background: #0005;
+    }
+    nav ul {
+      display: block;
+      margin: 0 !important;
+    }
+    nav > ul > li > a {
+      font-weight: 600;
+    }
+    nav ul ul {
+      padding-left: 0.9rem;
+    }
+    nav li {
+      display: block;
+      padding: 0 !important;
+    }
+    nav a {
+      display: block;
+      margin: 0 !important;
+      padding: 0.4rem 0.75rem !important;
+      border-radius: 6px;
+      line-height: 1.45;
+      word-break: auto-phrase;
+      color: var(--ink);
+      text-decoration: none;
+    }
+    nav a:hover {
+      background: #f3f4f5;
+    }
+    nav a[aria-current] {
+      background: #fbeeeb;
+      color: var(--c);
+      font-weight: 600;
+    }
+    [role="separator"] {
+      display: none;
+    }
+    /* 目次の幅は、本文が2段組みを保てる幅（892px）を残せるところまで */
+    @media (min-width: 1092px) {
+      :root {
+        --side: clamp(200px, var(--toc, 268px), 100vw - 892px);
+      }
+      body {
+        padding-left: var(--side);
+      }
+      nav {
+        width: var(--side);
+      }
+      [role="separator"] {
+        display: block;
+        position: fixed;
+        inset: 0 auto 0 calc(var(--side) - 5px);
+        z-index: 2;
+        width: 9px;
+        cursor: col-resize;
+        touch-action: none;
+      }
+      [role="separator"]:is(:hover, :focus-visible, :active) {
+        background: linear-gradient(90deg, #0000 3px, var(--c) 3px 6px, #0000 6px);
+        outline: 0;
+      }
+      :root[data-toc="closed"] {
+        --side: 0px;
+      }
+      :root[data-toc="closed"] :is(nav, [role="separator"]) {
+        display: none;
+      }
+    }
+    @media (max-width: 1091px) {
+      nav:not(:popover-open) {
+        display: none;
+      }
+    }
+    article {
+      display: grid;
+      grid-template-rows: subgrid;
+      grid-row: span 6;
+      gap: 0;
+      margin: 0;
+      padding: 0;
+      background: none;
+      box-shadow: none;
+    }
+    article > * {
+      margin: 0 0 1rem;
+    }
+    h4 {
+      font-size: 1.15rem;
+    }
+    pre {
+      margin: 0 0 1.25rem;
+    }
+    pre code {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    kbd {
+      font-size: 0.8em;
+      white-space: nowrap;
+    }
+    body > footer {
+      padding-block: 5rem 3rem;
+      color: var(--pico-muted-color);
+      font-size: 0.85rem;
+    }
+    @media (max-width: 700px) {
+      section > figure img {
+        width: 760px;
+        max-width: none;
+      }
+      main > figure svg {
+        width: 760px;
+      }
+      section > figure table {
+        width: 620px;
+      }
+      tbody th {
+        white-space: normal;
+        width: 108px;
+      }
+      th:first-child {
+        padding-left: 0;
+      }
+      td:nth-child(2) {
+        width: 250px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div>
+    <button popovertarget="toc" aria-controls="toc" aria-label="目次" title="目次"><svg width="18" height="18" viewBox="0 0 18 18" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 4h14M2 9h14M2 14h14"/></svg></button>
+    <h1>SQLiteSheet ガイド</h1>
+  </div>
+  <header>
+    <p>SQLiteSheet は、SQLite の DB をスプレッドシートのように見て、書き換えられるアプリ。このガイドでは、美術館の所蔵品の DB を題材に、開いて見るところから、書き込み、保存して渡すまでを、ケーススタディで紹介する。<a href="https://www.hikaruna.net/sqlite-sheet/">アプリを開く</a></p>
+    <nav id="toc" popover aria-label="目次">
+      <ul>
+        <li><a href="#about">SQLiteSheet とは</a></li>
+        <li><a href="#read">DB を見る</a>
+          <ul>
+            <li><a href="#open">既存の DB を開く</a></li>
+            <li><a href="#look">並べ替え・絞り込み・集計</a></li>
+            <li><a href="#group">グループにまとめる</a></li>
+            <li><a href="#cardview">カードで見る</a></li>
+            <li><a href="#sql">SQL を実行する</a></li>
+            <li><a href="#query">クエリのシートとビュー</a></li>
+          </ul>
+        </li>
+        <li><a href="#write">DB を書く</a>
+          <ul>
+            <li><a href="#table">テーブルを作成する</a></li>
+            <li><a href="#fk">外部キーとラベル列</a></li>
+            <li><a href="#design">設計パネルで仕上げる</a></li>
+            <li><a href="#rows">書き込みと取り消し</a></li>
+            <li><a href="#paste">まとめて貼り付ける</a></li>
+            <li><a href="#ddl">SQL での操作と実行履歴</a></li>
+          </ul>
+        </li>
+        <li><a href="#output">DB を保存する・渡す</a>
+          <ul>
+            <li><a href="#save">保存する</a></li>
+            <li><a href="#browser">ブラウザに保存する</a></li>
+            <li><a href="#share">リンクで共有する</a></li>
+          </ul>
+        </li>
+        <li><a href="#advanced">応用編</a>
+          <ul>
+            <li><a href="#tx">トランザクション</a></li>
+            <li><a href="#rel">カードの関連</a></li>
+            <li><a href="#input">入力の補助</a></li>
+            <li><a href="#protect">保護とトリガー</a></li>
+            <li><a href="#view">編集できるビュー</a></li>
+            <li><a href="#join">ほかの DB との JOIN</a></li>
+            <li><a href="#regexp">正規表現</a></li>
+          </ul>
+        </li>
+      </ul>
+    </nav>
+  </header>
+  <main>
+    <h2 id="about">SQLiteSheet とは</h2>
+    <p>ブラウザだけで動くスタンドアロンアプリ。SQLite もブラウザのタブの中で動くので、基本的にネット通信を必要とせず、DB の中身をどこかへ送ることもない。</p>
+    <figure>
+      <svg viewBox="-22 -46 1144 356" role="img" aria-label="手元のファイル、ブラウザのタブ、ブラウザの保存領域の関係。3つとも利用者の端末の中にあり、データはサーバーへ送らない">
+        <defs>
+          <marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M0 0L10 5L0 10z" fill="#d9381e"/>
+          </marker>
+        </defs>
+        <rect x="-10" y="-18" width="1120" height="316" rx="18" fill="#f5f7fa" stroke="#22262c" stroke-width="2.5"/>
+        <rect x="24" y="-42" width="330" height="48" rx="24" fill="#22262c"/>
+        <text x="189" y="-11" text-anchor="middle" font-family="system-ui,sans-serif" font-size="21" font-weight="700" fill="#fff">ぜんぶ、自分の端末の中</text>
+        <g fill="#fff" stroke="#22262c" stroke-width="2">
+          <path d="M40 60h190l30 30v150H40z"/>
+          <path d="M230 60v30h30" fill="none"/>
+          <rect x="420" y="30" width="260" height="240" rx="12"/>
+          <path d="M420 72h260" />
+          <path d="M840 90c0-40 220-40 220 0v130c0 40-220 40-220 0z"/>
+          <path d="M840 90c0 40 220 40 220 0" fill="none"/>
+        </g>
+        <g fill="#22262c">
+          <circle cx="440" cy="51" r="5"/>
+          <circle cx="457" cy="51" r="5"/>
+          <circle cx="474" cy="51" r="5"/>
+        </g>
+        <g font-family="system-ui,sans-serif" text-anchor="middle" fill="#22262c">
+          <g font-weight="700" font-size="21">
+            <text x="150" y="142">手元のファイル</text>
+            <text x="550" y="142">SQLiteSheet</text>
+            <text x="950" y="165">ブラウザの中</text>
+          </g>
+          <g font-size="16">
+            <text x="150" y="172">.sqlite</text>
+            <text x="150" y="196">.sqlitesheet</text>
+            <text x="550" y="172">タブの中で SQLite が動く</text>
+            <text x="950" y="192">保存領域</text>
+          </g>
+          <g font-size="16" font-weight="700" fill="#d9381e">
+            <text x="340" y="112">開く</text>
+            <text x="340" y="222">Ctrl+S で保存</text>
+            <text x="760" y="138">変更のたびに</text>
+            <text x="760" y="200">自動保存</text>
+          </g>
+        </g>
+        <g stroke="#d9381e" stroke-width="3.5" fill="none">
+          <path d="M275 128H408" marker-end="url(#h)"/>
+          <path d="M412 190H272" marker-end="url(#h)"/>
+          <path d="M694 165H828" marker-start="url(#h)" marker-end="url(#h)"/>
+        </g>
+      </svg>
+    </figure>
+    <p><small>※ 通信するのは、最初にアプリ本体を読み込むとき、URL から DB を開くとき、セルの画像の URL を「画像で表示」に設定したとき（ファイルを信用して、アクセスを許可した場合だけ）。</small><br><small>※ PWA としてインストールすることもできる。</small></p>
+    <h2 id="read">DB を見る</h2>
+    <section id="open">
+      <h3>既存の DB を開く</h3>
+      <p>触りながら読めるように、サンプルの DB を用意した。中身は美術館の所蔵品で、表が 9 個とビューが 1 個。ファイルをダウンロードして開くか、URL で直接開くか、好きなほうで。</p>
+      <div>
+        <article>
+          <h4>ファイルを開く</h4>
+          <p>まず、サンプルの DB を手元に置く。</p>
+          <p><a href="https://www.hikaruna.net/sqlite-sheet/docs/examples/met.sqlite">met.sqlite をダウンロード</a>（約 480 KB）</p>
+          <p><a href="https://www.hikaruna.net/sqlite-sheet/">アプリ</a>の「ファイルから開く…」で選ぶか、ドラッグ＆ドロップする。</p>
+          <figure>
+            <img src="img/filebox.webp" width="780" height="270" alt="ホームの「ファイルから開く…」" loading=lazy>
+          </figure>
+          <p><small>※ 手元にあるほかの <code>.sqlite</code> も、同じように開ける。</small></p>
+        </article>
+        <article>
+          <h4>URL で開く</h4>
+          <p>ブラウザでこの URL を開くだけ。ダウンロードはいらない。</p>
+          <pre><code><a href="https://www.hikaruna.net/sqlite-sheet/?db=/sqlite-sheet/docs/examples/met.sqlite&amp;sheet=%E4%BD%9C%E5%93%81">https://www.hikaruna.net/sqlite-sheet/<wbr>?db=/sqlite-sheet/docs/examples/met.sqlite<wbr>&amp;sheet=作品</a></code></pre>
+          <p>PWA でインストールした人は、アドレスバーがないので、ホームの検索欄に <code>?</code> 以降を貼り付ける。</p>
+          <figure>
+            <img src="img/urlbox.webp" width="780" height="270" alt="ホームの検索欄に URL の ? 以降を貼り付けたところ" loading=lazy>
+          </figure>
+          <p><small>※ DB ファイルは <code>?db=ファイルの URL</code>、<a href="#save">プロジェクトファイル</a>（保存の節で説明する）は <code>?project=ファイルの URL</code>。最初に開くシートは <code>&amp;sheet=シート名</code> で、省いてもよい。ほかのサイトのファイルも、そのサイトが外部からの読み込み（CORS）を許可していれば開ける。</small></p>
+        </article>
+      </div>
+      <p>どちらで開いても、同じ画面になる。ファイルから開いたときは、下のタブで「作品」を選ぶ。</p>
+      <figure>
+        <img src="img/open.webp" width="1100" height="620" alt="開いた直後の画面" loading=lazy>
+      </figure>
+      <p><small>※ 許可するまで止まるのは、外部の画像の表示、ほかのデータベースの参照、一部の形式（SVG・WebP・AVIF など）の画像の表示。値が外部に送られたり、細工されたファイルで攻撃されたりするのを防ぐため。</small></p>
+    </section>
+    <section id="look">
+      <h3>並べ替え・絞り込み・集計</h3>
+      <p>並べ替え、絞り込み、集計。SELECT を書かずに、たいていの見方は作れる。1列ずつなら列のメニューから、まとめてならバーから。バーの「並べ替え」では、複数の列に優先順を付けられる。「設定」では、列の表示と集計を一覧で切り替えられる。</p>
+      <figure>
+        <img src="img/menu.webp" width="1100" height="620" alt="列見出しのメニュー" loading=lazy>
+      </figure>
+      <p>重ねて使うと、こうなる。見方を変えただけなので、元の表のデータはそのまま。</p>
+      <figure>
+        <img src="img/grid.webp" width="1100" height="620" alt="絞り込みと並べ替えと集計行を重ねた表" loading=lazy>
+      </figure>
+    </section>
+    <section id="group">
+      <h3>グループにまとめる</h3>
+      <p>SQL の <code>GROUP BY</code> は、1グループを1行に畳むので、見えるのは集計だけ。それに対して、このアプリの「グループ」は、集計に加えて、中の行も1つずつ確かめられる。同じ値の行を集めてその列のセルを結合し、左端にグループごとの集計を出すので、「種類ごとに何点あるか」と「それはどの作品か」を、1枚で見られる。</p>
+      <figure>
+        <img src="img/group1.webp" width="1100" height="620" alt="種類でグループにして、件数の多い順に並べた表" loading=lazy>
+      </figure>
+      <p>列はいくつでも重ねられる。部門と時代の2つを選べば、その組み合わせごとにまとまる。</p>
+      <h4>結合したセルを書き換えると、まとめて変わる</h4>
+      <p>表記のゆれを直したり、分類の名前を変えたりするときに使える。<code>UPDATE … WHERE 種類 = '絵画'</code> を、セル1つの書き換えで済ませる感覚。戻すときは <kbd>Ctrl+Z</kbd>。</p>
+      <figure>
+        <img src="img/group2.webp" width="1100" height="480" alt="結合したセルを書き換えているところ" loading=lazy>
+      </figure>
+      <p><small>※ 絞り込んでいるときは、見えている行だけが変わる。まとめて書き換えられるのはテーブルだけで、ビューやクエリのシートではできない。</small></p>
+    </section>
+    <section id="cardview">
+      <h3>カードで見る</h3>
+      <p>カードは、1行を1枚で見る表示。列が多い表や画像のある表は、カードのほうが見やすい。応用編でもう一度使う。</p>
+      <figure>
+        <img src="img/card.webp" width="1100" height="620" alt="カード表示" loading=lazy>
+      </figure>
+    </section>
+    <section id="sql">
+      <h3>SQL を実行する</h3>
+      <p>画面の操作は、あとから覚えればいい。コンソールを開けば、そこはいつもの SQL クライアント。打って、実行して、結果を見る。上には表が出たままなので、列の名前を見ながら書ける。</p>
+      <figure>
+        <img src="img/console.webp" width="1100" height="620" alt="SQL コンソールと結果" loading=lazy>
+      </figure>
+    </section>
+    <section id="query">
+      <h3>クエリのシートとビュー</h3>
+      <p>何度も見るクエリは、左下の ＋ の「新しいクエリ」に貼る。SQL と結果が1枚のシートになり、直しながら確かめられる。クエリのシートで動くのは SELECT だけ。</p>
+      <figure>
+        <img src="img/query.webp" width="1100" height="620" alt="クエリのシート" loading=lazy>
+      </figure>
+    </section>
+    <h2 id="write">DB を書く</h2>
+    <section id="table">
+      <h3>テーブルを作成する</h3>
+      <p>所蔵品の「貸出」を記録する表を作る。左下の ＋ から「新しいテーブル」を選び、名前を決める。</p>
+      <figure>
+        <img src="img/newtable1.webp" width="1100" height="230" alt="左下の ＋ のメニュー" loading=lazy>
+      </figure>
+      <p>列は、見出しの右端の ＋ から足していく。</p>
+      <figure>
+        <img src="img/newtable2.webp" width="1100" height="350" alt="列を追加する小窓" loading=lazy>
+      </figure>
+    </section>
+    <section id="fk">
+      <h3>外部キーとラベル列</h3>
+      <p>どの作品を貸し出すかは、もとからある「作品」の表を参照する。列を足す小窓で、参照先の表を選ぶだけでいい。</p>
+      <figure>
+        <img src="img/fk1.webp" width="1100" height="350" alt="列を追加する小窓で外部キーを選んだところ" loading=lazy>
+      </figure>
+      <p>ID だけでは、どの作品か分からない。そこで参照される側の「作品」で、ID に添える列を決めておく。これを「ラベル列」と呼ぶ。決めなければアプリが自動で選ぶ。ここでは「題名」にする。</p>
+      <figure>
+        <img src="img/fk2.webp" width="1100" height="400" alt="「題名」の列のメニュー" loading=lazy>
+      </figure>
+      <p>「貸出」の行を足すときは、題名で作品を探して選べる。セルの ▾ か <kbd>Alt+↓</kbd> で開く。</p>
+      <figure>
+        <img src="img/fk3.webp" width="1100" height="330" alt="参照先の作品を題名で検索しているところ" loading=lazy>
+      </figure>
+      <p>入れた後も、ID の横に題名が出る。</p>
+      <figure>
+        <img src="img/fk4.webp" width="1100" height="310" alt="作品の題名が添えられた貸出の表" loading=lazy>
+      </figure>
+    </section>
+    <section id="design">
+      <h3>設計パネルで仕上げる</h3>
+      <p>残りの列や CHECK も足して、表を仕上げる。列の型やキーをあとから変えても、データを保ったまま表を作り直してくれる。実行する SQL は、適用の前に確認できる。</p>
+      <figure>
+        <img src="img/design.webp" width="1100" height="740" alt="テーブルの設計パネル" loading=lazy>
+      </figure>
+    </section>
+    <section id="rows">
+      <h3>書き込みと取り消し</h3>
+      <p>セルに打てば UPDATE、行を足せば INSERT。いちいち確認せず、その場で DB に書き込む。その代わり、データの変更は <kbd>Ctrl+Z</kbd> で元に戻せる。コンソールで実行した UPDATE や DELETE も同じ。</p>
+      <figure>
+        <img src="img/undo.webp" width="1100" height="370" alt="セルを書き換えたところ" loading=lazy>
+      </figure>
+      <p><small>※ 表や列の削除のように元に戻せない操作は、実行の前に確認が出る。</small><br><small>※ すぐに書き込みたくないときは、<a href="#tx">トランザクション</a>を使う。まとめて試してから、確定するか取り消すかを選べる（応用編で説明する）。</small></p>
+      <p>行を足すには、一番下の ＋ を押す。必須の列がある表では、いったん下書きの行になる。必須の列を埋めて行を離れたときに、INSERT される。</p>
+      <figure>
+        <img src="img/draft.webp" width="1100" height="310" alt="下書きの行" loading=lazy>
+      </figure>
+      <h4>値の代わりに、SQL の式を打つ</h4>
+      <p>スプレッドシートのように、セルには <code>=</code> で始まる式を打てる。書くのは SQL の式。返却予定を半年後にするなら、日付を数えずに <code>=date('now', '+6 months')</code> と打つ。</p>
+      <figure>
+        <img src="img/expr1.webp" width="1100" height="230" alt="返却予定に式を打っているところ" loading=lazy>
+      </figure>
+      <p>行を離れて INSERT されると、式は計算した結果に置き換わる。</p>
+      <figure>
+        <img src="img/expr2.webp" width="1100" height="230" alt="式が日付になったところ" loading=lazy>
+      </figure>
+      <p>同じ行のほかの列も、名前で使える。たとえば、あとから返却予定を2週間延ばすなら、そのセルに <code>=date(返却予定, '+14 days')</code> と打つ。</p>
+      <p>試し終えたら、<kbd>Ctrl+Z</kbd> で行ごと取り消して次へ進もう。</p>
+      <p><small>※ <code>=</code> で始まる文字をそのまま入れたいときは、<code>'=abc</code> のように先頭に <code>'</code> を付ける。</small></p>
+    </section>
+    <section id="paste">
+      <h3>まとめて貼り付ける</h3>
+      <p>Excel や Google スプレッドシートでコピーして、下書きの行の始めたい列で <kbd>Ctrl+V</kbd>。足りない行は自動で増える。CSV や TSV のファイルから表ごと作ることもできる。</p>
+      <figure>
+        <img src="img/paste.webp" width="1100" height="350" alt="5行を貼り付けた表" loading=lazy>
+      </figure>
+    </section>
+    <section id="ddl">
+      <h3>SQL での操作と実行履歴</h3>
+      <p>テーブルの作成も、行の追加も、コンソールで済ませていい。CREATE も INSERT も ALTER も、コンソールにそのまま打てばいい。</p>
+      <figure>
+        <img src="img/create.webp" width="1100" height="700" alt="コンソールで CREATE TABLE" loading=lazy>
+      </figure>
+      <p>逆に、GUI の操作が何をしたかも SQL で確かめられる。</p>
+      <figure>
+        <img src="img/history.webp" width="1100" height="620" alt="実行履歴に並ぶ INSERT" loading=lazy>
+      </figure>
+    </section>
+    <h2 id="output">DB を保存する・渡す</h2>
+    <section id="save">
+      <h3>保存する</h3>
+      <p>ここまでの変更が書き込まれたのは、アプリが開いている DB の中だけ。ファイルにはまだ保存されていない。残すべきものは2種類ある。</p>
+      <ul>
+        <li>データ：表、行、ビュー。SQLite の中身そのもので、<code>.sqlite</code> に入る。</li>
+        <li>シートの設定：並べ替え、絞り込み、列の幅、クエリのシートなど。SQLite には入れる場所がないので、このアプリ専用の <code>.sqlitesheet</code>（プロジェクトファイル）に入る。</li>
+      </ul>
+      <p><code>.sqlite</code> だけに保存すると、データは残るが、シートの設定は残らない。だから、何を残したいかで保存先を選ぶ。</p>
+      <figure>
+        <table>
+          <thead>
+            <tr>
+              <th>保存先</th>
+              <th>こんなとき</th>
+              <th>データ</th>
+              <th>シートの設定</th>
+              <th>保存</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>.sqlitesheet と .sqlite の組</th>
+              <td>作った見方やクエリを次も使い、DB はほかのツールやプログラムでも使うとき。データは普通の <code>.sqlite</code> のままなので、これまでどおりほかから開ける。見方だけが隣の <code>.sqlitesheet</code> に入る。保存するときは、2つのファイルの保存先を続けて選ぶ。開くときも、<code>.sqlitesheet</code> を開いてから、対になる <code>.sqlite</code> を選ぶ。</td>
+              <td>残る</td>
+              <td>残る</td>
+              <td>手動</td>
+            </tr>
+            <tr>
+              <th>.sqlitesheet ファイル（単体）</th>
+              <td>容量の小さな DB を、シートの設定ごと1つのファイルにしておきたいとき。DB の写しを中に埋め込むので、元の <code>.sqlite</code> は使わなくなり、その後の変更も入らない。ほかの SQLite ツールでは開けない。</td>
+              <td>残る</td>
+              <td>残る</td>
+              <td>手動</td>
+            </tr>
+            <tr>
+              <th>.sqlite ファイル</th>
+              <td>データだけ直したいとき。既存の DB の中身を少し直す、ほかのプログラムで使う DB を作る、など。並べ替えやクエリのシートは、閉じると消える。</td>
+              <td>残る</td>
+              <td>残らない</td>
+              <td>手動</td>
+            </tr>
+            <tr>
+              <th>ブラウザに保存（OPFS）</th>
+              <td>ファイルに書き出して管理したくないとき。ブラウザの保存領域に入る。変更のたびに自動で保存され、次からはホームの一覧から開ける。ファイルは作られないので、ほかのツールやほかのブラウザからは見えない。</td>
+              <td>残る</td>
+              <td>残る</td>
+              <td>自動</td>
+            </tr>
+          </tbody>
+        </table>
+      </figure>
+      <figure>
+        <img src="img/save.webp" width="1100" height="620" alt="保存先の選択" loading=lazy>
+      </figure>
+      <p>手元の <code>.sqlite</code> を開いたときは、何を変えたかで決まる。データだけなら、<kbd>Ctrl+S</kbd> で元のファイルにそのまま上書きする。シートの設定も変えていれば、この画面が出て保存先を選べる。そのときも、元のファイルにデータだけを上書きして、設定は残さないという選び方ができる。</p>
+      <p><small>※ Chrome と Edge 以外のブラウザは上書きができず、新しいファイルへの書き出しになる。</small></p>
+    </section>
+    <section id="browser">
+      <h3>ブラウザに保存する</h3>
+      <p>保存先に「ブラウザに保存」を選んで名前を付けると、そこからは自動保存になる。セルを直しても、列の幅を変えても、その場で保存される。</p>
+      <figure>
+        <img src="img/br_saved.webp" width="1100" height="310" alt="ブラウザに保存したあとの画面" loading=lazy>
+      </figure>
+      <p>保存した DB は、アプリのホーム画面に一覧で並ぶ。次に使うときは、ファイルを探さずにここから開ける。</p>
+      <figure>
+        <img src="img/br_home.webp" width="1100" height="520" alt="ホームに並ぶ保存した DB と、そのメニュー" loading=lazy>
+      </figure>
+      <p>「ブラウザに保存」といっても、サーバーに送るわけではない。保存されるのは、いま使っている端末の、このブラウザの中（OPFS という、サイトごとの保存領域）。だから、オフラインでも開けるし、中身がネットに出ることもない。</p>
+      <p>その代わり、次の2つに気をつける。</p>
+      <ul>
+        <li>ほかの端末やブラウザには出てこない。Chrome で保存した DB は、Edge やスマホのホームには並ばない。移すときはファイルに書き出す。</li>
+        <li>サイトデータを消すと、DB も消える。ブラウザの閲覧データの削除で「Cookie とサイトデータ」を消すと、保存した DB も失われる。大事なものは、ときどきファイルに書き出して控えを取る。</li>
+      </ul>
+    </section>
+    <section id="share">
+      <h3>リンクで共有する</h3>
+      <p>作ったものは、リンクで人に渡せる。「ファイル」メニューの「共有…」を開き、DB の渡し方を選んで「リンクをコピー」。</p>
+      <figure>
+        <img src="img/share1.webp" width="1100" height="760" alt="共有のリンクを作る画面" loading=lazy>
+      </figure>
+      <p>受け取った人は、リンクを開くだけでいい。データと一緒に、並べ替えやグループ、クエリのシートも届く。</p>
+      <figure>
+        <img src="img/share2.webp" width="1100" height="400" alt="受け取った人がリンクを開いた画面" loading=lazy>
+      </figure>
+      <p>渡すのは、その時点の写し。相手が直しても、こちらの DB は変わらない。渡し方は、DB の大きさで選ぶ。</p>
+      <ul>
+        <li>小さな DB：「データごと埋め込む」。リンク1本で済む。</li>
+        <li>大きな DB：外部のサービスにファイルを置き、その URL をリンクに入れる。やり方はこの下で。</li>
+        <li>Web に置きたくないとき：<code>.sqlitesheet</code>（単体）に書き出して、ファイルのまま送る。</li>
+      </ul>
+      <p><small>※ 画像の入ったこのサンプルを埋め込むと、リンクは約 43 万文字になる。長いリンクはチャットアプリなどで途中で切れ、開けなくなることがある。そんなときは、次の「ファイルを置いて共有する」で。</small><br><small>※ 埋め込んだリンクには、データそのものが入っている。リンクを知っている人は、誰でも中身を見られる。</small></p>
+      <h4>大きな DB は、ファイルを置いて共有する</h4>
+      <p>外部のサービスにファイルをアップロードし、その URL を「共有…」の画面で指定する。DB が大きくても、リンクは短いまま。</p>
+      <ul>
+        <li>ふだんは <code>.sqlite</code> を置き、「置いたファイルの URL を指定する」を選ぶ。並べ替えやグループ、クエリのシートは、リンクのほうに入る。</li>
+        <li>列の幅なども含めて、見た目ごと渡したいときは、<code>.sqlitesheet</code> を置き、「置いたプロジェクトのファイルの URL を指定する」を選ぶ。組で保存したなら、対になる <code>.sqlite</code> も同じ場所に置く。</li>
+      </ul>
+      <p><small>※ 指定するのは、ファイルの紹介ページではなく、ファイルそのものを返す URL。</small><br><small>※ 置き場所のサービスが、外部のサイトからの読み込み（CORS）を許可している必要がある。許可していないサービスの共有リンクでは開けない。</small><br><small>※ 公開の場所に置いたファイルは、URL を知っている人なら誰でも取得できる。</small></p>
+      <h4>「ここを見て」と、セルを指して渡す</h4>
+      <p>セル、範囲、行、列を選んで右クリックし、「リンクを作る…」を選ぶ。指し方を「列名・キーで」にすると、並べ替えや行の追加があっても、同じ所を指し続ける。</p>
+      <figure>
+        <img src="img/sel1.webp" width="1100" height="420" alt="セルの右クリックメニュー" loading=lazy>
+      </figure>
+      <h4>見せたい1枚を、カードで渡す</h4>
+      <p>作品や商品のように絵になるものは、カードを開いた状態で渡せる。見せたいカードを開いて、上のリンクの印を押す。</p>
+      <figure>
+        <img src="img/sel2.webp" width="1100" height="330" alt="カードの上のバーにあるリンクのボタン" loading=lazy>
+      </figure>
+      <p>受け取った人には、表ではなくその1枚が先に目に入る。<a href="https://www.hikaruna.net/sqlite-sheet/?db=/sqlite-sheet/docs/examples/met.sqlite&amp;sheets[0][type]=table&amp;sheets[0][name]=%E4%BD%9C%E5%93%81&amp;sheets[0][label][column]=%E9%A1%8C%E5%90%8D&amp;sheet=%E4%BD%9C%E5%93%81#card=R[36029]">「水月観音菩薩像」のカードを開いてみる</a></p>
+      <figure>
+        <img src="img/sel3.webp" width="1100" height="620" alt="リンクから開いた作品のカード" loading=lazy>
+      </figure>
+      <p><small>※ 渡すのがカード1枚でも、「データごと埋め込む」を選ぶと DB 全体がリンクに入る。画像の多い DB では、ファイルを置いて共有するほうが向いている。</small></p>
+    </section>
+    <h2 id="advanced">応用編</h2>
+    <p>知っておくと便利な機能を、1つずつ取り上げる。気になるところだけ読んでもいい。</p>
+    <section id="tx">
+      <h3>トランザクション</h3>
+      <p>ふだんの変更は、その場で書き込まれる。何か所も直すときや、大きな UPDATE を試すときは、トランザクションを始めておく。確定するまでは、いつでも丸ごと取り消せる。</p>
+      <figure>
+        <img src="img/tx1.webp" width="1100" height="200" alt="ツールバーの砂時計のボタン" loading=lazy>
+      </figure>
+      <p>始めると、変えたセルに色が付く。画面で直した所も、コンソールの SQL が変えた所も同じ。狙いどおりの行だけが変わったかを、表を見て確かめられる。</p>
+      <figure>
+        <img src="img/tx2.webp" width="1100" height="560" alt="トランザクションの途中で UPDATE を実行した画面" loading=lazy>
+      </figure>
+      <p>よければ「確定」、違っていれば「取り消し」。「確定」の後でも、<kbd>Ctrl+Z</kbd> で1つずつ戻せる。</p>
+      <p><small>※ コンソールで <code>BEGIN</code> を実行しても始められる。</small><br><small>※ トランザクションの途中では、ファイルに保存できない。先に確定するか、取り消す。</small></p>
+    </section>
+    <section id="rel">
+      <h3>カードの関連</h3>
+      <p>カードには、外部キーをたどって、この行を指している行も並ぶ。押せばその行のカードへ進める。</p>
+      <figure>
+        <img src="img/rel.webp" width="1100" height="700" alt="カードの関連" loading=lazy>
+      </figure>
+      <div>
+        <figure>
+          <img src="img/link.webp" width="560" height="380" alt="タグを関連づける小窓" loading=lazy>
+        </figure>
+        <p>多対多なら、鉛筆の印から相手をチェックで付け外しできる。中間テーブルへの INSERT と DELETE は、アプリがまとめて行う。</p>
+      </div>
+    </section>
+    <section id="input">
+      <h3>入力の補助</h3>
+      <p>セルの入力欄は、列の制約に合わせて変わる。設定はいらない。CHECK と外部キーを読んで決まる。セルの ▾ か <kbd>Alt+↓</kbd> で開く。</p>
+      <div>
+        <figure>
+          <img src="img/in_choice.webp" width="400" height="290" alt="選択肢" loading=lazy>
+          <figcaption><code>CHECK (状態 IN ('申請中', …))</code><br>選択肢になる</figcaption>
+        </figure>
+        <figure>
+          <img src="img/in_date.webp" width="400" height="290" alt="日付" loading=lazy>
+          <figcaption><code>CHECK (返却予定 IS date(返却予定))</code><br>日付の入力になる</figcaption>
+        </figure>
+        <figure>
+          <img src="img/in_bool.webp" width="400" height="290" alt="チェック" loading=lazy>
+          <figcaption><code>CHECK (保険 IN (0,1))</code><br>チェックになる</figcaption>
+        </figure>
+        <figure>
+          <img src="img/in_fk.webp" width="400" height="290" alt="参照先" loading=lazy>
+          <figcaption><code>REFERENCES 作品</code><br>名前で検索して選べる</figcaption>
+        </figure>
+      </div>
+      <p>候補から選ばず、セルに直接打ち込んでもよい。自動の入力欄がじゃまなら、列のメニューの「入力の補助…」で「使わない」を選ぶ。</p>
+      <figure>
+        <img src="img/assist.webp" width="1100" height="430" alt="「入力の補助」のメニュー" loading=lazy>
+      </figure>
+      <p><small>※ 変わるのは入力のしかただけ。制約は DB が守っているので、「使わない」にしても、CHECK に合わない値は書き込めない。</small></p>
+      <p>制約に合わない値を打つと、赤い枠のまま残り、直すまで書き込まれない。<kbd>Esc</kbd> で元の値に戻せる。</p>
+      <figure>
+        <img src="img/err.webp" width="640" height="290" alt="制約違反のセル" loading=lazy>
+      </figure>
+    </section>
+    <section id="protect">
+      <h3>保護とトリガー</h3>
+      <p>書き換えたくないシートや範囲は、鍵の印から保護できる。保護すると、書き込みを拒否するトリガーが、その DB の中に作られる。だから、画面での入力だけでなく、SQL での書き換えも止まる。<code>.sqlite</code> に保存すれば、ほかのツールで開いたときにも効く。</p>
+      <figure>
+        <img src="img/prot1.webp" width="1100" height="620" alt="保護したシートを SQL で書き換えようとしたところ" loading=lazy>
+      </figure>
+      <p><small>※ 権限の管理ではなく、うっかりを防ぐためのもの。DB を書き換えられる人なら、保護を外したり、トリガーを消したりできる。</small></p>
+      <p>自分でトリガーを書くときは、シートのタブのメニューの「トリガー…」から。AFTER INSERT などの雛形を選んで作れて、一覧、編集、削除もここでできる。</p>
+      <figure>
+        <img src="img/trig1.webp" width="1100" height="420" alt="シートのタブのメニュー" loading=lazy>
+      </figure>
+      <p><small>※ 保護のために作られたトリガーは、この一覧には出ない。見たいときは、コンソールで <code>sqlite_schema</code> を引くと、<code>protect_</code> で始まる名前で並んでいる。</small></p>
+    </section>
+    <section id="view">
+      <h3>編集できるビュー</h3>
+      <p>ビューのセルも、テーブルと同じように直接書き換えられるようにできる。</p>
+      <p>これはアプリ独自のしくみではなく、SQLite の機能を使っている。SQLite のビューは、そのままでは読み取り専用。ただし INSTEAD OF トリガーを付けると、ビューへの INSERT・UPDATE・DELETE を受け取って、代わりに実行する SQL を決めておける（<a href="https://www.sqlite.org/lang_createtrigger.html">SQLite の公式ドキュメント</a>、英語）。アプリでビューのセルを書き換えると、このトリガーが動く。</p>
+      <p>例として、「貸出」に作品の題名を並べたビューを、書き換えられるようにする。</p>
+      <pre><code>CREATE VIEW v_貸出 AS
 SELECT 貸出.貸出ID, 作品.題名, 貸出.貸出先, 貸出.状態, 貸出.返却予定
 FROM 貸出 JOIN 作品 USING (作品ID)</code></pre>
-<p>必要な設定は2つ。</p>
-<ul><li><strong>トリガー</strong>　元の表を書き換える SQL を、INSTEAD OF トリガーとして書く。</li><li><strong>キー</strong>　ビューの行を1つに決める列を、アプリに教える。簡単なクエリなら自動で判別されるので、このビューでは何もしなくていい（<code>貸出ID</code> がキーになる）。</li></ul>
-<h4>トリガーを1つ書く</h4><p>ビューのタブを右クリックして「トリガー…」を開き、「＋ INSTEAD OF UPDATE」を押す。枠は用意されるので、中身の UPDATE を書く。</p><figure><img src="img/view1.webp" width="1100" height="500" alt="INSTEAD OF UPDATE トリガーを書いているところ" loading=lazy></figure><h4>書き換えてみる</h4><p>保存すると、ビューのセルがそのまま編集できるようになる。「状態」を変えると、元の「貸出」の表が書き換わる。<kbd>Ctrl+Z</kbd> でも戻せる。</p><figure><img src="img/view2.webp" width="1100" height="520" alt="ビューの状態の列を書き換えているところ" loading=lazy></figure><p>行を足したいなら INSTEAD OF INSERT、消したいなら INSTEAD OF DELETE のトリガーも書く。書いた操作だけができるので、「状態は変えられるが、行は消せない」という画面も作れる。</p><h4>うまく書き込めないとき</h4><p>ビューのタブを右クリックして「設計…」を開くと、何ができて、何が足りないかが出ている。</p><figure><img src="img/view3.webp" width="1100" height="560" alt="ビューの設計パネル" loading=lazy></figure><p><small>※ 同じ表を2回使うビューなどでは、キーが自動で見つからない。そのときは、設計パネルの「キー」で列を指定する。</small><br><small>※ トリガーは DB の中に残る。ほかのツールからビューに UPDATE しても、同じように働く。</small><br><small>※ ホームの「✨ サンプル」の「編集できるビュー」で、できあがったものを試せる。</small></p></section></main>
-<aside><a href="#toc">↑ 目次</a></aside>
-<footer>画面は2026年12月23日ごろの版。使った DB はアプリのサンプル「美術館の所蔵品」と同じ中身で、作品の画像と情報はメトロポリタン美術館のオープンアクセスによる。貸出のデータは架空。</footer></body></html>
+      <p>必要な設定は2つ。</p>
+      <ul>
+        <li>トリガー：元の表を書き換える SQL を、INSTEAD OF トリガーとして書く。</li>
+        <li>キー：ビューの行を1つに決める列を、アプリに教える。簡単なクエリなら自動で判別されるので、このビューでは何もしなくていい（<code>貸出ID</code> がキーになる）。</li>
+      </ul>
+      <h4>トリガーを1つ書く</h4>
+      <p>ビューのタブを右クリックして「トリガー…」を開き、「＋ INSTEAD OF UPDATE」を押す。枠は用意されるので、中身の UPDATE を書く。</p>
+      <figure>
+        <img src="img/view1.webp" width="1100" height="500" alt="INSTEAD OF UPDATE トリガーを書いているところ" loading=lazy>
+      </figure>
+      <h4>書き換えてみる</h4>
+      <p>保存すると、ビューのセルがそのまま編集できるようになる。「状態」を変えると、元の「貸出」の表が書き換わる。<kbd>Ctrl+Z</kbd> でも戻せる。</p>
+      <figure>
+        <img src="img/view2.webp" width="1100" height="520" alt="ビューの状態の列を書き換えているところ" loading=lazy>
+      </figure>
+      <p>行を足したいなら INSTEAD OF INSERT、消したいなら INSTEAD OF DELETE のトリガーも書く。書いた操作だけができるので、「状態は変えられるが、行は消せない」という画面も作れる。</p>
+      <h4>うまく書き込めないとき</h4>
+      <p>ビューのタブを右クリックして「設計…」を開くと、何ができて、何が足りないかが出ている。</p>
+      <figure>
+        <img src="img/view3.webp" width="1100" height="560" alt="ビューの設計パネル" loading=lazy>
+      </figure>
+      <p><small>※ 同じ表を2回使うビューなどでは、キーが自動で見つからない。そのときは、設計パネルの「キー」で列を指定する。</small><br><small>※ トリガーは DB の中に残る。ほかのツールからビューに UPDATE しても、同じように働く。</small><br><small>※ ホームの「✨ サンプル」の「編集できるビュー」で、できあがったものを試せる。</small></p>
+    </section>
+    <section id="join">
+      <h3>ほかの DB との JOIN</h3>
+      <p>ブラウザに保存した別の DB の表を、<code>DB名.表名</code> で読める（読み取り専用）。開いている DB の表と JOIN できる。</p>
+    </section>
+    <section id="regexp">
+      <h3>正規表現</h3>
+      <p><code>REGEXP</code>、<code>regexp_replace</code> などが使える。</p>
+      <p>ただし、このアプリが用意している関数なので、DB の中には入らない。ビューやトリガーに使うと、ほかのツールでは DB は開けても、そのビューを見たりトリガーが動いたりしたときに「no such function」のエラーになる。ほかのツールでも使う DB では、ビューやトリガーに入れないほうがいい。</p>
+    </section>
+  </main>
+  <div role="separator" aria-orientation="vertical" aria-label="目次の幅" aria-controls="toc" tabindex="0" title="ドラッグで幅を変える。ダブルクリックで元の幅に戻す"></div>
+  <footer>画面は2026年12月23日ごろの版。使った DB はアプリのサンプル「美術館の所蔵品」と同じ中身で、作品の画像と情報はメトロポリタン美術館のオープンアクセスによる。貸出のデータは架空。</footer>
+  <script>
+    {
+      const toc = document.getElementById('toc');
+      const links = [...toc.querySelectorAll('a')];
+      const targets = links.map(a => document.getElementById(a.hash.slice(1)));
+      let current;
+      // 読んでいる節の項目に印を付ける。目次の中で隠れていれば、見える位置まで目次を送る
+      const mark = () => {
+        const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+        const tops = targets.map(t => t.getBoundingClientRect().top);
+        let i = atEnd ? tops.length - 1 : tops.findLastIndex(top => top <= 120);
+        // 終わりのほうの短い節は上端まで送れないので、目次で選んだ節が見えていれば、それを優先する
+        if (atEnd) {
+          const chosen = links.findIndex(a => a.hash === location.hash);
+          if (tops[chosen] > 0) i = chosen;
+        }
+        const next = links[i];
+        if (next === current) return;
+        current?.removeAttribute('aria-current');
+        next?.setAttribute('aria-current', 'location');
+        current = next;
+        reveal();
+      };
+      const reveal = () => {
+        if (!current) return;
+        const a = current.getBoundingClientRect(), box = toc.getBoundingClientRect();
+        if (a.top < box.top || a.bottom > box.bottom) toc.scrollTop += a.top - box.top - box.height / 2;
+      };
+      addEventListener('scroll', mark, { passive: true });
+      addEventListener('resize', mark);
+      addEventListener('hashchange', mark);
+      toc.addEventListener('toggle', reveal);
+
+      // 広い画面では目次を左に固定し、開閉と幅を覚えておく。狭い画面では popover として重ねて出す
+      const root = document.documentElement;
+      const button = document.querySelector('[popovertarget]');
+      const handle = document.querySelector('[role=separator]');
+      const wide = matchMedia('(min-width:1092px)');
+      const load = () => { try { return JSON.parse(localStorage.getItem('guide-toc')) ?? {}; } catch { return {}; } };
+      const state = load();
+      const save = () => { try { localStorage.setItem('guide-toc', JSON.stringify(state)); } catch { /* 覚えられなくても使える */ } };
+      const apply = () => {
+        if (state.closed) root.dataset.toc = 'closed'; else delete root.dataset.toc;
+        if (state.width) root.style.setProperty('--toc', `${state.width}px`); else root.style.removeProperty('--toc');
+        // 広い画面で popovertarget が残っていると、固定の目次まで popover として開いてしまう
+        if (wide.matches) {
+          button.removeAttribute('popovertarget');
+          button.setAttribute('aria-expanded', String(!state.closed));
+          handle.setAttribute('aria-valuenow', Math.round(toc.offsetWidth));
+        } else {
+          button.setAttribute('popovertarget', 'toc');
+          button.removeAttribute('aria-expanded');
+        }
+        mark();
+        reveal();
+      };
+      // 本文の幅が変わると高さも変わるので、読んでいた所が画面の上端に残るように送り直す
+      const keepPlace = change => {
+        const y = 60, box = document.querySelector('main').getBoundingClientRect();
+        const el = scrollY && document.elementFromPoint(box.x + box.width / 2, y);
+        const before = el && el.getBoundingClientRect();
+        change();
+        if (!before?.height) return;
+        const after = el.getBoundingClientRect();
+        scrollBy(0, after.top + after.height * (y - before.top) / before.height - y);
+      };
+      const resize = width => {
+        state.width = width && Math.round(Math.max(200, Math.min(width, 480, innerWidth - 892)));
+        keepPlace(apply);
+      };
+      button.addEventListener('click', () => {
+        if (!wide.matches) return;
+        state.closed = !state.closed;
+        keepPlace(apply);
+        save();
+      });
+      handle.addEventListener('pointerdown', e => { e.preventDefault(); handle.setPointerCapture(e.pointerId); });
+      handle.addEventListener('pointermove', e => { if (handle.hasPointerCapture(e.pointerId)) resize(e.clientX); });
+      handle.addEventListener('lostpointercapture', save);
+      handle.addEventListener('dblclick', () => { resize(null); save(); });
+      handle.addEventListener('keydown', e => {
+        const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+        if (!step) return;
+        e.preventDefault();
+        resize(toc.offsetWidth + step);
+        save();
+      });
+      wide.addEventListener('change', () => { if (toc.matches(':popover-open')) toc.hidePopover(); apply(); });
+      toc.addEventListener('click', e => { if (e.target.closest('a') && toc.matches(':popover-open')) toc.hidePopover(); });
+      apply();
+    }
+  </script>
+</body>
+</html>
