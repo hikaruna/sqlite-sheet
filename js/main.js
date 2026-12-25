@@ -3241,7 +3241,7 @@ async function showSheet(key, { keepView = true } = {}) {
         const sql = state.queries.find((x) => x.name === name)?.sql || 'SELECT 1';
         state.source = await new QuerySource(`${state.dbName}/${key}`, sql, view, (t) => project.readInputs(state.dbName, 't:' + t)).init();
       }
-      // 元が外部キーの列の、参照先のラベル（ビューのセルの表示 col.fk と、絞り込みの候補 col.filterFk に使う）
+      // 元が外部キーの列の、参照先のラベル（ビューとクエリのセルの表示 col.fk と、絞り込みの候補 col.filterFk に使う）
       state.source.labelCols = await labelColumns(state.source.columns.filter((c) => c.filterFk).map((c) => c.filterFk));
     }
   } catch (e) {
@@ -5027,7 +5027,7 @@ function gridHooks(kind) {
     onBlobEdit: (r, c) => blobMenu(r, c),
     onBlobView: (r, c) => viewBlob(r, c),
     onProtectedEdit: (prots) => toast(tr('🔒 {0}（{1}）', [prots[0].note || tr('保護されています'), describe(state.model, prots[0])])),
-    // 外部キーの列（表の列と、出どころが外部キーのビューの列）なら参照先へ
+    // 外部キーの列（表の列と、出どころが外部キーのビュー・クエリの列）なら参照先へ
     onCellCtrlClick: (r, c, row) => {
       const col = state.source.columns[c];
       if (!col?.fk || row.values[c] == null) return false;
