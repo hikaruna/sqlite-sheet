@@ -17,6 +17,8 @@
     { "type": "table", "name": "シラバス" },
     { "type": "view", "name": "v_授業" },
     { "type": "view", "name": "v_シラバス" },
-    { "type": "view", "name": "v_担当" }
+    { "type": "view", "name": "v_担当" },
+    { "type": "query", "name": "商品と分類", "sql": "SELECT i.id, i.name, i.category_id, c.id AS 分類id, c.name AS 分類\nFROM item AS i JOIN category AS c ON c.id = i.category_id" },
+    { "type": "query", "name": "分類ごとの件数", "sql": "SELECT category_id, count(*) AS 件数\nFROM item GROUP BY category_id" }
   ]
 }

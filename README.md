@@ -15,6 +15,7 @@
 - **設計パネル（⚙ 設計）**：列の型・NOT NULL・DEFAULT・CHECK・COLLATE・生成列、**複合 PRIMARY KEY、複数の UNIQUE、複数列の FOREIGN KEY（ON DELETE/UPDATE）**、表の CHECK、`STRICT` / `WITHOUT ROWID` / `AUTOINCREMENT`、インデックス
   - ALTER TABLE でできない変更（型やキーの変更など）も、データを保ったまま公式手順でテーブルを作り直して反映。実行前に SQL を確認できます
 - **外部キーが見える**：参照先の名前をセルに併記、`Alt+↓` で参照先から選択、`Ctrl+クリック` で参照先へジャンプ、列メニューから JOIN 済みのクエリを作成
+  - **クエリのシートでも**：値が元の表の列そのままの列なら、参照先の名前とジャンプ、カードの「関連」（その行を外部キーで指している行）が使えます。設定は要りません。式の列や、`UNION`・再帰の `WITH` などを使うクエリでは出ません
 - **SQL コンソール（`Ctrl+\``）**：GUI でできないことは SQL で。GUI が発行した SQL もすべて「実行履歴」に残ります
 - **正規表現の関数**：`REGEXP` 演算子、`regexp_like(文字列, パターン)`、`regexp_substr(文字列, パターン)`、`regexp_capture(文字列, パターン[, グループ番号])`、`regexp_replace(文字列, パターン, 置換)`。名前と引数の順は [sqlean-regexp](https://github.com/nalgeon/sqlean/blob/main/docs/regexp.md) に合わせ、パターンは JavaScript の正規表現（`u` フラグ付き）で解釈します
   ```sql
