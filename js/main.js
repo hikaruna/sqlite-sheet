@@ -1876,7 +1876,7 @@ function refersOtherDb(sql) {
 
 
 // 共有のリンクに入れるシートの設定（列の幅などは長くなるので入れない。書き出したプロジェクトのファイルには入る）
-const SHARE_KEYS = ['type', 'name', 'sql', 'label', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'shownRelations', 'relOrigins', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden'];
+const SHARE_KEYS = ['type', 'name', 'sql', 'label', 'sort', 'filter', 'mode', 'hidden', 'hiddenRelations', 'shownRelations', 'relOrigins', 'cardHiddenRelations', 'summary', 'group', 'viewKey', 'viewColumns', 'inputs', 'sheetHidden'];
 
 /**
  * 「🔗 共有…」と、右クリックの「🔗 リンクを作る…」（withSelection：今の選択も入れる）、カードの「🔗」（card：cardParams() の結果。そのカードを入れる）。
@@ -3068,15 +3068,15 @@ async function renameSchema({ fromTable, toTable, cols }) {
       v.hiddenRelations = v.hiddenRelations.map(([rt, c]) => (rt === fromTable ? [toTable, renCols(c)] : [rt, c]));
       saveRels('t:' + t);
     }
-    // ビューのシートの関連の設定・教えた出どころ [ビューの列, 表, 列] も
+    // ビュー・クエリのシートの関連の設定・教えた出どころ [ビュー・クエリの列, 表, 列] も
     const fixRel = ([vc, rt, c]) => (rt === fromTable ? [vc, toTable, renCols(c)] : [vc, rt, c]);
-    for (const vk of state.objects.filter((o) => o.type !== 'table').map((o) => 'v:' + o.name)) {
+    const traced = [...state.objects.filter((o) => o.type !== 'table').map((o) => 'v:' + o.name), ...state.queries.map((x) => 'q:' + x.name)];
+    for (const vk of traced) {
       const v = viewOf(vk);
       const hit = (list) => list?.some((r) => r.length === 3 && r[1] === fromTable);
-      if (!hit(v.hiddenRelations) && !hit(v.shownRelations) && !hit(v.relOrigins)) continue;
+      if (!['hiddenRelations', 'shownRelations', 'relOrigins', 'cardHiddenRelations'].some((k) => hit(v[k]))) continue;
       v.hiddenRelations = (v.hiddenRelations || []).map((r) => (r.length === 3 ? fixRel(r) : r));
-      v.shownRelations = (v.shownRelations || []).map(fixRel);
-      v.relOrigins = (v.relOrigins || []).map(fixRel);
+      for (const k of ['shownRelations', 'relOrigins', 'cardHiddenRelations']) v[k] = (v[k] || []).map(fixRel);
       saveRels(vk);
     }
   } catch { /* 見た目の設定なので失敗しても続ける */ }
@@ -3854,9 +3854,8 @@ const relTitleEl = (rel) => (relNote(rel) ? [relTable(rel), el('span.rel-via', r
  */
 const colsToId = (cols) => (cols.length === 1 ? cols[0] : cols);
 const idToCols = (x) => (Array.isArray(x) ? x : [x]);
-/** 隠す関連の [表, 列] が rel のものか */
+/** テーブルの隠す関連の [表, 列] が rel のものか */
 const sameRel = ([t, c], rel) => t === rel.table && sameCols(idToCols(c), rel.cols);
-const isRelHidden = (hiddenRels, rel) => hiddenRels.some((r) => sameRel(r, rel));
 
 // ---------- ビュー・クエリの Related：列の出どころ（元の表の列）を指している行 ----------
 /**
@@ -3918,32 +3917,45 @@ async function fkTargets() {
   return [...out.values()].sort((a, b) => cmp(a[0], b[0]) || cmp(a[1], b[1]));
 }
 
-/** ビューの関連の設定の [ビューの列, 表, 列] が rel のものか */
+/** ビュー・クエリの関連 rel を設定に書く形 [ビュー・クエリの列, 表, 列] */
+const viewRelId = (rel) => [colsToId(rel.from), rel.table, colsToId(rel.cols)];
+/** ビュー・クエリの関連の設定の [ビュー・クエリの列, 表, 列] が rel のものか */
 const sameViewRel = ([vc, t, c], rel) => sameCols(idToCols(vc), rel.from) && t === rel.table && sameCols(idToCols(c), rel.cols);
-/** ビューの関連 rel をカードに出すか（最初の状態から、隠したもの・出したものを引き足す） */
+/** 関連 rel がビューにあるか（最初の状態から、設計パネルの「カードの関連」で外したもの・足したものを引き足す） */
 const viewRelOn = (v, rel) => (rel.on0
   ? !(v.hiddenRelations || []).some((r) => r.length === 3 && sameViewRel(r, rel))
   : (v.shownRelations || []).some((r) => sameViewRel(r, rel)));
+
+/**
+ * シートにある関連（カードに出せるもの）。テーブルは外部キーで指している関係の全部、ビューは設計パネルの「カードの関連」で
+ * 選んだもの、クエリは自動で見つかったもののうち最初から有効なもの（設定は無い）。このうちどれを表示するかは relHiding
+ */
+async function sheetRelations(src) {
+  if (!(src instanceof QuerySource)) return src.model ? relationsTo(src.model.name) : [];
+  const v = src instanceof ViewSource ? viewOf('v:' + src.name) : {};
+  return (await originRelations(src)).filter((rel) => viewRelOn(v, rel));
+}
+
+/**
+ * シートの「列の表示と集計」で隠した関連の覚え方：field はシートの設定の名前、id(rel) は書く形、same(r, rel) は r が rel のものか。
+ * ビューの hiddenRelations は「ビューにその関連があるか」（設計パネル）の設定なので、表示の設定は別に持つ
+ */
+const relHiding = (key) => (key[0] === 't'
+  ? { field: 'hiddenRelations', id: (rel) => [rel.table, colsToId(rel.cols)], same: sameRel }
+  : { field: 'cardHiddenRelations', id: viewRelId, same: sameViewRel });
 
 /** カード form（ページ i）の Related のカードを box に描く */
 async function renderRelated(form, box, i) {
   box._cleanup?.();
   const token = (box._token = (box._token || 0) + 1);
   const g = form.grid, row = form.row, src = g.source, model = src.model;
-  const traced = src instanceof QuerySource; // ビューとクエリ
-  if (!row || (!model && !traced)) { box.replaceChildren(); return; }
+  if (!row || (!model && !(src instanceof QuerySource))) { box.replaceChildren(); return; }
+  // シートの「列の表示と集計」で隠した関連は出さない（参照先・Expand から開いたカードも、その表のシートの設定に従う）。
+  // クエリのカードは、開いているクエリのシートからだけ開く
+  const key = src instanceof ViewSource ? 'v:' + src.name : model ? 't:' + model.name : state.key;
+  const { field, same } = relHiding(key), hiddenRels = viewOf(key)[field] || [];
   let rels;
-  if (traced) {
-    // 出どころの元の列を指している関係のうち、有効なもの（ビューは設計パネルの「カードの関連」で選ぶ。クエリは最初の状態のまま）
-    try { rels = await originRelations(src); } catch { rels = []; }
-    const v = src instanceof ViewSource ? viewOf('v:' + src.name) : {};
-    rels = rels.filter((rel) => viewRelOn(v, rel));
-  } else {
-    try { rels = await relationsTo(model.name); } catch { rels = []; }
-    // シートの「列の表示と集計」で隠した関連は出さない（参照先・Expand から開いたカードも、その表のシートの設定に従う）
-    const hiddenRels = viewOf('t:' + model.name).hiddenRelations || [];
-    rels = rels.filter((rel) => !isRelHidden(hiddenRels, rel));
-  }
+  try { rels = (await sheetRelations(src)).filter((rel) => !hiddenRels.some((r) => same(r, rel))); } catch { rels = []; }
   const hosts = [];
   box._cleanup = () => { for (const h of hosts) h.remove(); hosts.length = 0; };
   const ones = [], cards = [];
@@ -4183,7 +4195,7 @@ function updateModeBtns() {
   const g = !!v.groups?.length, a = showsAgg(v), nSort = visibleSorts(v).length + (a && v.aggSort ? 1 : 0), nFilter = v.filters.length + (a && v.aggFilter ? 1 : 0);
   $('vb-toggle').classList.toggle('has-view', cols && nSort + nFilter > 0);
   $('vb-group').classList.toggle('on', cols && g);
-  $('vb-cols').classList.toggle('on', cols && (!!v.hidden?.length || (state.key?.[0] === 't' && !!v.hiddenRelations?.length) || Object.keys(v.summary || {}).length > 0));
+  $('vb-cols').classList.toggle('on', cols && (!!v.hidden?.length || !!v[relHiding(state.key).field]?.length || Object.keys(v.summary || {}).length > 0));
   for (const [id, n] of [['vb-sort', nSort], ['vb-filter', nFilter]]) {
     $(id).classList.toggle('on', cols && n > 0);
     const c = $(`${id}-n`);
@@ -4367,16 +4379,17 @@ function groupMenu(anchor) {
  * 選んでいる間は下書きだけを変え、OK を押したときにまとめて反映する（キャンセル・Esc・外を押して閉じたら捨てる）。
  * 集計行は列ごとのチェックで出すかを決め、種類はプルダウンで選ぶ。見出しのチェックで一括に入れ外しできる。
  * 表示のチェックは全部外せるが、見える列が無いあいだは OK を押せない。隠した列の集計は覚えておき、出し直すと戻る。
- * テーブルなら続けて、カードの「関連」に出す関連を選ぶ（シートの表は変わらないので、カードの Related だけ描き直す）。
- * ビューの関連は、設計パネルの「カードの関連」で選ぶ
+ * 続けて、シートにある関連（sheetRelations）のうちカードの「関連」に出すものを選ぶ（シートの表は変わらないので、カードの Related だけ描き直す）。
+ * ビューにどの関連があるかは、設計パネルの「カードの関連」で決める
  */
 async function columnsMenu(anchor) {
   const key = state.key;
   let rels = [];
-  if (key?.[0] === 't') try { rels = await relationsTo(key.slice(2)); } catch { /* 関連は出さない */ }
+  try { rels = await sheetRelations(state.source); } catch { /* 関連は出さない */ }
   if (state.key !== key) return;
   const v = viewOf(key), cols = dataCols();
-  let hidden = v.hidden || [], summary = v.summary || {}, hiddenRels = v.hiddenRelations || [];
+  const relHide = relHiding(key);
+  let hidden = v.hidden || [], summary = v.summary || {}, hiddenRels = v[relHide.field] || [];
   // 順番の違いだけでは変わったことにしない
   const colsSnap = () => JSON.stringify([[...hidden].sort(), Object.entries(summary).sort()]);
   const relsSnap = () => JSON.stringify(hiddenRels.map((r) => JSON.stringify(r)).sort());
@@ -4403,7 +4416,7 @@ async function columnsMenu(anchor) {
   });
   const relRows = rels.map((rel) => {
     const shown = el('input', { type: 'checkbox', on: { change: () => {
-      hiddenRels = shown.checked ? hiddenRels.filter((r) => !sameRel(r, rel)) : [...hiddenRels, [rel.table, colsToId(rel.cols)]];
+      hiddenRels = shown.checked ? hiddenRels.filter((r) => !relHide.same(r, rel)) : [...hiddenRels, relHide.id(rel)];
       sync();
     } } });
     return { rel, shown, node: el('div.cols-row', el('label.chk', shown, el('span.cols-name', ...relTitleEl(rel)))) };
@@ -4415,7 +4428,7 @@ async function columnsMenu(anchor) {
     for (const c of cols) if (!hidden.includes(c.name)) setSummary(c.name, allSum.checked);
     sync();
   } } });
-  const allRels = el('input', { type: 'checkbox', on: { change: () => { hiddenRels = allRels.checked ? [] : rels.map((r) => [r.table, colsToId(r.cols)]); sync(); } } });
+  const allRels = el('input', { type: 'checkbox', on: { change: () => { hiddenRels = allRels.checked ? [] : rels.map(relHide.id); sync(); } } });
   const setAll = (box, on, n) => { box.checked = n > 0 && on === n; box.indeterminate = on > 0 && on < n; box.disabled = !n; };
   const reset = el('button.btn.link', { type: 'button', on: { click: () => { hidden = []; summary = {}; hiddenRels = []; sync(); } } }, tr('既定に戻す'));
   let ok = false;
@@ -4434,7 +4447,7 @@ async function columnsMenu(anchor) {
     }
     setAll(allShown, visible.length, cols.length);
     setAll(allSum, visible.filter((c) => summary[c.name]).length, visible.length);
-    for (const { rel, shown } of relRows) shown.checked = !isRelHidden(hiddenRels, rel);
+    for (const { rel, shown } of relRows) shown.checked = !hiddenRels.some((r) => relHide.same(r, rel));
     setAll(allRels, relRows.filter((r) => r.shown.checked).length, relRows.length);
     reset.hidden = !hidden.length && !hiddenRels.length && !Object.keys(summary).length;
     okBtn.disabled = !visible.length;
@@ -4449,7 +4462,7 @@ async function columnsMenu(anchor) {
     const colsChanged = colsSnap() !== cols0, relsChanged = relsSnap() !== rels0;
     if (!colsChanged && !relsChanged) return;
     warnRequiredHidden(hidden.filter((n) => !hidden0.includes(n)));
-    Object.assign(v, { hidden, summary, hiddenRelations: hiddenRels });
+    Object.assign(v, { hidden, summary, [relHide.field]: hiddenRels });
     if (colsChanged) reloadSheet(); else recordView();
     if (relsChanged) {
       updateModeBtns();
@@ -4485,7 +4498,7 @@ async function hideColumns(names) {
 }
 
 // 並べ替え・絞り込み・グループ・列の表示と集計は、変えるたびに元に戻すに積む（シートを描くたびに今の形を覚え、読み込み直すときに比べる）
-const VIEW_UNDO_KEYS = ['sorts', 'filters', 'groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder', 'hidden', 'hiddenRelations', 'shownRelations', 'relOrigins', 'summary'];
+const VIEW_UNDO_KEYS = ['sorts', 'filters', 'groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder', 'hidden', 'hiddenRelations', 'shownRelations', 'relOrigins', 'cardHiddenRelations', 'summary'];
 const GROUP_UNDO_KEYS = ['groups', 'agg', 'aggSort', 'aggFilter', 'aggOff', 'groupOrder'];
 const viewSnap = (v) => JSON.stringify(VIEW_UNDO_KEYS.map((k) => v[k] ?? null));
 const viewSnaps = new Map();
@@ -6367,7 +6380,7 @@ function viewWriteSection(key) {
 }
 
 /**
- * 設計パネルの「カードの関連」の節：行を開いたときにカードの下に出す関連を、ビューの列ごとの木で選ぶ。
+ * 設計パネルの「カードの関連」の節：このビューにどの関連があるかを、ビューの列ごとの木で選ぶ（表示するかは「列の表示と集計」）。
  * 木に出すのは、関連のある列（下に関連のチェック）と、出どころをたどれない列（元の列を選ぶ欄。選ぶと下に関連が出る）。
  * 出どころが分かっていて関連もない列は、最後に1行でまとめる。選ぶとすぐ効く（元に戻せる）
  */
@@ -6388,7 +6401,7 @@ function viewRelSection(key) {
     draw();
   }
   const setRel = (rel, on) => {
-    const id = [colsToId(rel.from), rel.table, colsToId(rel.cols)];
+    const id = viewRelId(rel);
     const other = (r) => !(r.length === 3 && sameViewRel(r, rel));
     v.hiddenRelations = (v.hiddenRelations || []).filter(other);
     v.shownRelations = (v.shownRelations || []).filter(other);
@@ -6434,7 +6447,7 @@ function viewRelSection(key) {
   }
   draw();
   return [
-    el('div.vr-lead', el('p.muted.sm', tr('行を開いたとき、チェックした表をカードの下に出します。')), reset),
+    el('div.vr-lead', el('p.muted.sm', tr('チェックした表を、このビューの関連として使います。カードに出すかは「列の表示と集計」で選べます。')), reset),
     tree,
   ];
 }

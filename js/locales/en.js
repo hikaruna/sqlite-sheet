@@ -947,7 +947,7 @@ export default {
   "計算した列": "Calculated column",
   "カードの関連": "Related tables on cards",
   "読み込み中…": "Loading…",
-  "行を開いたとき、チェックした表をカードの下に出します。": "When you open a row, the checked tables are shown below the card.",
+  "チェックした表を、このビューの関連として使います。カードに出すかは「列の表示と集計」で選べます。": "The checked tables are used as this view's related tables. Choose which ones to show on cards under “Columns & summary”.",
   "このビューの列を指している表がありません。": "No table refers to this view's columns.",
   "「{0}」の元の列": "Source column of “{0}”",
   "{0} で": "by {0}",
