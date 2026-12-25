@@ -3052,6 +3052,11 @@ async function renameSchema({ fromTable, toTable, cols }) {
     viewSnaps.delete(fromKey);
     viewSnaps.set(toKey, viewSnap(view));
   }
+  // 関連の設定を付け替えたシートを保存する。元に戻すで比べる元の形も新しい名前に（でないと、次の変更で改名がビューの変更として記録される）
+  const saveRels = (key) => {
+    if (viewSnaps.has(key)) viewSnaps.set(key, viewSnap(viewOf(key)));
+    saveView(key);
+  };
   try {
     // この表が外部キーで指している表のシートの「隠す関連」も、新しい表の名前と列名へ（列は組のこともある）
     const renCol = (c) => cols.find(([a]) => a === c)?.[1] ?? c;
@@ -3061,7 +3066,7 @@ async function renameSchema({ fromTable, toTable, cols }) {
       const v = viewOf('t:' + t);
       if (!v.hiddenRelations?.some(([rt]) => rt === fromTable)) continue;
       v.hiddenRelations = v.hiddenRelations.map(([rt, c]) => (rt === fromTable ? [toTable, renCols(c)] : [rt, c]));
-      saveView('t:' + t);
+      saveRels('t:' + t);
     }
     // ビューのシートの関連の設定・教えた出どころ [ビューの列, 表, 列] も
     const fixRel = ([vc, rt, c]) => (rt === fromTable ? [vc, toTable, renCols(c)] : [vc, rt, c]);
@@ -3072,7 +3077,7 @@ async function renameSchema({ fromTable, toTable, cols }) {
       v.hiddenRelations = (v.hiddenRelations || []).map((r) => (r.length === 3 ? fixRel(r) : r));
       v.shownRelations = (v.shownRelations || []).map(fixRel);
       v.relOrigins = (v.relOrigins || []).map(fixRel);
-      saveView(vk);
+      saveRels(vk);
     }
   } catch { /* 見た目の設定なので失敗しても続ける */ }
   await refreshObjects();
