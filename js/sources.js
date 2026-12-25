@@ -838,6 +838,17 @@ export class QuerySource {
     } catch { return true; }
   }
 
+  /** 単純な SELECT の FROM 以降の SQL（simpleFrom）。そうでなければ null */
+  async fromSql() { return simpleFrom(this.sql); }
+
+  /** FROM・JOIN に出てくる表の名前。読めなければ [] */
+  async fromTables() {
+    try {
+      const rest = await this.fromSql();
+      return ((rest != null && await joinedTables(rest)) || []).map((t) => t.name);
+    } catch { return []; }
+  }
+
   /** 元が1列の外部キーの列に、表の列と同じく参照先を持たせる（ラベル・参照先を開く・参照先から選ぶ） */
   linkRef(c) {
     if (!c.filterFk) return;
@@ -1090,20 +1101,30 @@ function splitTop(s) {
 const sameName = (a, b) => a != null && b != null && a.toLowerCase() === b.toLowerCase();
 
 /**
- * 単純なビュー（1つの SELECT で、UNION・副問い合わせ・WITH・DISTINCT などがない）なら、FROM 以降の SQL を返す。
- * そうでなければ null。キーを探すときと、行の追加で元の表の列をたどるときに使う
+ * 単純な SELECT（1つの SELECT で、UNION・副問い合わせ・WITH・DISTINCT などがない）なら、FROM 以降の SQL を返す。
+ * そうでなければ null。head は SELECT の前に付くもの（ビューの定義なら CREATE VIEW … AS）の正規表現
  */
-async function simpleViewFrom(name) {
-  const r = await db.query(`SELECT sql FROM sqlite_schema WHERE type = 'view' AND name = ?`, [name]);
-  let sql = r.rows[0]?.[0];
-  if (!sql) return null;
+function simpleFrom(sql, head = '') {
   sql = sql.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/\s+/g, ' ').trim().replace(/;$/, '');
-  const m = /^CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?VIEW\s+[\s\S]*?\bAS\s+SELECT\s+([\s\S]*?)\s+FROM\s+([\s\S]*)$/i.exec(sql);
+  const m = new RegExp(String.raw`^${head}SELECT\s+([\s\S]*?)\s+FROM\s+([\s\S]*)$`, 'i').exec(sql);
   if (!m) return null;
   if (/\(\s*SELECT\b|\bOVER\b|\bUNION\b|\bINTERSECT\b|\bEXCEPT\b|\bVALUES\b|\bWITH\b/i.test(sql)) return null;
   const [, list, rest] = m;
   if (/^(DISTINCT|ALL)\b/i.test(list)) return null;
   return rest;
+}
+
+/** ビューの定義の FROM 以降（simpleFrom）。キーを探すときと、行の追加で元の表の列をたどるときに使う */
+async function simpleViewFrom(name) {
+  const r = await db.query(`SELECT sql FROM sqlite_schema WHERE type = 'view' AND name = ?`, [name]);
+  const sql = r.rows[0]?.[0];
+  return sql ? simpleFrom(sql, String.raw`CREATE\s+(?:TEMP\s+|TEMPORARY\s+)?VIEW\s+[\s\S]*?\bAS\s+`) : null;
+}
+
+/** simpleFrom の結果から、WHERE などより前の FROM・JOIN の表を読む（parseFrom） */
+function joinedTables(rest) {
+  const tail = /\s+(WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|WINDOW)\b/i.exec(rest);
+  return parseFrom(tail ? rest.slice(0, tail.index) : rest);
 }
 
 /**
@@ -1118,8 +1139,7 @@ async function simpleViewFrom(name) {
 export async function detectViewKey(name) {
   const rest = await simpleViewFrom(name);
   if (rest == null) return null;
-  const tail = /\s+(WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|WINDOW)\b/i.exec(rest);
-  const tables = await parseFrom(tail ? rest.slice(0, tail.index) : rest);
+  const tables = await joinedTables(rest);
   if (!tables) return null;
   // 同じ表を2回使っていると、その表の列は出どころ（表の名前だけ）でどちらの別名か見分けられない。
   // その表の列は手がかりにしない（ほかの表の主キーでキーが決まるなら、それでよい）
@@ -1178,15 +1198,6 @@ export async function detectViewKey(name) {
   // 3) 重ならない表がない（一の側を残す OUTER JOIN・多対多・キーでない列での JOIN）：すべての表の主キーの組
   const all = tables.map(pkOut);
   return all.every(Boolean) ? unique(all.flat()) : null;
-}
-
-/** 単純なビューの FROM・JOIN に出てくる表の名前（重なりなし）。読めなければ null */
-export async function viewFromTables(name) {
-  const rest = await simpleViewFrom(name).catch(() => null);
-  if (rest == null) return null;
-  const tail = /\s+(WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT|WINDOW)\b/i.exec(rest);
-  const tables = await parseFrom(tail ? rest.slice(0, tail.index) : rest).catch(() => null);
-  return tables ? tables.map((t) => t.name).filter((n, i, a) => a.findIndex((x) => sameName(x, n)) === i) : null;
 }
 
 /** 表の主キーの列（複合なら全部、宣言の順）。主キーのない表（rowid だけ）は []、表が無い（ビューを含む）なら undefined */
@@ -1365,7 +1376,7 @@ export class ViewSource extends QuerySource {
    * byTrigger の列（トリガーが値を決める列）には当てはめない
    */
   async followOrigins() {
-    const from = await simpleViewFrom(this.name).catch(() => null);
+    const from = await this.fromSql().catch(() => null);
     if (from == null || /\bGROUP\s+BY\b/i.test(from)) return;
     this.followed = true; // 単純なビュー（列ごとに元の表の列をたどった）
     for (const c of this.columns) {
@@ -1384,6 +1395,9 @@ export class ViewSource extends QuerySource {
       if (c.notnull && !m.pk.includes(mc.name)) c.badges = [...(c.badges || []), { text: tr('必須'), cls: 'nn', title: tr('元の表（{0}）で空にできない列です', [m.name]) }];
     }
   }
+
+  /** ビューの定義の FROM 以降（this.sql はビューを読むだけの SELECT なので、定義から読む） */
+  fromSql() { return simpleViewFrom(this.name); }
 
   /** 行の見分け方（TableSource と同じ）。ビューのキー。キーが無ければ null（行を追えない） */
   identOf(rowObj) { return this.canWrite ? rowObj.key : null; }

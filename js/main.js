@@ -8,7 +8,7 @@ import { FormView, fillTitle } from './form.js';
 import { GalleryView } from './gallery.js';
 import { sniff, asText, hexDump, previewable, imageUrl } from './blob.js';
 import { parseTsv } from './clipboard.js';
-import { TableSource, QuerySource, ViewSource, GroupSource, viewWriteOps, detectViewKey, viewFromTables, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
+import { TableSource, QuerySource, ViewSource, GroupSource, viewWriteOps, detectViewKey, FILTER_OPS, friendlyError, convertInput, formText, formOf, keepType, formToDefault, defaultToForm, aggLabel, keySorts, showsAgg, AGG_COL, AGG_KEY } from './sources.js';
 import { txMarks } from './txmarks.js';
 import { inputModeOf, inputOptions, kindName } from './inputhint.js';
 import { DesignPanel } from './design-panel.js';
@@ -3835,7 +3835,7 @@ const relTable = (rel) => rel.via?.table ?? rel.table;
  */
 const relNote = (rel) => {
   let by = rel.dup ? (rel.via ? `${rel.table}.${colsText(rel.via.cols)}` : colsText(rel.cols)) : null;
-  // ビューの関連は、どのビューの列から出発したかも添える（作者ID と 監修者ID から同じ表が並ぶとき）
+  // ビュー・クエリの関連は、どの列から出発したかも添える（作者ID と 監修者ID から同じ表が並ぶとき）
   if (by && rel.from) by = `${colsText(rel.from)} → ${by}`;
   return rel.via ? tr('{0} 経由', [by ?? rel.table]) : by;
 };
@@ -3853,24 +3853,24 @@ const idToCols = (x) => (Array.isArray(x) ? x : [x]);
 const sameRel = ([t, c], rel) => t === rel.table && sameCols(idToCols(c), rel.cols);
 const isRelHidden = (hiddenRels, rel) => hiddenRels.some((r) => sameRel(r, rel));
 
-// ---------- ビューの Related：ビューの列の出どころ（元の表の列）を指している行 ----------
+// ---------- ビュー・クエリの Related：列の出どころ（元の表の列）を指している行 ----------
 /**
- * ビューの関連の候補。出どころ（自動でたどれた元の列か、シートの relOrigins で教えた元の列）のあるビューの列から、
- * その元の列を外部キーで指している関係を並べる。複合外部キーは、参照先の列の組すべてがビューの列に出ているときだけ。
- * 各候補は relationsTo の関係に from（ビューの列の組。refCols と同じ順）・
- * on0（最初から有効か）を足したもの。最初から有効にしないのは、ビューの中の表に戻ってくる関連
- * （相手の表、中間テーブル越しなら経由か行き先が、ビューの FROM にある。元の表そのものは数えない）。
+ * ビュー・クエリの関連の候補。出どころ（自動でたどれた元の列か、ビューならシートの relOrigins で教えた元の列）のある列から、
+ * その元の列を外部キーで指している関係を並べる。複合外部キーは、参照先の列の組すべてがビュー・クエリの列に出ているときだけ。
+ * 各候補は relationsTo の関係に from（ビュー・クエリの列の組。refCols と同じ順）・
+ * on0（最初から有効か）を足したもの。最初から有効にしないのは、ビュー・クエリの中の表に戻ってくる関連
+ * （相手の表、中間テーブル越しなら経由か行き先が、FROM にある。元の表そのものは数えない）。
  * Source ごとに覚え、教えた出どころが変われば調べ直す
  */
-function viewRelations(source) {
-  const taught = viewOf('v:' + source.name).relOrigins || [];
+function originRelations(source) {
+  const taught = (source instanceof ViewSource && viewOf('v:' + source.name).relOrigins) || [];
   const sig = JSON.stringify(taught);
   if (source.relations && source.relationsSig === sig) return source.relations;
   source.relationsSig = sig;
   source.relations = (async () => {
-    const from = (await viewFromTables(source.name)) || [];
+    const from = await source.fromTables();
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
-    // 出どころのあるビューの列 [ビューの列, 元の表, 元の列]（ビューの列の順）
+    // 出どころのある列 [ビュー・クエリの列, 元の表, 元の列]（列の順）
     const origins = [];
     for (const c of source.columns) {
       if (c.agg) continue;
@@ -3882,20 +3882,20 @@ function viewRelations(source) {
     for (const [, table] of origins) {
       if (seen.some((x) => same(x, table))) continue;
       seen.push(table);
-      const inView = (x) => !same(x, table) && from.some((y) => same(y, x));
-      // 元の表の列 → それが出ているビューの列（同じ元の列が2つ出ていれば先の方）
-      const viewCol = (col) => origins.find(([, t, oc]) => same(t, table) && same(oc, col))?.[0];
+      const inFrom = (x) => !same(x, table) && from.some((y) => same(y, x));
+      // 元の表の列 → それが出ている列（同じ元の列が2つ出ていれば先の方）
+      const outCol = (col) => origins.find(([, t, oc]) => same(t, table) && same(oc, col))?.[0];
       for (const rel of await relationsTo(table).catch(() => [])) {
-        const fromCols = rel.refCols.map(viewCol);
+        const fromCols = rel.refCols.map(outCol);
         if (!fromCols.every(Boolean)) continue;
-        const back = inView(rel.table) || (!!rel.via && inView(rel.via.table));
+        const back = inFrom(rel.table) || (!!rel.via && inFrom(rel.via.table));
         out.push({ ...rel, from: fromCols, on0: !back });
       }
     }
-    // 出発するビューの列（組なら最初の列）の順に並べる
+    // 出発する列（組なら最初の列）の順に並べる
     const pos = (r) => origins.findIndex(([vc]) => vc === r.from[0]);
     out.sort((a, b) => pos(a) - pos(b));
-    // 見出しで見分けが要るか：ビューの中で同じ表が2つ以上並ぶとき
+    // 見出しで見分けが要るか：同じ表が2つ以上並ぶとき
     for (const r of out) r.dup = out.filter((x) => relTable(x) === relTable(r)).length > 1;
     return out;
   })();
@@ -3925,13 +3925,13 @@ async function renderRelated(form, box, i) {
   box._cleanup?.();
   const token = (box._token = (box._token || 0) + 1);
   const g = form.grid, row = form.row, src = g.source, model = src.model;
-  const isView = src instanceof ViewSource;
-  if (!row || (!model && !isView)) { box.replaceChildren(); return; }
+  const traced = src instanceof QuerySource; // ビューとクエリ
+  if (!row || (!model && !traced)) { box.replaceChildren(); return; }
   let rels;
-  if (isView) {
-    // ビュー：出どころの元の列を指している関係のうち、有効なもの（設計パネルの「カードの関連」で選ぶ）
-    try { rels = await viewRelations(src); } catch { rels = []; }
-    const v = viewOf('v:' + src.name);
+  if (traced) {
+    // 出どころの元の列を指している関係のうち、有効なもの（ビューは設計パネルの「カードの関連」で選ぶ。クエリは最初の状態のまま）
+    try { rels = await originRelations(src); } catch { rels = []; }
+    const v = src instanceof ViewSource ? viewOf('v:' + src.name) : {};
     rels = rels.filter((rel) => viewRelOn(v, rel));
   } else {
     try { rels = await relationsTo(model.name); } catch { rels = []; }
@@ -3943,7 +3943,7 @@ async function renderRelated(form, box, i) {
   box._cleanup = () => { for (const h of hosts) h.remove(); hosts.length = 0; };
   const ones = [], cards = [];
   for (const rel of rels) {
-    // 値の組はビューなら出発の列、表なら指されている列から。1つでも NULL なら（列が無くても）指している行は無い
+    // 値の組はビュー・クエリなら出発の列、表なら指されている列から。1つでも NULL なら（列が無くても）指している行は無い
     const values = (rel.from ?? rel.refCols).map((name) => {
       const c = g.cols.findIndex((x) => x.name === name);
       return c >= 0 ? row.values[c] : null;
@@ -6405,7 +6405,7 @@ function viewRelSection(key) {
   async function draw() {
     const token = (tree._token = (tree._token || 0) + 1);
     let rels = [], targets = [];
-    try { [rels, targets] = await Promise.all([viewRelations(s), fkTargets()]); } catch { /* 出せるものなし */ }
+    try { [rels, targets] = await Promise.all([originRelations(s), fkTargets()]); } catch { /* 出せるものなし */ }
     if (tree._token !== token) return;
     const nodes = [], quiet = [];
     for (const c of s.columns.filter((x) => !x.agg)) {
