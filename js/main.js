@@ -4410,7 +4410,7 @@ async function columnsMenu(anchor) {
     for (const c of cols) if (!hidden.includes(c.name)) setSummary(c.name, allSum.checked);
     sync();
   } } });
-  const allRels = el('input', { type: 'checkbox', on: { change: () => { hiddenRels = allRels.checked ? [] : rels.map((r) => [r.table, r.col]); sync(); } } });
+  const allRels = el('input', { type: 'checkbox', on: { change: () => { hiddenRels = allRels.checked ? [] : rels.map((r) => [r.table, colsToId(r.cols)]); sync(); } } });
   const setAll = (box, on, n) => { box.checked = n > 0 && on === n; box.indeterminate = on > 0 && on < n; box.disabled = !n; };
   const reset = el('button.btn.link', { type: 'button', on: { click: () => { hidden = []; summary = {}; hiddenRels = []; sync(); } } }, tr('既定に戻す'));
   let ok = false;
